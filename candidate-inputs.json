@@ -16,13 +16,13 @@
     "waitSeconds": 240
   },
   "desktop": {"commit": "0f5eff41df9ea0299eb5c517d3e4dd154fbef534", "tree": "ecb366c910e6224f601d61be33f7208f28f52b0b", "version": "1.2.0"},
-  "core": { "commit": "25276907b92393a117e5518a51b47bdb5a34ec5e", "tree": "a2b7149c1f53fe1d5e20bbb31e79c73d84aba272", "version": "1.3.0" },
+  "core": { "commit": "7de90b994d858e7a2e04f2524e236f0935859683", "tree": "13c0f1fb109fc796ab0881633a5150107a14bbf6", "version": "1.3.1" },
   "toolchain": { "node": "22.23.1", "bun": "1.3.9", "rust": "1.97.0" },
   "locks": {
     "npm": "e779200f374908f6d6dcebb9e26f4f557324f1fa98be2c6366266a513d7f7a27",
     "cargo": "befef88a37e5717f492af17b8b7a785237f479ee0eea5b150aec5e969e3a4462",
-    "coreNpm": "80e5de8b4eb202129fb456e0bebc3b6f3849397dd27c3f2ca13a41a64897969e",
-    "sidecar": "188c3206d83c3e3ce3fe282d7852833caaf4b59ebbaa6befbcf576536a02bf33"
+    "coreNpm": "810fe67cbb7fbc40c200a004e098c58ee45f5870e347de2ca37457112515e5ec",
+    "sidecar": "eaee8f1521619af88d0aaf1ad3608977ea5358b5a4d1b903710cda658541a165"
   },
   "updaterPublicKeySha256": "7e6a1d9c22989adb5c6991bae0fcdcbe4991dfd2e9eb67f5c08af271be6768d0",
   "upgradeFrom": ["0.1.187", "1.0.3"]

@@ -5,6 +5,7 @@ import { WorkspaceBootUpdate, WorkspaceSoftwareUpdate, WorkspaceUpdateNotice } f
 import { useDesktopUpdateMenu, useDesktopVersion } from "../../src/desktop-update-session";
 import { useWorkspaceLocale } from "../../src/workspace-shell-hooks";
 import { WorkspaceUpdater, updateDefaults, type UpdateHandle } from "../../src/workspace-updater-state";
+import sidecarVersion from "../../src-tauri/binaries/SIDECAR_VERSION?raw";
 import "../../src/App.css";
 import "../../src/theme-light.css";
 import "../../src/violet-tokens.css";
@@ -30,7 +31,7 @@ let eligible = false;
 let id = 0;
 const eventHandlers = new Map<number, (event: unknown) => void>();
 const eventListeners = new Map<number, number>();
-const info = { desktop: "1.3.1", engine: "1.3.0", channel: "stable", arch: "aarch64", entry: "workspace", publicUpdatesAllowed: true, menuGeneration: 8 };
+const info = { desktop: "1.3.1", engine: sidecarVersion.trim(), channel: "stable", arch: "aarch64", entry: "workspace", publicUpdatesAllowed: true, menuGeneration: 8 };
 
 Object.assign(window, {
   isTauri: true,
