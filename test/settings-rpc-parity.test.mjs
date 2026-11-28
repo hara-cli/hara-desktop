@@ -37,7 +37,12 @@ test("every Settings operation sends the same Core methods with the same paramet
 });
 
 test("the Settings screens still make every model call they made before; new calls are only the listed, intended ones", () => {
-  const now = settingsModelCalls(ts, read), before = fixture.modelCalls;
+  const now = settingsModelCalls(ts, read);
+  // The transferred boot check now carries a patch so a local fallback preference
+  // cannot overwrite the live Core's newer settings.
+  assert.ok(fixture.modelCalls.includes("model.saveUpdatePreferences(value)"));
+  const before = fixture.modelCalls.map(call => call === "model.saveUpdatePreferences(value)" ?
+    "model.saveUpdatePreferences(value, patch)" : call);
   assert.deepEqual(before.filter(call => !now.includes(call)), [], "no baseline call was dropped or changed its arguments");
   const added = now.filter(call => !before.includes(call));
   assert.deepEqual(added.filter(call => !ADDED[method(call)]), [], "unexplained new model calls");
@@ -68,4 +73,17 @@ test("calls added after the baseline keep their exact contract shape (review of 
     { method: "workspace.defaultRuntime.set", params: { expectedRevision: 3, defaultRuntimeId: null, ...scope } },
     { method: "workspace.runtime.listModels", params: { runtimeId: "codex", ...scope } },
     { method: "workspace.connection.listModels", params: { agentId: "main", connectionId: "conn-1", ...scope } }]);
+});
+
+test("a boot check's preference patch preserves live Core scheduling and snooze", async () => {
+  const calls = [];
+  const currentUpdates = { autoCheck: false, lastChecked: 1, skippedVersion: "2.0.0", snooze: { version: "2.1.0", until: 999 } };
+  const model = new WorkspaceDevModel({ async request(method, params) {
+    calls.push({ method, params });
+    if (method === "workspace.preferences.get") return { theme: "system", revision: 12, updates: currentUpdates };
+    return {};
+  } }, () => "request", false, "workspace");
+  await model.saveUpdatePreferences({ autoCheck: true, lastChecked: 9, skippedVersion: null, snooze: null }, { lastChecked: 9 });
+  assert.deepEqual(calls[1], { method: "workspace.preferences.set", params: { theme: "system", expectedRevision: 12,
+    updates: { ...currentUpdates, lastChecked: 9 } } });
 });

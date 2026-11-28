@@ -64,28 +64,29 @@ export function useWorkspaceUpdater(model: WorkspaceDevModel | null, mode: "work
     },
     save: async (value, patch) => {
       writeLocalUpdatePreferences(webStorage(), value);
-      await engine.current?.saveUpdatePreferences(value, patch);
+      const model = engine.current;
+      await model?.saveUpdatePreferences(value, patch);
       try { localStorage.setItem(UPDATE_SNOOZE_KEY, JSON.stringify(value.snooze)); } catch { /* Stable host store is authoritative. */ }
     },
     activity: async () => {
-      const host = engine.current;
-      return host ? withEngineOffline(() => host.activity(), { running: 0 }, engineStopped)
+      const model = engine.current;
+      return model ? withEngineOffline(() => model.activity(), { running: 0 }, engineStopped)
         : { running: await engineStopped().catch(() => false) ? 0 : 1 };
     },
     prepare: async () => {
-      const host = engine.current;
-      if (!host) {
+      const model = engine.current;
+      if (!model) {
         if (!await engineStopped()) throw new Error("A Workspace engine may be running");
         return noLease;
       }
-      const lease = await withEngineOffline(() => host.prepareUpdate(), noLease, engineStopped);
-      if (lease.id) owners.current.set(lease.id, host);
+      const lease = await withEngineOffline(() => model.prepareUpdate(), noLease, engineStopped);
+      if (lease.id) owners.current.set(lease.id, model);
       return lease;
     },
     release: async id => {
-      const host = owners.current.get(id);
+      const model = owners.current.get(id);
       owners.current.delete(id);
-      await host?.releaseUpdate(id);
+      await model?.releaseUpdate(id);
     },
     restart: () => invoke("desktop_restart_for_update"),
     error: (error, phase) => errorKey[desktopUpdaterErrorCode(error, phase)],

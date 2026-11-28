@@ -22,6 +22,7 @@ localStorage.setItem("hara.locale", params.get("locale") ?? "zh-Hant");
 
 const counts = { checks: 0, downloads: 0, installs: 0, restarts: 0, closes: 0, versionReads: 0 };
 let complete: ((value: UpdateHandle | null) => void) | undefined;
+let rejectDownload: ((error: Error) => void) | undefined;
 let reject: ((error: Error) => void) | undefined;
 let version = params.get("version") ?? "ready";
 let registration: { generation: number; sequence: number; enabled: boolean } | null = null;
@@ -98,18 +99,22 @@ function Fixture() {
   useDesktopUpdateMenu(result.info, eligible, locale, () => { void controller.check(); });
   const props = { controller, info: result.info, availability: result.availability, onRetry: result.retry };
   chooseSurface = setSurface;
-  return <div className="hs wsd-app vg-app" style={{ minHeight: "100vh", position: "relative" }}>
-    {surface === "settings" || surface === "other-settings" ? <main className="wss-main" style={{ maxWidth: 860, margin: "auto" }}>
+  const settings = surface === "settings" || surface === "other-settings";
+  return <div className={settings ? "hs wsd-app wss-app" : "hs wsd-app vg-app hd-redesign"} data-platform="macos" style={{ minHeight: "100vh", position: "relative" }}>
+    {settings ? <><aside className="wss-nav"><h1>{t("ws.settings")}</h1><nav aria-label={t("ws.settings.navigation")}>
+      <button onClick={() => setSurface("other-settings")} aria-current={surface === "other-settings" ? "page" : undefined}>{t("ws.settings.page.appearance")}</button>
+      <button onClick={() => setSurface("settings")} aria-current={surface === "settings" ? "page" : undefined}>{t("ws.settings.page.updates")}</button>
+    </nav></aside><main className="wss-main">
       <header className="wss-heading"><div><p>{t("ws.settings")} / {t("ws.settings.device")}</p>
         <h1>{t(surface === "settings" ? "ws.settings.page.updates" : "ws.settings.page.appearance")}</h1></div></header>
       {surface === "settings" ? <WorkspaceSoftwareUpdate {...props} /> :
-        <><WorkspaceUpdateNotice controller={controller} info={result.info} inline />
+        <><WorkspaceUpdateNotice controller={controller} info={result.info} inline onView={() => setSurface("settings")} />
           <label>{t("ws.settings.language")} <input id="fixture-focus" defaultValue={locale} /></label></>}
-    </main> : surface === "boot" ? <main className="wsd-boot"><h1>Hara</h1><p>{t("ws.boot.failed")}</p><WorkspaceBootUpdate {...props} /></main> :
-      <main className="wss-main">
+    </main></> : surface === "boot" ? <main className="wsd-boot"><h1>Hara</h1><p>{t("ws.boot.failed")}</p><WorkspaceBootUpdate {...props} /></main> :
+      <main className="wss-main" style={{ gridColumn: "1 / -1" }}>
         <button id="fixture-menu" type="button" onClick={() => sendMenu()} disabled={!eligible}>{t("ws.updates.checkMenu")}</button>
         <p><input id="fixture-focus" aria-label={t("ws.settings.page.updates")} /></p>
-        <WorkspaceUpdateNotice controller={controller} info={result.info} />
+        <WorkspaceUpdateNotice controller={controller} info={result.info} onView={() => setSurface("settings")} />
       </main>}
   </div>;
 }
@@ -123,6 +128,11 @@ Object.assign(window, {
     choose: (name: string) => chooseSurface?.(name),
     enableVersion: () => { version = "ready"; },
     automatic: () => { void controller.check(false); },
+    failDownload: () => {
+      if (!rejectDownload) throw new Error("No synthetic download waiting");
+      rejectDownload(new Error("synthetic invalid signature"));
+      rejectDownload = undefined;
+    },
     finish: (outcome: "latest" | "available" | "failure") => {
       const done = complete, fail = reject;
       complete = undefined;
@@ -133,7 +143,15 @@ Object.assign(window, {
       done({
         version: "1.3.2",
         close: async () => { counts.closes++; },
-        download: async progress => { counts.downloads++; progress({ event: "Finished" }); throw new Error("synthetic invalid signature"); },
+        download: async progress => {
+          counts.downloads++;
+          progress({ event: "Started", data: { contentLength: 1024 } });
+          progress({ event: "Progress", data: { chunkLength: 512 } });
+          await new Promise<void>((_done, fail) => { rejectDownload = error => {
+            progress({ event: "Finished" });
+            fail(error);
+          }; });
+        },
         install: async () => { counts.installs++; },
       });
     },

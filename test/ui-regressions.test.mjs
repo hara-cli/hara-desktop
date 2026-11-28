@@ -698,7 +698,7 @@ test("settings use shared page templates and keep Desktop, engine, and update st
   assert.match(settings, /export function SettingsNotice/);
   assert.match(settings, /htmlFor=\{htmlFor\}/, "shared rows can expose a real label to form controls");
   assert.match(settings, /tone === "warning" \|\| tone === "error" \? "alert"/);
-  assert.match(app, /getVersion\(\)\.then\(setDesktopVersion\)/);
+  assert.match(app, /const updateVersion = useDesktopVersion\("legacy"\);[\s\S]*const desktopVersion = updateVersion\.info\?\.desktop/);
   assert.match(app, /title=\{t\("desktopVersion"\)\}/);
   assert.match(app, /t\("engineVersion"\)/);
   assert.match(app, /invoke<CommandLineHaraStatus>\("synchronize_command_line_hara"\)/);

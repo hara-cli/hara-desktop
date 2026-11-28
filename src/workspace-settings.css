@@ -201,5 +201,7 @@
 .wss-update-inline[data-update-state="error"],.wss-update-toast[data-update-state="error"]{border-color:var(--hara-warning)}
 .wss-update-inline .wsd-card-actions{justify-content:flex-start}
 .wss-update-copy,.wss-update-inline{overflow-wrap:anywhere}
+.hs.wss-app .wss-updates button.wsd-primary[aria-disabled="true"],
+.hs.wss-app .wss-updates button.wsd-primary[aria-disabled="true"]:hover{background:var(--disabled-bg);color:var(--disabled-ink);border-color:var(--control);cursor:default}
 .wss-update-copy .wss-update-message{margin-block:6px}
 .wss-update-toast progress,.wss-update-inline progress{width:100%;margin-block:8px}

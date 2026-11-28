@@ -31,7 +31,7 @@ const theme = (patch = {}) => ({ preference: "system", settings: { readOnly: fal
 function settings(page, { locale = "zh-Hans", kind = "personal", ws = workspace(), role = "owner" } = {}) {
   const value = { workspaceId: ws.workspaceId, workspace: ws, directory: { workspaces: [{ workspaceId: ws.workspaceId, label: ws.label, role, active: true, kind }] }, error: "" };
   const model = { getSnapshot: () => value, subscribe: () => () => {}, supportsAgentArchive: () => true };
-  return render(createElement(module.exports.SettingsContent, { model, mainModel: model, initialPage: page, root: "/private/fixture", production: false, updater, versionInfo: { desktop: "1.3.0", engine: "1.3.0", channel: "stable", arch: "aarch64" }, onClose() {}, onCreateSkill() {}, theme: theme() }), locale);
+  return render(createElement(module.exports.SettingsContent, { model, mainModel: model, initialPage: page, root: "/private/fixture", production: false, updater, versionInfo: { desktop: "1.3.0", engine: "1.3.0", channel: "stable", arch: "aarch64", publicUpdatesAllowed: true }, onClose() {}, onCreateSkill() {}, theme: theme() }), locale);
 }
 
 for (const locale of ["zh-Hans", "en", "zh-Hant"]) test(`overview cards state the page's situation in one line (${locale})`, () => {
