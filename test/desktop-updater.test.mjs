@@ -38,7 +38,9 @@ test("missing or ambiguous macOS updater metadata fails closed with localized co
 
 test("updater feedback uses only evidenced categories and never relays arbitrary diagnostics", () => {
   assert.equal(desktopUpdaterErrorCode("HARA_UPDATE_TRANSPORT"), "transport");
-  assert.equal(desktopUpdaterErrorCode("HARA_UPDATE_ARCHITECTURE"), "architecture");
+  assert.equal(desktopUpdaterErrorCode(new DesktopUpdaterArchitectureError()), "architecture");
+  assert.equal(desktopUpdaterErrorCode("HARA_UPDATE_UNAVAILABLE"), "unknown");
+  assert.doesNotMatch(desktopUpdaterErrorText("en", "HARA_UPDATE_UNAVAILABLE"), /Mac|architect|download/i);
   assert.equal(desktopUpdaterErrorCode("The signature verification failed", "download"), "signature");
   assert.equal(desktopUpdaterErrorCode("The signature verification failed", "check"), "unknown");
   for (const error of ["service signature /fixture/private-path", new Error("HARA_UPDATE_TRANSPORT: private detail")]) {

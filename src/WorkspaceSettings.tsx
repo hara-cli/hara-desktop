@@ -184,7 +184,7 @@ export function SettingsContent({ model, initialPage, root, production, theme, u
     </main>
     {decision ? <div className="wss-discard-backdrop"><section className="wss-discard-dialog" role="alertdialog" aria-modal="true" aria-labelledby="wss-discard-title" aria-describedby="wss-discard-description">
       <h2 id="wss-discard-title">{t("ws.settings.discard.title")}</h2><p id="wss-discard-description">{t("ws.settings.discard.body")}</p>
-      {updateAvailability === "ready" ? <WorkspaceUpdateNotice controller={updater} info={versionInfo} inline /> : null}
+      {updateAvailability === "ready" ? <WorkspaceUpdateNotice controller={updater} info={versionInfo} inline readOnly /> : null}
       <div className="wsd-card-actions"><button ref={cancelLeave} onClick={keepEditing}>{t("ws.settings.discard.keep")}</button><button ref={discardLeave} className="wsd-primary" onClick={() => {
         if (leaveGuard.confirm() === "stale") setLeaveNotice("ws.settings.discard.stale");
       }}>{t("ws.settings.discard.leave")}</button></div>

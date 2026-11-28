@@ -296,7 +296,7 @@ export function WorkspaceChatEmptyState({ agent, t, onDiscuss, onAskAboutTasks }
   </div>;
 }
 
-export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, onOpenBrowser, updates = unavailableWorkspaceUpdates }: { model: WorkspaceDevModel; disconnected: string; onReconnect: () => void; root: string; updates?: ReturnType<typeof useWorkspaceUpdater> | typeof unavailableWorkspaceUpdates;
+export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, onOpenBrowser, updates = unavailableWorkspaceUpdates, reconnectBlocked = false }: { model: WorkspaceDevModel; disconnected: string; onReconnect: () => void; root: string; reconnectBlocked?: boolean; updates?: ReturnType<typeof useWorkspaceUpdater> | typeof unavailableWorkspaceUpdates;
   mode: "workspace" | "lab"; onOpenBrowser?: () => void }) {
   const rawView = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
   const localWait = useSyncExternalStore(model.subscribeWaitTiming, model.getWaitTimingSnapshot, emptyWaitTimingSnapshot);
@@ -731,7 +731,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
         </div>
       </header>
       {findOpen ? <div className="hd-find-bar" role="search"><input type="search" aria-label={r("find")} value={findQuery} autoFocus onChange={event => setFindQuery(event.target.value)} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); setFindOpen(false); } else if (event.key === "Enter" && !isImeCompositionKey(event.nativeEvent)) { event.preventDefault(); findMessage(findResult.index + (event.shiftKey ? -1 : 1)); } }} /><span role="status">{findResult.count ? `${findResult.index + 1} / ${findResult.count}` : "0"}</span><button type="button" disabled={!findResult.count} aria-label={t("ws.find.previous")} onClick={() => findMessage(findResult.index - 1)}><ChevronUpIcon className="hico" /></button><button type="button" disabled={!findResult.count} aria-label={t("ws.find.next")} onClick={() => findMessage(findResult.index + 1)}><ChevronDownIcon className="hico" /></button><button type="button" onClick={() => setFindOpen(false)} aria-label={r("close")}>×</button></div> : null}
-      {disconnected ? <div className="wsd-notice hd-offline-banner" role="status"><span>{r("offline")}</span><button type="button" className="hs-btn sec" onClick={onReconnect}>{r("retryNow")}</button></div> : null}
+      {disconnected ? <div className="wsd-notice hd-offline-banner" role="status"><span>{r("offline")}</span><button type="button" className="hs-btn sec" disabled={reconnectBlocked} onClick={onReconnect}>{r("retryNow")}</button></div> : null}
       <WorkspaceRpcErrorNotice value={view.error} technicalDetail={view.errorTechnicalDetail} locale={locale} t={t} className="wsd-notice is-error" />
       {view.syncNotice ? <div className="wsd-notice" role="status">{workspaceMessageText(t, view.syncNotice)}</div> : null}
       {agent?.kind === "colleague" && !inChannel && selectedUsage.notice ? <div className="wsd-notice hs-usage-attention" role="status">{selectedUsage.notice}</div> : null}
@@ -861,12 +861,17 @@ export default function WorkspaceLocalDev({ mode = "workspace" }: { mode?: "work
   const view = useSyncExternalStore(startup.subscribe, startup.getSnapshot, startup.getSnapshot);
   useEffect(() => { void startup.start();return () => startup.stop(); }, [startup]);
   const recovery = view.phase === "failed";
-  const updates = useWorkspaceUpdater(view.model, mode, recovery);
+  const updates = useWorkspaceUpdater(view.model, mode, recovery, startup.getSnapshot);
   const checkable = useSyncExternalStore(updates.controller.subscribe,
     () => canCheckUpdate(updates.controller.getSnapshot()), () => false);
+  const reconnectBlocked = useSyncExternalStore(updates.controller.subscribe,
+    () => updates.controller.getSnapshot().installing, () => false);
+  const reconnect = () => {
+    if (!updates.controller.getSnapshot().installing) void startup.start();
+  };
   useDesktopUpdateMenu(updates.info, updates.availability === "ready" && Boolean(view.model || recovery) && checkable,
     locale, () => { void updates.controller.check(); });
-  if (!view.model) return <WorkspaceBoot view={view} t={t} mode={mode} onReconnect={() => void startup.start()}
+  if (!view.model) return <WorkspaceBoot view={view} t={t} mode={mode} onReconnect={reconnect} reconnectBlocked={reconnectBlocked}
     update={<WorkspaceBootUpdate controller={updates.controller} info={updates.info} availability={updates.availability} onRetry={updates.retry} />} />;
-  return <WorkspaceScreen model={view.model} disconnected={view.phase === "disconnected" ? t("ws.disconnected") : ""} root={view.root} mode={mode} onReconnect={() => void startup.start()} updates={updates} />;
+  return <WorkspaceScreen model={view.model} disconnected={view.phase === "disconnected" ? t("ws.disconnected") : ""} root={view.root} mode={mode} onReconnect={reconnect} reconnectBlocked={reconnectBlocked} updates={updates} />;
 }

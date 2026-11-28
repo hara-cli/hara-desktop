@@ -26,8 +26,9 @@ export function shouldNotify(version: string, prefs: UpdatePreferences, now: num
 }
 export function hasUpdateAttention(view: UpdateView) { return view.phase === "ready" || (view.phase === "error" && view.notice) || view.phase === "available"
   && !(view.preferences.skippedVersion && !newerVersion(view.version, view.preferences.skippedVersion)); }
+export interface UpdateLease { isCurrent?: () => boolean; release(): Promise<void> }
 interface Dependencies { check(): Promise<UpdateHandle | null>; load(): Promise<UpdatePreferences>; save(value: UpdatePreferences, patch: Partial<UpdatePreferences>): Promise<void>;
-  activity(): Promise<{ running: number }>; prepare(): Promise<{ id: string }>; release(id: string): Promise<void>; restart(): Promise<void>; error(error: unknown, phase?: "download"): string; now?: () => number; publicUpdatesAllowed?: () => boolean }
+  activity(): Promise<{ running: number }>; prepare(): Promise<UpdateLease>; restart(): Promise<void>; error(error: unknown, phase?: "download"): string; now?: () => number; publicUpdatesAllowed?: () => boolean }
 /** One owner for timers, checks and signed downloads. No background install or automatic resend. */
 export class WorkspaceUpdater {
   private value: UpdateView = { phase: "idle", version: "", notes: "", downloaded: 0, total: null, notice: false,
@@ -42,6 +43,7 @@ export class WorkspaceUpdater {
   private timer?: ReturnType<typeof setInterval>;
   private nextCheck = Infinity;
   private lifecycle = 0;
+  private startAttempt = 0;
   private preferenceQueue: Promise<void> = Promise.resolve();
   private readonly deps: Dependencies;
   constructor(deps: Dependencies) { this.deps = deps; }
@@ -53,11 +55,27 @@ export class WorkspaceUpdater {
   private update(next: Partial<UpdateView>) { if (this.disposed) return; this.value = { ...this.value, ...next }; this.listeners.forEach(listener => listener()); }
   async start() {
     if (this.deps.publicUpdatesAllowed?.() === false) return;
-    const owner = ++this.lifecycle; this.disposed = false; clearTimeout(this.first); clearInterval(this.timer);
-    try { const preferences = await this.deps.load(); if (this.disposed || owner !== this.lifecycle) return; this.update({ preferences }); }
-    catch { if (this.disposed || owner !== this.lifecycle) return; this.update({ preferences: { ...updateDefaults(), autoCheck: false }, preferenceMessage: "ws.updates.preferencesUnread" }); }
-    if (this.disposed || owner !== this.lifecycle) return;
-    this.nextCheck = this.now() + 30000;
+    const owner = this.lifecycle, attempt = ++this.startAttempt;
+    const initialPreferences = this.value.preferences;
+    const starting = () => this.current(owner) && attempt === this.startAttempt;
+    this.disposed = false; clearTimeout(this.first); clearInterval(this.timer);
+    try {
+      const preferences = await this.deps.load();
+      if (!starting()) return;
+      const current = this.value.preferences;
+      this.update({ preferences: {
+        autoCheck: current.autoCheck === initialPreferences.autoCheck ? preferences.autoCheck : current.autoCheck,
+        lastChecked: current.lastChecked ?? preferences.lastChecked,
+        skippedVersion: current.skippedVersion === initialPreferences.skippedVersion ? preferences.skippedVersion : current.skippedVersion,
+        snooze: current.snooze === initialPreferences.snooze ? preferences.snooze : current.snooze,
+      } });
+    } catch {
+      if (starting() && this.value.preferences === initialPreferences) {
+        this.update({ preferences: { ...updateDefaults(), autoCheck: false }, preferenceMessage: "ws.updates.preferencesUnread" });
+      }
+    }
+    if (!starting()) return;
+    if (this.nextCheck === Infinity) this.nextCheck = this.now() + 30000;
     this.first = setTimeout(() => { void this.wake(); }, 30000);
     this.timer = setInterval(() => { void this.wake(); }, 60000);
   }
@@ -162,7 +180,8 @@ export class WorkspaceUpdater {
     if (!this.allowed() || this.operation || this.value.phase !== "ready" || !this.handle) return;
     const owner = this.lifecycle, handle = this.handle;
     this.operation = "restart";
-    let lease: { id: string } | undefined;
+    let lease: UpdateLease | undefined;
+    this.update({ installing: true, message: "" });
     try {
       const { running } = await this.deps.activity();
       if (!this.current(owner)) return;
@@ -170,14 +189,22 @@ export class WorkspaceUpdater {
       // Host refuses new work between this atomic idle check and install/restart.
       lease = await this.deps.prepare();
       if (!this.current(owner)) return;
-      this.update({ installing: true, message: "" });
+      if (lease.isCurrent?.() === false) {
+        this.update({ message: "ws.updates.restartUnknown" });
+        return;
+      }
       await handle.install();
-      if (this.current(owner)) await this.deps.restart();
+      if (!this.current(owner)) return;
+      if (lease.isCurrent?.() === false) this.update({ message: "ws.updates.restartUnknown" });
+      else await this.deps.restart();
     } catch {
-      if (this.current(owner)) this.update({ message: "ws.updates.restartUnknown", installing: false });
+      if (this.current(owner)) this.update({ message: "ws.updates.restartUnknown" });
     } finally {
-      if (lease) await this.deps.release(lease.id).catch(() => {});
-      if (owner === this.lifecycle) this.operation = null;
+      if (lease) await lease.release().catch(() => {});
+      if (owner === this.lifecycle) {
+        this.operation = null;
+        this.update({ installing: false });
+      }
     }
   }
   hideNotice() { this.noticeDismissed = true; this.update({ notice: false }); }

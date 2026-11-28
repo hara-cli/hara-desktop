@@ -226,3 +226,17 @@ test("no-update and failure receipts render in settings, the visible notice, and
     assert.match(failed, /<button [^>]*disabled=""/);
   }
 });
+
+test("a missing target stays generic in all three languages and confirmed mismatch does not claim a download", () => {
+  for (const locale of locales) {
+    const t = makeT(locale), notice = message => render("WorkspaceUpdateNotice", {
+      controller: updater(updateView({ phase: "error", failure: "check", message })), info,
+    }, locale);
+    const missing = notice("ws.updates.serviceFailed");
+    assert.ok(missing.includes(escape(t("ws.updates.serviceFailed"))));
+    assert.doesNotMatch(missing, /Mac|architect|下载已停止|已停止下載/u);
+    const mismatch = notice("ws.updates.archMismatch");
+    assert.match(mismatch, /architecture|架構|架构/u);
+    assert.doesNotMatch(mismatch, /download stopped|下载已停止|已停止下載/u);
+  }
+});

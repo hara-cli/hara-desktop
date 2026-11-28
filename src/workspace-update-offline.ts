@@ -1,7 +1,7 @@
 // HARA-FB-001698: Desktop updates must still reach users whose Workspace engine cannot start or attach.
 // Check, signed download and install use only the native updater; the engine's idle lease is replaced
-// by a native "no engine is running or starting" answer, and any doubt keeps the install refused.
-import { WorkspaceUpdater, updateDefaults, type UpdateHandle, type UpdatePreferences } from "./workspace-updater-state.ts";
+// by a native lease that excludes app-owned engine startup through install and restart.
+import { WorkspaceUpdater, updateDefaults, type UpdateHandle, type UpdateLease, type UpdatePreferences } from "./workspace-updater-state.ts";
 
 export const LOCAL_UPDATE_PREFERENCES_KEY = "hara.desktopUpdatePreferences";
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
@@ -36,8 +36,29 @@ export async function withEngineOffline<T>(primary: () => Promise<T>, offline: T
   }
 }
 
+/** Bind the lease to the exact startup snapshot, including across late RPC replies. */
+export async function prepareWorkspaceUpdate<Model>(
+  getStartup: () => { model: Model | null; phase: string },
+  prepareOnline: (model: Model) => Promise<UpdateLease>,
+  prepareOffline: () => Promise<UpdateLease>,
+): Promise<UpdateLease> {
+  const startup = getStartup();
+  const isCurrent = () => getStartup() === startup;
+  if (startup.phase !== "ready" && startup.phase !== "failed" && startup.phase !== "disconnected") {
+    throw new Error("Workspace engine startup is in progress");
+  }
+  let lease: UpdateLease;
+  try {
+    lease = startup.model ? await prepareOnline(startup.model) : await prepareOffline();
+  } catch (error) {
+    if (!startup.model || !isCurrent() || !engineUnreachable(error)) throw error;
+    lease = await prepareOffline();
+  }
+  return { release: lease.release, isCurrent };
+}
+
 /** Updater for the startup-failure screen, where no engine RPC exists at all. */
-export function createEngineFreeUpdater(deps: { check(): Promise<UpdateHandle | null>; engineStopped(): Promise<boolean>; restart(): Promise<void>;
+export function createEngineFreeUpdater(deps: { check(): Promise<UpdateHandle | null>; engineStopped(): Promise<boolean>; prepare(): Promise<UpdateLease>; restart(): Promise<void>;
   storage: Storage | null; error(error: unknown): string; now?: () => number; publicUpdatesAllowed?: () => boolean }) {
   const stopped = () => deps.engineStopped().catch(() => false);
   return new WorkspaceUpdater({
@@ -45,7 +66,6 @@ export function createEngineFreeUpdater(deps: { check(): Promise<UpdateHandle | 
     load: async () => readLocalUpdatePreferences(deps.storage),
     save: async value => writeLocalUpdatePreferences(deps.storage, value),
     activity: async () => ({ running: await stopped() ? 0 : 1 }),
-    prepare: async () => { if (!await stopped()) throw new Error("A Workspace engine may be running"); return { id: "" }; },
-    release: async () => {},
+    prepare: deps.prepare,
   });
 }

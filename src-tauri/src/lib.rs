@@ -212,19 +212,22 @@ async fn desktop_check_update<R: tauri::Runtime>(webview: tauri::Webview<R>) -> 
         .timeout(std::time::Duration::from_secs(20));
     if let Some(target) = desktop_updater_target() { builder = builder.target(target); }
     let updater = builder.build().map_err(|_| "Hara updater unavailable".to_string())?;
-    let update = updater.check().await.map_err(|error| match error {
-        tauri_plugin_updater::Error::Reqwest(cause) if cause.is_connect() || cause.is_timeout() => "HARA_UPDATE_TRANSPORT",
-        tauri_plugin_updater::Error::UnsupportedArch
-        | tauri_plugin_updater::Error::TargetNotFound(_)
-        | tauri_plugin_updater::Error::TargetsNotFound(_) => "HARA_UPDATE_ARCHITECTURE",
-        _ => "HARA_UPDATE_UNAVAILABLE",
-    }.to_string())?;
+    let update = updater.check().await.map_err(|error| desktop_update_check_error(&error).to_string())?;
     Ok(update.map(|update| {
         let current_version = update.current_version.clone(); let version = update.version.clone();
         let body = update.body.clone(); let date = update.date.map(|date| date.to_string()); let raw_json = update.raw_json.clone();
         let rid = webview.resources_table().add(update);
         serde_json::json!({ "rid": rid, "currentVersion": current_version, "version": version, "body": body, "date": date, "rawJson": raw_json })
     }))
+}
+
+fn desktop_update_check_error(error: &tauri_plugin_updater::Error) -> &'static str {
+    match error {
+        tauri_plugin_updater::Error::Reqwest(cause) if cause.is_connect() || cause.is_timeout() => "HARA_UPDATE_TRANSPORT",
+        // Missing target entries include Windows installer formats. Only the renderer's
+        // validation of a selected Mac manifest can prove an architecture mismatch.
+        _ => "HARA_UPDATE_UNAVAILABLE",
+    }
 }
 
 #[tauri::command]
@@ -1461,7 +1464,39 @@ fn legacy_source_home(os_home: &Path, debug: bool, isolated_candidate: bool, req
     Ok(os_home.to_path_buf())
 }
 // Outcome-unknown startup is retained. Retrying attachment must not spawn a second Core.
-static WORKSPACE_START_LOCK: std::sync::Mutex<Option<OwnedWorkspaceStartup>> = std::sync::Mutex::new(None);
+struct WorkspaceStartState {
+    pending: Option<OwnedWorkspaceStartup>,
+    offline_update: Option<u32>,
+    next_update_id: u32,
+}
+
+impl WorkspaceStartState {
+    const fn new() -> Self {
+        Self { pending: None, offline_update: None, next_update_id: 0 }
+    }
+
+    fn allow_start(&self) -> Result<(), String> {
+        if self.offline_update.is_some() { return Err("Workspace update installation is in progress".into()); }
+        Ok(())
+    }
+
+    fn prepare_offline_update(&mut self, stopped: impl FnOnce() -> bool) -> Result<u32, String> {
+        if self.pending.is_some() || self.offline_update.is_some() || !stopped() {
+            return Err("Workspace engine is running, starting, or unavailable for update".into());
+        }
+        let id = self.next_update_id.checked_add(1).ok_or("Workspace update lease exhausted")?;
+        self.next_update_id = id;
+        self.offline_update = Some(id);
+        Ok(id)
+    }
+
+    fn release_offline_update(&mut self, id: u32) {
+        if self.offline_update == Some(id) { self.offline_update = None; }
+    }
+}
+
+static WORKSPACE_START_LOCK: std::sync::Mutex<WorkspaceStartState> =
+    std::sync::Mutex::new(WorkspaceStartState::new());
 
 // Startup diagnostics (HARA-FB-001698): fixed native failure text, never tokens or renderer input, kept
 // next to the account's .hara data. Core's stderr goes to a file (not a pipe) because the engine may
@@ -1608,11 +1643,13 @@ fn validated_workspace_locale(value: Option<&str>) -> Result<&str, String> {
 
 fn connect_or_start_workspace(client_locale: Option<String>) -> Result<WorkspaceDevConnection, String> {
     let locale = validated_workspace_locale(client_locale.as_deref())?;
-    let mut pending = WORKSPACE_START_LOCK.lock().map_err(|_| "Workspace startup lock unavailable")?;
+    let mut startup = WORKSPACE_START_LOCK.lock().map_err(|_| "Workspace startup lock unavailable")?;
+    startup.allow_start()?;
+    let pending = &mut startup.pending;
     let root = workspace_root()?;
     if let Some(owned) = pending.as_ref() {
         if owned.root != root { return Err("Another owned Workspace startup is still pending; no new engine was launched".into()); }
-        return observe_owned_workspace_start(&mut pending, std::time::Duration::from_secs(20));
+        return observe_owned_workspace_start(pending, std::time::Duration::from_secs(20));
     }
     let discovery = root.join("home/.hara/workspace-runtime/serve-v2.json");
     if discovery.exists() {
@@ -1654,7 +1691,7 @@ fn connect_or_start_workspace(client_locale: Option<String>) -> Result<Workspace
     #[cfg(windows)] { use std::os::windows::process::CommandExt; command.creation_flags(0x08000000); }
     let child = command.spawn().map_err(|_| "Cannot start Workspace Core")?;
     *pending = Some(OwnedWorkspaceStartup { root, child });
-    observe_owned_workspace_start(&mut pending, std::time::Duration::from_secs(20))
+    observe_owned_workspace_start(pending, std::time::Duration::from_secs(20))
 }
 
 #[tauri::command]
@@ -1676,15 +1713,37 @@ fn workspace_engine_stopped_at(root: &Path) -> bool {
     }
 }
 
-#[tauri::command]
-fn workspace_engine_stopped() -> bool {
-    let Ok(pending) = WORKSPACE_START_LOCK.try_lock() else { return false };
-    if pending.is_some() { return false; }
+fn formal_workspace_engine_stopped() -> bool {
     // A refused root never reached spawn; still inspect the default location rather than assume.
     match workspace_root().or_else(|_| hara_data_dir().map(|data| data.join("workspaces-v1"))) {
         Ok(root) => workspace_engine_stopped_at(&root),
         Err(_) => false,
     }
+}
+
+#[tauri::command]
+fn workspace_engine_stopped() -> bool {
+    WORKSPACE_START_LOCK.try_lock().is_ok_and(|startup| {
+        startup.pending.is_none() && formal_workspace_engine_stopped()
+    })
+}
+
+#[tauri::command]
+fn workspace_prepare_offline_update<R: tauri::Runtime>(webview: tauri::Webview<R>) -> Result<u32, String> {
+    if webview.label() != "main" || desktop_update_entry(&webview.config().identifier) != Some("workspace") {
+        return Err("HARA_UPDATE_UNAVAILABLE".into());
+    }
+    WORKSPACE_START_LOCK.try_lock().map_err(|_| "Workspace startup lock unavailable")?
+        .prepare_offline_update(formal_workspace_engine_stopped)
+}
+
+#[tauri::command]
+fn workspace_release_offline_update<R: tauri::Runtime>(webview: tauri::Webview<R>, id: u32) -> Result<(), String> {
+    if webview.label() != "main" || desktop_update_entry(&webview.config().identifier) != Some("workspace") {
+        return Err("HARA_UPDATE_UNAVAILABLE".into());
+    }
+    WORKSPACE_START_LOCK.lock().map_err(|_| "Workspace startup lock unavailable")?.release_offline_update(id);
+    Ok(())
 }
 
 #[cfg(all(test, unix))]
@@ -1713,6 +1772,39 @@ mod workspace_startup_log_tests {
 #[cfg(all(test, unix))]
 mod workspace_engine_stopped_tests {
     use super::*;
+
+    #[test]
+    fn offline_update_holds_the_startup_exclusion_until_its_own_release() {
+        let mut startup = WorkspaceStartState::new();
+        assert!(startup.prepare_offline_update(|| false).is_err());
+        assert!(startup.allow_start().is_ok());
+        let first = startup.prepare_offline_update(|| true).unwrap();
+        assert!(startup.allow_start().is_err());
+        assert!(startup.prepare_offline_update(|| panic!("must not probe twice")).is_err());
+        startup.release_offline_update(first);
+        let second = startup.prepare_offline_update(|| true).unwrap();
+        assert_ne!(first, second);
+        startup.release_offline_update(first);
+        assert!(startup.allow_start().is_err());
+        startup.release_offline_update(second);
+        assert!(startup.allow_start().is_ok());
+    }
+
+    #[test]
+    fn reconnect_during_offline_install_is_refused_before_starting_core() {
+        let id = WORKSPACE_START_LOCK.lock().unwrap().prepare_offline_update(|| true).unwrap();
+        let result = connect_or_start_workspace(None);
+        WORKSPACE_START_LOCK.lock().unwrap().release_offline_update(id);
+        assert!(matches!(result, Err(error) if error == "Workspace update installation is in progress"));
+    }
+
+    #[test]
+    fn missing_windows_updater_targets_are_generic_check_failures() {
+        use tauri_plugin_updater::Error::{TargetNotFound, TargetsNotFound};
+        for error in [TargetNotFound("windows-x86_64-msi".into()), TargetsNotFound(vec!["windows-x86_64-nsis".into()])] {
+            assert_eq!(desktop_update_check_error(&error), "HARA_UPDATE_UNAVAILABLE");
+        }
+    }
     use std::os::unix::fs::PermissionsExt;
 
     fn runtime_root() -> PathBuf {
@@ -4049,6 +4141,8 @@ pub fn run() {
             desktop_check_update,
             desktop_restart_for_update,
             workspace_engine_stopped,
+            workspace_prepare_offline_update,
+            workspace_release_offline_update,
             classify_attachment_paths,
             write_temp_image,
             read_presentation_image,

@@ -10,7 +10,8 @@ import type { Key, makeT } from "./i18n";
 import { workspaceMessageText } from "./workspace-settings-copy";
 import { ToggleSwitch } from "./ToggleSwitch";
 import type { WorkspaceDevModel } from "./workspace-dev-state";
-import { createEngineFreeUpdater, engineUnreachable, readLocalUpdatePreferences, withEngineOffline, writeLocalUpdatePreferences } from "./workspace-update-offline";
+import type { WorkspaceStartupView } from "./workspace-startup";
+import { createEngineFreeUpdater, engineUnreachable, prepareWorkspaceUpdate, readLocalUpdatePreferences, withEngineOffline, writeLocalUpdatePreferences } from "./workspace-update-offline";
 import { useDesktopVersion, type DesktopVersionInfo, type UpdateAvailability } from "./desktop-update-session";
 export type { DesktopVersionInfo } from "./desktop-update-session";
 
@@ -23,17 +24,20 @@ const errorKey: Record<ReturnType<typeof desktopUpdaterErrorCode>, Key> = {
 const engineStopped = () => invoke<boolean>("workspace_engine_stopped");
 const webStorage = () => { try { return localStorage; } catch { return null; } };
 const noSubscribe = () => () => {};
-const noLease = { id: "" };
+const prepareOffline = async () => {
+  const id = await invoke<number>("workspace_prepare_offline_update");
+  return { release: () => invoke<void>("workspace_release_offline_update", { id }) };
+};
 export const unavailableWorkspaceUpdates = {
   info: null, availability: "unavailable" as const, retry: undefined,
   controller: createEngineFreeUpdater({
-    check: checkDesktopUpdate, engineStopped, restart: () => invoke("desktop_restart_for_update"),
+    check: checkDesktopUpdate, engineStopped, prepare: prepareOffline, restart: () => invoke("desktop_restart_for_update"),
     error: () => "ws.updates.serviceFailed", storage: null, publicUpdatesAllowed: () => false,
   }),
 };
 
 // Owned by the native Workspace entry, above the boot and connected surfaces.
-export function useWorkspaceUpdater(model: WorkspaceDevModel | null, mode: "workspace" | "lab", recovery: boolean) {
+export function useWorkspaceUpdater(model: WorkspaceDevModel | null, mode: "workspace" | "lab", recovery: boolean, getStartup: () => WorkspaceStartupView) {
   const version = useDesktopVersion(mode);
   const executionMode = useSyncExternalStore(model?.subscribe ?? noSubscribe,
     () => model?.getSnapshot().directory?.executionMode,
@@ -44,7 +48,6 @@ export function useWorkspaceUpdater(model: WorkspaceDevModel | null, mode: "work
   const engine = useRef(model);
   allowed.current = enabled;
   engine.current = model;
-  const owners = useRef(new Map<string, WorkspaceDevModel>());
   const [controller] = useState(() => new WorkspaceUpdater({
     check: () => checkDesktopUpdate(),
     publicUpdatesAllowed: () => allowed.current,
@@ -73,21 +76,11 @@ export function useWorkspaceUpdater(model: WorkspaceDevModel | null, mode: "work
       return model ? withEngineOffline(() => model.activity(), { running: 0 }, engineStopped)
         : { running: await engineStopped().catch(() => false) ? 0 : 1 };
     },
-    prepare: async () => {
-      const model = engine.current;
-      if (!model) {
-        if (!await engineStopped()) throw new Error("A Workspace engine may be running");
-        return noLease;
-      }
-      const lease = await withEngineOffline(() => model.prepareUpdate(), noLease, engineStopped);
-      if (lease.id) owners.current.set(lease.id, model);
-      return lease;
-    },
-    release: async id => {
-      const model = owners.current.get(id);
-      owners.current.delete(id);
-      await model?.releaseUpdate(id);
-    },
+    prepare: () => prepareWorkspaceUpdate(getStartup, async model => {
+      const { id } = await model.prepareUpdate();
+      if (!id) throw new Error("Workspace engine did not issue an update lease");
+      return { release: () => model.releaseUpdate(id) };
+    }, prepareOffline),
     restart: () => invoke("desktop_restart_for_update"),
     error: (error, phase) => errorKey[desktopUpdaterErrorCode(error, phase)],
   }));
@@ -252,8 +245,8 @@ export function DevelopmentUpdateVersion({ info, onCopyVersion, copied, copyFail
   </section>;
 }
 
-export function WorkspaceUpdateNotice({ controller, info = null, onView, inline = false }: {
-  controller: WorkspaceUpdater; info?: DesktopVersionInfo | null; onView?: () => void; inline?: boolean;
+export function WorkspaceUpdateNotice({ controller, info = null, onView, inline = false, readOnly = false }: {
+  controller: WorkspaceUpdater; info?: DesktopVersionInfo | null; onView?: () => void; inline?: boolean; readOnly?: boolean;
 }) {
   const value = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const { t } = useWorkspaceLocale();
@@ -269,7 +262,7 @@ export function WorkspaceUpdateNotice({ controller, info = null, onView, inline 
     }}>
     <UpdateCopy value={value} info={info} />
     {value.phase === "downloading" ? <Progress value={value} t={t} /> : null}
-    <div className="wsd-card-actions">
+    {!readOnly ? <div className="wsd-card-actions">
       {value.phase === "error" ? <button className="wsd-primary" onClick={() => void controller.check()}>{t("ws.action.retry")}</button> : null}
       {value.phase === "available" ? <>
         <button className="wsd-primary" onClick={() => void controller.download()}>{t("ws.updates.now")}</button>
@@ -277,6 +270,6 @@ export function WorkspaceUpdateNotice({ controller, info = null, onView, inline 
         <button onClick={() => void controller.skip()}>{t("ws.updates.skip")}</button>
       </> : <button disabled={value.installing} onClick={dismiss}>{t("ws.updates.dismiss")}</button>}
       {onView ? <button onClick={onView}>{t("ws.updates.view")}</button> : null}
-    </div>
+    </div> : null}
   </aside>;
 }

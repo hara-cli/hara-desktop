@@ -1,6 +1,8 @@
 // Real updater components and controller with synthetic native metadata and update handles.
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
+import { SettingsContent, type WorkspaceSettingsProps } from "../../src/WorkspaceSettings";
+import type { WorkspaceDevModel } from "../../src/workspace-dev-state";
 import { WorkspaceBootUpdate, WorkspaceSoftwareUpdate, WorkspaceUpdateNotice } from "../../src/WorkspaceSoftwareUpdate";
 import { useDesktopUpdateMenu, useDesktopVersion } from "../../src/desktop-update-session";
 import { useWorkspaceLocale } from "../../src/workspace-shell-hooks";
@@ -78,8 +80,7 @@ const controller = new WorkspaceUpdater({
   load: async () => updateDefaults(),
   save: async () => {},
   activity: async () => ({ running: 0 }),
-  prepare: async () => ({ id: "fixture" }),
-  release: async () => {},
+  prepare: async () => ({ release: async () => {} }),
   restart: async () => { counts.restarts++; },
   error: (_error, phase) => phase === "download" ? "ws.updates.signatureFailed" : "ws.updates.connectionFailed",
   now: () => Date.UTC(2026, 10, 28, 11, 32, 14),
@@ -92,6 +93,29 @@ function sendMenu(stale = false) {
   for (const listener of eventListeners.values()) eventHandlers.get(listener)?.({ payload: { generation: stale ? generation - 1 : generation, sequence } });
 }
 
+const sampleWorkspace = {
+  workspaceId: "fixture", resourceGeneration: "generation-fixture", label: "Fixture", selectedAgentId: "main",
+  syntheticOnly: true, executionMode: "workspace",
+  agents: [{ agentId: "main", kind: "agent", state: "active", identity: { displayName: "Hara" } }],
+  connections: { revision: 1, defaultConnectionId: null, connections: [] }, approvals: [],
+  conversation: { history: [], state: "idle", usage: { modelCalls: 0 }, runUsage: { modelCalls: 0 } },
+};
+const settingsSnapshot = {
+  workspaceId: "fixture", workspace: sampleWorkspace,
+  directory: { workspaces: [{ workspaceId: "fixture", label: "Fixture", role: "owner", active: true, kind: "personal" }] },
+};
+const settingsModel = {
+  getSnapshot: () => settingsSnapshot,
+  subscribe: () => () => {},
+  supportsExtensions: () => true,
+  extensions: async () => ({
+    workspaceId: "fixture", resourceGeneration: "generation-fixture", revision: 1, readOnly: false,
+    sources: [{ sourceId: "test", name: "Synthetic extension", kind: "mcp", status: "approved",
+      allowedTools: [], tools: [], enabled: false, assignedAgentCount: 0 }],
+  }),
+} as unknown as WorkspaceDevModel;
+const theme = { preference: "system", settings: { readOnly: false }, notice: "", change() {}, changeDetails() {} } as WorkspaceSettingsProps["theme"];
+
 function Fixture() {
   const { locale, t } = useWorkspaceLocale();
   const [surface, setSurface] = useState(params.get("surface") ?? "settings");
@@ -100,6 +124,9 @@ function Fixture() {
   useDesktopUpdateMenu(result.info, eligible, locale, () => { void controller.check(); });
   const props = { controller, info: result.info, availability: result.availability, onRetry: result.retry };
   chooseSurface = setSurface;
+  if (surface === "discard") return <SettingsContent model={settingsModel} mainModel={settingsModel}
+    initialPage="plugins" root="/fixture" production theme={theme} updater={controller} versionInfo={result.info}
+    updateAvailability={result.availability} onClose={() => setSurface("notice")} onCreateSkill={() => {}} />;
   const settings = surface === "settings" || surface === "other-settings";
   return <div className={settings ? "hs wsd-app wss-app" : "hs wsd-app vg-app hd-redesign"} data-platform="macos" style={{ minHeight: "100vh", position: "relative" }}>
     {settings ? <><aside className="wss-nav"><h1>{t("ws.settings")}</h1><nav aria-label={t("ws.settings.navigation")}>

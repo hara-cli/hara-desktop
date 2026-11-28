@@ -34,7 +34,6 @@ export type DesktopUpdateErrorCode = "transport" | "architecture" | "signature" 
 export function desktopUpdaterErrorCode(error: unknown, phase: "check" | "download" = "check"): DesktopUpdateErrorCode {
   if (error instanceof DesktopUpdaterArchitectureError) return "architecture";
   if (error === "HARA_UPDATE_TRANSPORT") return "transport";
-  if (error === "HARA_UPDATE_ARCHITECTURE") return "architecture";
   // The pinned plugin serializes minisign::InvalidSignature as this exact constant.
   // HTTP status text, URLs and arbitrary errors are never interpreted or shown.
   if (phase === "download" && error === "The signature verification failed") return "signature";

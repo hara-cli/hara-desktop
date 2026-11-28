@@ -8,7 +8,7 @@ const DIAGNOSTIC_COPY: Record<string, Key> = {
   CORE_HANDSHAKE_FAILED: "ws.boot.handshakeFailed", WORKSPACE_LOAD_FAILED: "ws.boot.loadFailed", CORE_ROOT_REFUSED: "ws.boot.rootRefused",
 };
 
-export function WorkspaceBoot({ view, t, mode, onReconnect, update }: { view: WorkspaceStartupView; t: ReturnType<typeof makeT>; mode: "workspace" | "lab"; onReconnect(): void; update?: ReactNode }) {
+export function WorkspaceBoot({ view, t, mode, onReconnect, update, reconnectBlocked = false }: { view: WorkspaceStartupView; t: ReturnType<typeof makeT>; mode: "workspace" | "lab"; onReconnect(): void; reconnectBlocked?: boolean; update?: ReactNode }) {
   const busy = ["connecting", "handshake", "loading"].includes(view.phase);
   const stage = view.phase === "handshake" ? "ws.boot.handshake" : view.phase === "loading" ? "ws.boot.opening" : busy ? "ws.boot.connecting"
     : mode === "lab" ? "ws.boot.labFailed" : DIAGNOSTIC_COPY[view.diagnostic ?? ""] ?? "ws.boot.failed";
@@ -16,7 +16,7 @@ export function WorkspaceBoot({ view, t, mode, onReconnect, update }: { view: Wo
     <HaraLogo size={48} /><h1 id="workspace-boot-title">{mode === "lab" ? "Hara Workspace Lab" : "Hara"}</h1>
     <p role="status" aria-live="polite">{t(stage)}</p>
     <p className="wsd-boot-attempt">{t("ws.boot.attempt", { n: view.attempt })}{view.diagnostic ? <> · <code>{view.diagnostic}</code></> : null}</p>
-    <button type="button" className="hs-btn sec" disabled={busy} aria-busy={busy} onClick={onReconnect}>{t(busy ? "ws.boot.reconnecting" : "ws.reconnect")}</button>
+    <button type="button" className="hs-btn sec" disabled={busy || reconnectBlocked} aria-busy={busy} onClick={onReconnect}>{t(busy ? "ws.boot.reconnecting" : "ws.reconnect")}</button>
     <small>{t(mode === "lab" ? "ws.lab.note" : "ws.boot.retained")}</small>
     {mode === "workspace" && view.phase === "failed" ? <><small className="wsd-boot-log">{t("ws.boot.logHint")}</small>{update ?? null}</> : null}
   </div>;

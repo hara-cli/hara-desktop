@@ -12,7 +12,7 @@ async function fixture(run) {
   const deps = { check:async()=>{await fetch(endpoint);return { version:"999.0.0",close:async()=>{},
       download:async()=>{counts.downloads++;await fetch(endpoint);},install:async()=>{counts.installs++;}};},
     load:async()=>updateDefaults(),save:async()=>{},activity:async()=>({running:0}),
-    prepare:async()=>{counts.prepares++;return {id:"fixture"};},release:async()=>{},
+    prepare:async()=>{counts.prepares++;return {release:async()=>{}};},
     restart:async()=>{counts.restarts++;},error:()=>"fixture failure",now:()=>Infinity };
   try { await run({counts,deps}); }finally{await new Promise(resolve=>server.close(resolve));}
 }

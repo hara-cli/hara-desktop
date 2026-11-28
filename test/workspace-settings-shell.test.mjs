@@ -22,7 +22,7 @@ const render = (name, props) => {
 const snapshot = id => ({ workspaceId: id, resourceGeneration: "generation-" + id, label: id, selectedAgentId: "main", syntheticOnly: false, executionMode: "workspace",
   agents: [{ agentId: "main", kind: "main", state: "active", identity: { displayName: "Hara" }, runtime: { id: "pi", label: "Pi", available: true } }],
   connections: { revision: 1, defaultConnectionId: null, connections: [] }, approvals: [], conversation: { history: [], state: "idle", usage: { modelCalls: 0 }, runUsage: { modelCalls: 0 } } });
-function controller() { return new WorkspaceUpdater({ load: async () => updateDefaults(), save: async () => {}, check: async () => null, activity: async () => ({ running: 0 }), prepare: async () => ({ id: "fixture" }), release: async () => {}, restart: async () => {}, error: () => "Fixture error" }); }
+function controller() { return new WorkspaceUpdater({ load: async () => updateDefaults(), save: async () => {}, check: async () => null, activity: async () => ({ running: 0 }), prepare: async () => ({ release: async () => {} }), restart: async () => {}, error: () => "Fixture error" }); }
 const info = { desktop: "1.0.0", engine: "1.0.0", channel: "candidate", arch: "aarch64" };
 function settings(page, kind = "personal") {
   const workspace = snapshot("A"), value = { workspaceId: "A", workspace, directory: { workspaces: [{ workspaceId: "A", label: "A", role: "owner", active: true, kind }] }, error: "" };
