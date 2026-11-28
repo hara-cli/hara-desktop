@@ -725,7 +725,7 @@ test("settings use shared page templates and keep Desktop, engine, and update st
   assert.match(app, /await candidate\.download\(\(event\) => \{[\s\S]*setUpdAvail\(""\)/, "ready and available update states cannot conflict");
   assert.doesNotMatch(app, /downloadAndInstall/, "the updater must not install while the Windows sidecar is running");
   assert.match(app, /setUpdateTone\("error"\)/, "updater failures render as errors");
-  assert.match(app, /desktopUpdateIsSnoozed\(u\.version\)[\s\S]*setUpdateNoticeVisible\(true\)/, "launch checks surface a visible in-app update guide");
+  assert.match(app, /desktopUpdateIsSnoozed\(candidate\.version\)[\s\S]*setUpdateNoticeVisible\(true\)/, "launch checks surface a visible in-app update guide");
   assert.match(app, /UPDATE_SNOOZE_MS = 24 \* 60 \* 60 \* 1_000/, "later snoozes one version instead of permanently hiding updates");
   assert.match(app, /event\.event === "Progress"[\s\S]*event\.data\.chunkLength/, "background downloads expose real progress");
   assert.match(app, /invoke<DesktopUpdateStorageStatus>\("inspect_desktop_update_storage"\)/, "launch inspects Windows updater leftovers");

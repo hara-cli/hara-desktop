@@ -29,11 +29,29 @@ export function assertMacUpdaterManifestTarget(
   }
 }
 
-export function desktopUpdaterErrorText(locale: "en" | "zh", error: unknown): string {
-  if (error instanceof DesktopUpdaterArchitectureError) {
-    return locale === "zh"
-      ? "更新清单中的安装包与本机架构不一致，已停止下载。请稍后重试或使用官网对应的安装包。"
-      : "The update package does not match this Mac's architecture, so the download was stopped. Try again later or use the matching installer from the website.";
-  }
-  return String((error as { message?: unknown } | null)?.message ?? error).slice(0, 160);
+export type DesktopUpdateErrorCode = "transport" | "architecture" | "signature" | "unknown";
+
+export function desktopUpdaterErrorCode(error: unknown, phase: "check" | "download" = "check"): DesktopUpdateErrorCode {
+  if (error instanceof DesktopUpdaterArchitectureError) return "architecture";
+  if (error === "HARA_UPDATE_TRANSPORT") return "transport";
+  if (error === "HARA_UPDATE_ARCHITECTURE") return "architecture";
+  // The pinned plugin serializes minisign::InvalidSignature as this exact constant.
+  // HTTP status text, URLs and arbitrary errors are never interpreted or shown.
+  if (phase === "download" && error === "The signature verification failed") return "signature";
+  return "unknown";
+}
+
+export function desktopUpdaterErrorText(locale: "en" | "zh", error: unknown, phase: "check" | "download" = "check"): string {
+  const code = desktopUpdaterErrorCode(error, phase);
+  return (locale === "zh" ? {
+    architecture: "更新清单中的安装包与本机架构不一致。请使用官网对应的安装包。",
+    transport: "无法连接到更新服务。请检查网络后重试。",
+    signature: "更新签名未通过验证。当前版本仍可使用。",
+    unknown: "更新服务未返回可用结果。当前版本仍可使用。",
+  } : {
+    architecture: "The update package does not match this Mac's architecture. Use the matching installer from the website.",
+    transport: "Could not reach the update service. Check your connection and try again.",
+    signature: "The update signature could not be verified. Your current version is still usable.",
+    unknown: "The update service did not return a usable result. Your current version is still usable.",
+  })[code];
 }

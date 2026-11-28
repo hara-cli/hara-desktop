@@ -14,7 +14,8 @@ import type { WorkspaceDevModel, WorkspaceDevSnapshot } from "./workspace-dev-st
 import WorkspaceRuntimeSettings from "./WorkspaceRuntimeSettings";
 import { WorkspaceDefaultRuntime } from "./WorkspaceDefaultRuntime";
 import { WorkspaceAppearanceAdvanced, WorkspaceConnections, WorkspaceFeaturePanel, WorkspaceThemeSettings, type useStableWorkspaceTheme } from "./WorkspaceSettingsPanels";
-import { WorkspaceSoftwareUpdate, type DesktopVersionInfo } from "./WorkspaceSoftwareUpdate";
+import { WorkspaceSoftwareUpdate, WorkspaceUpdateNotice, type DesktopVersionInfo } from "./WorkspaceSoftwareUpdate";
+import type { UpdateAvailability } from "./desktop-update-session";
 import { hasUpdateAttention, type WorkspaceUpdater } from "./workspace-updater-state";
 import { SettingsLeaveGuard, type SettingsLeaveAction } from "./settings-leave-guard";
 import { settingsAttentionPages } from "./settings-advanced-state";
@@ -37,6 +38,7 @@ const pages: Record<SettingsPage, { name: Key; icon: typeof HomeIcon; detail: Ke
 };
 export interface WorkspaceSettingsProps { mainModel: WorkspaceDevModel; initialPage: SettingsPage; root: string; production: boolean;
   theme: ReturnType<typeof useStableWorkspaceTheme>; updater: WorkspaceUpdater; versionInfo: DesktopVersionInfo | null;
+  updateAvailability?: UpdateAvailability; retryUpdateVersion?: () => void;
   onClose(): void; onCreateSkill(workspaceId: string): void;
   /** Present only when the guide is available (Core G4 + all steps shipped); «Run again» resolves false if it could not start. */
   /** `workspaceId`: the workspace the guide belongs to (the main window's); Settings shows the row only while it shows that workspace. */
@@ -74,9 +76,9 @@ export default function WorkspaceSettings(props: WorkspaceSettingsProps) {
   }, [props.mainModel, props.production]);
   const ready = !props.production || Boolean(session);
   return <SettingsOverlay ready={ready} onClose={props.onClose}>{ready ? <SettingsContent {...props} model={session?.model ?? props.mainModel} />
-    : <div className="hs wsd-app wss-app" lang={locale} data-platform={workspacePlatform()}><aside className="wss-nav"><button className="wss-close" aria-label={t("vg.closeSettings")} onClick={props.onClose}><XMarkIcon className="hico" /></button><h1>{t("ws.settings")}</h1></aside><main className="wss-main"><p role="status">{t(error || "ws.settings.opening")}</p></main></div>}</SettingsOverlay>;
+    : <div className="hs wsd-app wss-app" lang={locale} data-platform={workspacePlatform()}><aside className="wss-nav"><button className="wss-close" aria-label={t("vg.closeSettings")} onClick={props.onClose}><XMarkIcon className="hico" /></button><h1>{t("ws.settings")}</h1></aside><main className="wss-main">{props.updateAvailability === "ready" ? <WorkspaceUpdateNotice controller={props.updater} info={props.versionInfo} inline /> : null}<p role="status">{t(error || "ws.settings.opening")}</p></main></div>}</SettingsOverlay>;
 }
-export function SettingsContent({ model, initialPage, root, production, theme, updater, versionInfo, onClose, onCreateSkill, onboarding }: WorkspaceSettingsProps & { model: WorkspaceDevModel }) {
+export function SettingsContent({ model, initialPage, root, production, theme, updater, versionInfo, updateAvailability, retryUpdateVersion, onClose, onCreateSkill, onboarding }: WorkspaceSettingsProps & { model: WorkspaceDevModel }) {
   const { locale, preference, t: baseT, changeLocale } = useWorkspaceLocale(); const t = settingsTranslator(baseT);
   const rawView = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot), view = localizedWorkspaceView(rawView, locale), updates = useSyncExternalStore(updater.subscribe, updater.getSnapshot, updater.getSnapshot);
   const [page, setPage] = useState<SettingsPage>(initialPage), [scopeOpen, setScopeOpen] = useState(false), [leaveNotice, setLeaveNotice] = useState<"" | Key>("");
@@ -152,6 +154,7 @@ export function SettingsContent({ model, initialPage, root, production, theme, u
     </nav><footer><HaraLogo size={19} /><span>Hara {versionInfo?.desktop ?? ""}<small>{t("ws.settings.savedHere")}</small></span></footer></aside>
     <main className="wss-main" ref={body} tabIndex={-1} inert={Boolean(decision)}><header className="wss-heading"><div><p>{t("ws.settings")} / {device ? t("ws.settings.device") : `${t("ws.settings.workspace")} / ${workspace?.label ?? "—"}`}</p><h1>{t(pages[page].name)}</h1></div>
       <span className="wss-scope-chip">{device ? `${t("ws.settings.device")} · ${t("ws.settings.allSpaces")}` : t("ws.settings.currentOnly")}</span></header><p className="wss-description">{t(pages[page].detail)}</p>
+      {updateAvailability === "ready" && page !== "updates" && !decision ? <WorkspaceUpdateNotice controller={updater} info={versionInfo} onView={() => navigate("updates")} inline /> : null}
       <WorkspaceRpcErrorNotice value={view.error} technicalDetail={view.errorTechnicalDetail} locale={locale} t={t} className="wss-callout" />
       {leaveNotice ? <p className="wss-callout" role="status">{t(leaveNotice)}</p> : null}
       {page === "runtimes" && production && workspace ? <SettingsAttention items={runtimeAttention(workspace, model, t, Boolean(readonly))} /> : null}
@@ -163,7 +166,7 @@ export function SettingsContent({ model, initialPage, root, production, theme, u
             {/* Options come from the registry; only `stable` languages are offered (Jeff decision Q7).
                 zh-Hant is beta for this release: the translations ship in the locale JSON and the
                 contract test still checks them, but the picker must not offer them yet. */}
-            {selectableLanguages().map(language => <option key={language.tag} value={language.tag}>{language.nativeName}</option>)}</select></label><WorkspaceAppearanceAdvanced theme={theme} locale={locale} /></div> : page === "updates" ? <WorkspaceSoftwareUpdate controller={updater} info={versionInfo} />
+            {selectableLanguages().map(language => <option key={language.tag} value={language.tag}>{language.nativeName}</option>)}</select></label><WorkspaceAppearanceAdvanced theme={theme} locale={locale} /></div> : page === "updates" ? <WorkspaceSoftwareUpdate controller={updater} info={versionInfo} availability={updateAvailability} onRetry={retryUpdateVersion} />
         : page === "overview" ? null : !workspace ? <p role="status">{t(view.loading ? "ws.settings.loading" : "ws.settings.createFirst")}</p>
           // General has nothing to edit; it sits outside the read-only fieldset so every member can still copy the path.
           : page === "general" ? <General key={key} workspace={workspace} root={root} role={selected?.role ?? "owner"} kind={selected?.kind ?? "personal"} /> : <fieldset className="wss-content" key={key} disabled={Boolean(readonly)}>
@@ -181,6 +184,7 @@ export function SettingsContent({ model, initialPage, root, production, theme, u
     </main>
     {decision ? <div className="wss-discard-backdrop"><section className="wss-discard-dialog" role="alertdialog" aria-modal="true" aria-labelledby="wss-discard-title" aria-describedby="wss-discard-description">
       <h2 id="wss-discard-title">{t("ws.settings.discard.title")}</h2><p id="wss-discard-description">{t("ws.settings.discard.body")}</p>
+      {updateAvailability === "ready" ? <WorkspaceUpdateNotice controller={updater} info={versionInfo} inline /> : null}
       <div className="wsd-card-actions"><button ref={cancelLeave} onClick={keepEditing}>{t("ws.settings.discard.keep")}</button><button ref={discardLeave} className="wsd-primary" onClick={() => {
         if (leaveGuard.confirm() === "stale") setLeaveNotice("ws.settings.discard.stale");
       }}>{t("ws.settings.discard.leave")}</button></div>

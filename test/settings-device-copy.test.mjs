@@ -44,7 +44,7 @@ for(const locale of ["en","zh-Hans","zh-Hant"])test(`shared connection form and 
   const workspace={workspaceId:"A",resourceGeneration:"g",label:"Synthetic",connections:{revision:1,defaultConnectionId:"c1",connections:[{id:"c1",label:"Fixture",status:"active",defaultModel:"m",keySaved:true,keyState:"saved"}]}};
   const panel=renderToStaticMarkup(createElement(module.exports.WorkspaceConnections,{model,workspace}));assert.ok(panel.includes(esc(t("ws.connections.savedKey"))));assert.ok(!panel.includes(esc(raw("ws.connections.keyNote"))));
   const value={phase:"error",version:null,notes:"",downloaded:0,total:0,notice:false,message:"ws.updates.archMismatch",preferences:{channel:"stable",autoCheck:false,lastChecked:null},installing:false};const controller={subscribe:()=>()=>{},getSnapshot:()=>value};
-  const update=renderToStaticMarkup(createElement(module.exports.WorkspaceSoftwareUpdate,{controller,info:null}));assert.ok(update.includes(esc(t("ws.updates.archMismatch"))));assert.ok(!update.includes(esc(raw("ws.updates.archMismatch"))));
+  const update=renderToStaticMarkup(createElement(module.exports.WorkspaceSoftwareUpdate,{controller,info:{desktop:"1.3.0",engine:"1.3.0",arch:"x64",channel:"stable",publicUpdatesAllowed:true}}));assert.ok(update.includes(esc(t("ws.updates.archMismatch"))));assert.ok(!update.includes(esc(raw("ws.updates.archMismatch"))));
  }finally{if(storage)Object.defineProperty(globalThis,"localStorage",storage);else delete globalThis.localStorage;if(nav)Object.defineProperty(globalThis,"navigator",nav);else delete globalThis.navigator;}
 });
 

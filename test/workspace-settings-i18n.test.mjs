@@ -18,7 +18,7 @@ const files = ["WorkspaceSettings.tsx", "WorkspaceSettingsPanels.tsx", "Workspac
 const bundle = await build({ stdin: { contents: `export {SettingsContent} from "./src/WorkspaceSettings.tsx";
   export {WorkspaceConnections, WorkspaceFeaturePanel, WorkspaceThemeSettings} from "./src/WorkspaceSettingsPanels.tsx";
   export {WorkspaceConnectionForm, default as Runtime} from "./src/WorkspaceRuntimeSettings.tsx";
-  export {WorkspaceSoftwareUpdate, WorkspaceUpdateNotice} from "./src/WorkspaceSoftwareUpdate.tsx";`,
+  export {WorkspaceSoftwareUpdate, WorkspaceUpdateNotice, WorkspaceBootUpdate} from "./src/WorkspaceSoftwareUpdate.tsx";`,
   loader: "tsx", resolveDir: fileURLToPath(new URL("../", import.meta.url)) }, bundle: true, platform: "node", format: "cjs", jsx: "automatic",
   external: ["react"], loader: { ".css": "empty", ".svg": "dataurl" }, write: false });
 const module = { exports: {} }; new Function("require", "module", "exports", bundle.outputFiles[0].text)(require, module, module.exports);
@@ -33,10 +33,10 @@ const workspace = { workspaceId: "A", resourceGeneration: "generation-A", label:
   agents: [{ agentId: "main", kind: "main", state: "active", identity: { displayName: "Hara" }, runtime: { id: "pi", label: "Pi", available: true } }],
   connections: { revision: 1, defaultConnectionId: "one", connections: [{ id: "one", label: "Connection Alpha", provider: "openai", defaultModel: "fixture-model", baseURL: "https://example.invalid/v1", keyState: "saved", keySaved: true, status: "active" }] },
   approvals: [], conversation: { history: [], state: "idle", usage: { modelCalls: 0 }, runUsage: { modelCalls: 0 } } };
-const info = { desktop: "1.1.0", engine: "1.0.2", channel: "fixture", arch: "aarch64" };
+const info = { desktop: "1.1.0", engine: "1.0.2", channel: "fixture", arch: "aarch64", publicUpdatesAllowed: true };
 const theme = { preference: "system", settings: { readOnly: false }, notice: "", change() {}, changeDetails() {} };
 const updateView = (patch = {}) => ({ phase: "latest", version: "1.1.1", notes: "Fixture release notes", downloaded: 50, total: 100,
-  notice: true, message: "", preferences: updateDefaults(), installing: false, ...patch });
+  notice: true, message: "", checkedAt: null, failure: null, preferenceMessage: "", preferences: updateDefaults(), installing: false, ...patch });
 const updater = value => ({ getSnapshot: () => value, subscribe: () => () => {} });
 const escape = value => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#x27;");
 function localized(html, locale) {
@@ -97,7 +97,7 @@ test("settings overview uses singular English only for one active connection and
 test("every updater phase, notice and candidate page uses the current locale without touching updater operations", () => {
   for (const locale of locales) {
     const t = makeT(locale);
-    for (const [phase, title] of [["latest", "checkTitle"], ["checking", "checking"], ["available", "available"], ["downloading", "downloading"], ["ready", "ready"], ["error", "failed"]]) {
+    for (const [phase, title] of [["idle", "checkTitle"], ["checking", "checking"], ["available", "available"], ["downloading", "downloading"], ["ready", "ready"], ["error", "failed"]]) {
       const value = updateView({ phase, message: "ws.updates.signatureFailed" });
       const html = render("WorkspaceSoftwareUpdate", { controller: updater(value), info }, locale);
       assert.ok(html.includes(t(`ws.updates.${title}`, { version: value.version })));
@@ -200,5 +200,29 @@ test("the enabled-but-unavailable notice requires an explicit capability denial,
     const html = render("Runtime", { model: {}, workspace: { ...workspace, runtimes: { options: [{ runtimeId: "kimi", label: "Kimi", registered: true,
       state: "local_registered", generalAgentDriverAvailable: false }], operations: [] } } }, locale);
     assert.equal(html.includes(escape(makeT(locale)("ws.runtimes.driverNote"))), false, "Kimi retains its existing display exception");
+  }
+});
+
+test("no-update and failure receipts render in settings, the visible notice, and recovery", () => {
+  for (const locale of locales) {
+    const t = makeT(locale);
+    for (const name of ["WorkspaceSoftwareUpdate", "WorkspaceUpdateNotice", "WorkspaceBootUpdate"]) {
+      const checkedAt = Date.UTC(2026, 10, 28, 11, 32, 14);
+      const html = render(name, { controller: updater(updateView({ phase: "latest", version: "", checkedAt })),
+        info, availability: "ready" }, locale);
+      assert.ok(html.includes(escape(t("ws.updates.latest"))), name);
+      assert.ok(html.includes(escape(t("ws.updates.checkedVersion", { version: info.desktop, time: new Date(checkedAt).toLocaleString(locale) }))), name);
+      assert.match(html, /role="status"/);
+      const error = render(name, { controller: updater(updateView({ phase: "error", version: "", failure: "automatic", message: "ws.updates.serviceFailed" })),
+        info, availability: "ready" }, locale);
+      assert.match(error, /role="alert"/);
+      assert.ok(error.includes(escape(t("ws.updates.autoFailed"))), name);
+      assert.ok(error.includes(escape(t("ws.action.retry"))), name);
+      localized(error, locale);
+    }
+    const failed = render("WorkspaceSoftwareUpdate", { controller: updater(updateView()), info: null, availability: "failed", onRetry() {} }, locale);
+    assert.ok(failed.includes(escape(t("ws.updates.versionUnavailable"))));
+    assert.ok(failed.includes(escape(t("ws.updates.readVersionAgain"))));
+    assert.match(failed, /<button [^>]*disabled=""/);
   }
 });

@@ -8,6 +8,7 @@ import {
 export {
   DesktopUpdaterArchitectureError,
   assertMacUpdaterManifestTarget,
+  desktopUpdaterErrorCode,
   desktopUpdaterErrorText,
 } from "./desktop-updater-policy";
 export type { MacUpdaterTarget } from "./desktop-updater-policy";

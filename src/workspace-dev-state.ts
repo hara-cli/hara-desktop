@@ -862,8 +862,10 @@ export class WorkspaceDevModel {
   async saveTimingDiagnosticsPreference(alwaysShowTimingDiagnostics: boolean): Promise<WorkspacePreferenceView> {
     const current = await this.preferences(); return this.rpc.request("workspace.preferences.set", { theme: current.theme, expectedRevision: current.revision, alwaysShowTimingDiagnostics });
   }
-  async saveUpdatePreferences(updates: UpdatePreferences): Promise<void> {
-    const current = await this.preferences(); await this.rpc.request("workspace.preferences.set", { theme: current.theme, expectedRevision: current.revision, updates });
+  async saveUpdatePreferences(updates: UpdatePreferences, patch?: Partial<UpdatePreferences>): Promise<void> {
+    const current = await this.preferences();
+    await this.rpc.request("workspace.preferences.set", { theme: current.theme, expectedRevision: current.revision,
+      updates: patch ? { ...updates, ...current.updates, ...patch } : updates });
   }
   async activity(): Promise<{ running: number }> { return this.rpc.request("workspace.activity", {}); }
   async prepareUpdate(): Promise<{ id: string }> { return this.rpc.request("workspace.update.prepare", { approved: true }); }

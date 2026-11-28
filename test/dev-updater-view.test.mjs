@@ -18,6 +18,7 @@ function view(locale) {
     if(name==="react")return {...React,useSyncExternalStore:(_subscribe,get)=>get()};
     if(name==="react/jsx-runtime")return require(name);
     if(name==="./workspace-shell-hooks")return {useWorkspaceLocale:()=>({locale,t:key=>{assert.equal(typeof messages[key],"string",key);return messages[key];}})};
+    if(name==="./workspace-update-offline")return {createEngineFreeUpdater:()=>({})};
     if(name==="./settings-device-copy")return {settingsTranslator:t=>t};
     if(name==="@tauri-apps/api/core")return {isTauri:()=>true,invoke:command=>{native.push(command);throw Error("render must not invoke native operations");}};
     if(name==="./SettingsChrome")return {SettingsAdvanced:({children})=>React.createElement("details",null,children)};
@@ -41,6 +42,6 @@ for(const locale of ["en","zh-Hans","zh-Hant"])test(`Dev ${locale} version view 
 });
 test("formal version view retains its update action and automatic-check control",()=>{
   const f=view("en");const controller={subscribe:()=>()=>{},getSnapshot:()=>({phase:"latest",preferences:updateDefaults(),version:"",installing:false})};
-  const html=renderToStaticMarkup(React.createElement(f.component,{controller,info:{desktop:"1.2.3",engine:"1.3.0",arch:"aarch64",channel:"stable"}}));
+  const html=renderToStaticMarkup(React.createElement(f.component,{controller,info:{desktop:"1.2.3",engine:"1.3.0",arch:"aarch64",channel:"stable",publicUpdatesAllowed:true}}));
   assert.match(html,/<button/);assert.match(html,/role="switch"/);assert.doesNotMatch(html,/hara-desk-dev/);assert.deepEqual(f.native,[]);
 });

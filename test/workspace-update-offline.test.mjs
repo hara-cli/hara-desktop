@@ -53,10 +53,10 @@ test("only an unreachable engine that Desktop shows stopped bypasses the engine'
 
 test("the startup-failure screen and the connected updater are wired to the engine-free paths", () => {
   const local = readFileSync(new URL("../src/WorkspaceLocalDev.tsx", import.meta.url), "utf8");
-  assert.match(local, /<WorkspaceBoot view=\{view\}[^\n]*update=\{<WorkspaceBootUpdate \/>\} \/>/);
+  assert.match(local, /<WorkspaceBoot view=\{view\}[^]*update=\{<WorkspaceBootUpdate controller=\{updates\.controller\}/);
   const updates = readFileSync(new URL("../src/WorkspaceSoftwareUpdate.tsx", import.meta.url), "utf8");
-  assert.match(updates, /activity: \(\) => withEngineOffline\(\(\) => model\.activity\(\), \{ running: 0 \}, engineStopped\)/);
-  assert.match(updates, /prepare: \(\) => withEngineOffline\(\(\) => model\.prepareUpdate\(\), \{ id: "" \}, engineStopped\)/);
+  assert.match(updates, /withEngineOffline\(\(\) => host\.activity\(\), \{ running: 0 \}, engineStopped\)/);
+  assert.match(updates, /withEngineOffline\(\(\) => host\.prepareUpdate\(\), noLease, engineStopped\)/);
   assert.match(updates, /invoke<boolean>\("workspace_engine_stopped"\)/);
   assert.match(readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8"), /desktop_restart_for_update,\n\s+workspace_engine_stopped,/);
 });

@@ -37,7 +37,7 @@ function Fixture() {
   const [checked, setChecked] = useState(true), [preferences, setPreferences] = useState(() => parseNavigationPreferences(null));
   const appearance = { preference: theme, settings: { theme, executionDetails: "brief", collapseDetails: checked, readOnly: false }, notice: "", change() {}, changeDetails(_mode: string, value: boolean) { calls.push({ method: "synthetic.appearance", checked: value }); setChecked(value); } };
   const content = view === "appearance" ? <WorkspaceThemeSettings theme={appearance as any} />
-    : view === "updates" ? <WorkspaceSoftwareUpdate controller={updater as any} info={{ desktop: "1.1.0", engine: "1.0.2", arch: "synthetic", channel: "fixture" }} />
+    : view === "updates" ? <WorkspaceSoftwareUpdate controller={updater as any} info={{ desktop: "1.1.0", engine: "1.0.2", arch: "synthetic", channel: "fixture", publicUpdatesAllowed: true }} />
       : view === "skills" || view === "schedules" ? <WorkspaceFeaturePanel model={model as any} workspace={workspace as any} kind={view} />
         : view === "modules" ? <ModuleDockSettings embedded contributions={CORE_NAVIGATION_CONTRIBUTIONS} preferences={preferences}
           labels={{ "core.chat": { title: "Workbench", description: "Fixed" }, "core.tasks": { title: "Tasks", description: "Local" }, "core.groups": { title: "Groups", description: "Local" } }}

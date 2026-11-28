@@ -40,9 +40,11 @@ test("Finished event cannot claim signature validation or installation after sig
   try { await f.controller.check(); await f.controller.download(); assert.equal(f.controller.getSnapshot().phase, "error"); await f.controller.restart(); assert.equal(f.counts().installs, 0); assert.equal(f.counts().restarts, 0); }
   finally { f.controller.dispose(); }
 });
-test("automatic network errors are silent, manual result remains actionable, and no automatic retry occurs", async () => {
+test("automatic failures are visible and actionable without an automatic retry", async () => {
   let calls = 0; const f = fixture({ check: async () => { calls++; throw new Error("fixture network unavailable"); } });
-  try { await f.controller.start(); f.clock(30000); await f.controller.wake(); assert.equal(f.controller.getSnapshot().phase, "error"); assert.equal(f.controller.getSnapshot().notice, false);
+  try { await f.controller.start(); f.clock(30000); await f.controller.wake(); assert.equal(f.controller.getSnapshot().phase, "error"); assert.equal(f.controller.getSnapshot().notice, true);
+    assert.equal(f.controller.getSnapshot().failure, "automatic");
+    f.controller.hideNotice();
     f.clock(31000); await f.controller.wake(); assert.equal(calls, 1); await f.controller.check(); assert.equal(calls, 2);
   } finally { f.controller.dispose(); }
 });
@@ -57,4 +59,80 @@ test("an atomic host prepare refusal also blocks install when work starts after 
   const f = fixture({ prepare: async () => { throw new Error("fixture task won the admission race"); } });
   try { await f.controller.check(); await f.controller.download(); await f.controller.restart(); assert.equal(f.counts().installs, 0); assert.equal(f.counts().restarts, 0); assert.equal(f.controller.getSnapshot().installing, false); }
   finally { f.controller.dispose(); }
+});
+
+test("a manual check joins the outstanding background request and leaves a fresh success receipt", async () => {
+  let resolve, checks = 0;
+  const response = new Promise(done => { resolve = done; });
+  const f = fixture({ load: async () => ({ ...updateDefaults(), lastChecked: 1000 }),
+    check: async () => { checks++; return response; } });
+  try {
+    await f.controller.start();
+    assert.equal(f.controller.getSnapshot().phase, "idle");
+    const first = f.controller.check(false);
+    assert.equal(f.controller.getSnapshot().phase, "checking");
+    assert.equal(f.controller.getSnapshot().notice, false);
+    await f.controller.check();
+    assert.equal(f.controller.getSnapshot().notice, true);
+    f.clock(2500);
+    resolve(null);
+    await first;
+    assert.equal(checks, 1);
+    assert.equal(f.controller.getSnapshot().phase, "latest");
+    assert.equal(f.controller.getSnapshot().checkedAt, 2500);
+    assert.equal(f.controller.getSnapshot().notice, true);
+    assert.equal(f.counts().downloads, 0);
+  } finally { f.controller.dispose(); }
+});
+
+test("signature failure and an empty retry stay in the same notice until dismissed", async () => {
+  let request = 0;
+  const f = fixture({ check: async () => (++request === 1 ? f.handle : null) });
+  f.handle.download = async progress => {
+    progress({ event: "Finished" });
+    throw new Error("fixture signature verification");
+  };
+  try {
+    await f.controller.check();
+    await f.controller.download();
+    let view = f.controller.getSnapshot();
+    assert.deepEqual([view.phase, view.failure, view.notice], ["error", "download", true]);
+    await f.controller.check();
+    view = f.controller.getSnapshot();
+    assert.deepEqual([view.phase, view.failure, view.notice], ["latest", null, true]);
+    f.controller.hideNotice();
+    assert.equal(f.controller.getSnapshot().notice, false);
+    assert.equal(f.counts().installs, 0);
+  } finally { f.controller.dispose(); }
+});
+
+test("a late handle from a retired owner is closed once and cannot replace the next receipt", async () => {
+  let close = 0, resolve, calls = 0;
+  const late = new Promise(done => { resolve = done; });
+  const f = fixture({ check: async () => (++calls === 1 ? late : null) });
+  const first = f.controller.check();
+  try {
+    await Promise.resolve();
+    f.controller.dispose();
+    await f.controller.start();
+    f.clock(900);
+    await f.controller.check();
+    resolve({ ...f.handle, close: async () => { close++; } });
+    await first;
+    assert.equal(close, 1);
+    assert.equal(f.controller.getSnapshot().checkedAt, 900);
+    assert.equal(f.controller.getSnapshot().phase, "latest");
+  } finally { f.controller.dispose(); }
+});
+
+test("a preference-save failure cannot replace the visible check error", async () => {
+  const f = fixture({ check: async () => { throw new Error("fixture"); },
+    save: async () => { throw new Error("fixture preference write"); } });
+  try {
+    await f.controller.check();
+    const view = f.controller.getSnapshot();
+    assert.equal(view.phase, "error");
+    assert.equal(view.message, "安全的更新失败提示");
+    assert.equal(view.preferenceMessage, "ws.updates.preferencesUnknown");
+  } finally { f.controller.dispose(); }
 });

@@ -196,3 +196,10 @@
 
 /* The per-theme glass token can outrank the root preference; this modal must still be solid. */
 :root[data-transparency="off"] .hs.wss-app dialog.wsd-approval.wss-action-dialog[aria-modal="true"]{background:var(--hara-bg-selected);backdrop-filter:none;-webkit-backdrop-filter:none}
+
+.wss-update-inline{margin-block:12px;padding:12px 14px;border:1px solid var(--wsd-line);border-radius:var(--hara-radius-card);background:var(--wsd-surface)}
+.wss-update-inline[data-update-state="error"],.wss-update-toast[data-update-state="error"]{border-color:var(--hara-warning)}
+.wss-update-inline .wsd-card-actions{justify-content:flex-start}
+.wss-update-copy,.wss-update-inline{overflow-wrap:anywhere}
+.wss-update-copy .wss-update-message{margin-block:6px}
+.wss-update-toast progress,.wss-update-inline progress{width:100%;margin-block:8px}

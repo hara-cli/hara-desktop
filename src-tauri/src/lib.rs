@@ -157,10 +157,36 @@ fn desktop_updater_target() -> Option<&'static str> {
     macos_updater_target(std::env::consts::OS, std::env::consts::ARCH)
 }
 
+fn desktop_public_update_entry(identifier: &str, rollback: Option<&str>) -> Option<&'static str> {
+    if identifier != "com.nanhara.hara" {
+        return None;
+    }
+    workspace_entry_selection(identifier, rollback).ok()
+}
+
+fn desktop_update_entry(identifier: &str) -> Option<&'static str> {
+    desktop_public_update_entry(identifier, std::env::var("HARA_DESKTOP_LEGACY_ENTRY").ok().as_deref())
+}
+
+mod desktop_update_menu;
+
+fn desktop_update_candidate(identifier: &str) -> bool {
+    matches!(identifier, "com.nanhara.hara.workspace-v1-candidate" | REDESIGN_CANDIDATE_IDENTIFIER)
+}
+
 #[tauri::command]
 fn desktop_update_info<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> serde_json::Value {
-    let mut info = serde_json::json!({ "desktop": env!("CARGO_PKG_VERSION"), "engine": BUNDLED_CLI_VERSION.trim(), "channel": if LOCAL_CANDIDATE_ISOLATION.load(Ordering::SeqCst) { "local-candidate" } else { update_channel::channel() }, "arch": std::env::consts::ARCH, "isolatedCandidate": LOCAL_CANDIDATE_ISOLATION.load(Ordering::SeqCst) });
-    if dev_updater::is_development(&app.config().identifier) {
+    let identifier = &app.config().identifier;
+    let candidate = desktop_update_candidate(identifier);
+    let entry = desktop_update_entry(identifier);
+    let mut info = serde_json::json!({
+        "desktop": env!("CARGO_PKG_VERSION"), "engine": BUNDLED_CLI_VERSION.trim(),
+        "channel": if candidate { "local-candidate" } else { update_channel::channel() },
+        "arch": std::env::consts::ARCH, "isolatedCandidate": candidate,
+        "entry": entry, "publicUpdatesAllowed": entry.is_some(),
+        "menuGeneration": desktop_update_menu::generation(&app)
+    });
+    if dev_updater::is_development(identifier) {
         info["isolatedDevelopment"] = true.into();
         info["channel"] = "development".into();
     }
@@ -178,13 +204,21 @@ fn effective_update_endpoints() -> Result<Vec<String>, String> {
 #[tauri::command]
 async fn desktop_check_update<R: tauri::Runtime>(webview: tauri::Webview<R>) -> Result<Option<serde_json::Value>, String> {
     dev_updater::ensure_public_updates(&webview.config().identifier)?;
-    if LOCAL_CANDIDATE_ISOLATION.load(Ordering::SeqCst) { return Err("Local candidate cannot install public updates".into()); }
+    if webview.label() != "main" || desktop_update_entry(&webview.config().identifier).is_none() {
+        return Err("HARA_UPDATE_UNAVAILABLE".into());
+    }
     let urls = effective_update_endpoints()?.into_iter().map(|value| tauri::Url::parse(&value).map_err(|_| "Invalid updater endpoint".to_string())).collect::<Result<Vec<_>, _>>()?;
     let mut builder = webview.updater_builder().endpoints(urls).map_err(|_| "Hara update endpoint unavailable".to_string())?
         .timeout(std::time::Duration::from_secs(20));
     if let Some(target) = desktop_updater_target() { builder = builder.target(target); }
     let updater = builder.build().map_err(|_| "Hara updater unavailable".to_string())?;
-    let update = updater.check().await.map_err(|_| "Hara update check failed; current version remains usable".to_string())?;
+    let update = updater.check().await.map_err(|error| match error {
+        tauri_plugin_updater::Error::Reqwest(cause) if cause.is_connect() || cause.is_timeout() => "HARA_UPDATE_TRANSPORT",
+        tauri_plugin_updater::Error::UnsupportedArch
+        | tauri_plugin_updater::Error::TargetNotFound(_)
+        | tauri_plugin_updater::Error::TargetsNotFound(_) => "HARA_UPDATE_ARCHITECTURE",
+        _ => "HARA_UPDATE_UNAVAILABLE",
+    }.to_string())?;
     Ok(update.map(|update| {
         let current_version = update.current_version.clone(); let version = update.version.clone();
         let body = update.body.clone(); let date = update.date.map(|date| date.to_string()); let raw_json = update.raw_json.clone();
@@ -196,6 +230,9 @@ async fn desktop_check_update<R: tauri::Runtime>(webview: tauri::Webview<R>) -> 
 #[tauri::command]
 fn desktop_restart_for_update<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<(), String> {
     dev_updater::ensure_public_updates(&app.config().identifier)?;
+    if desktop_update_entry(&app.config().identifier).is_none() {
+        return Err("HARA_UPDATE_UNAVAILABLE".into());
+    }
     app.restart();
 }
 
@@ -3429,6 +3466,9 @@ fn take_update_restart_marker(app: tauri::AppHandle) -> Result<bool, String> {
 #[tauri::command]
 fn restart_after_update<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<(), String> {
     dev_updater::ensure_public_updates(&app.config().identifier)?;
+    if desktop_update_entry(&app.config().identifier).is_none() {
+        return Err("HARA_UPDATE_UNAVAILABLE".into());
+    }
     // Tauri's process replacement is not guaranteed to deliver RunEvent::Exit before the new binary
     // starts. Retire this known-clean run synchronously so the next launch cannot report an update as
     // an unclean exit. If retirement fails, roll back the update marker and do not restart.
@@ -3943,6 +3983,8 @@ pub fn run() {
     }
 
     let builder = tauri::Builder::default()
+        .on_page_load(desktop_update_menu::page_load)
+        .on_menu_event(desktop_update_menu::event)
         .register_asynchronous_uri_scheme_protocol("hara-media", |context, request, responder| {
             if context.webview_label() != "main" { responder.respond(tauri::http::Response::builder().status(404).body(Vec::<u8>::new()).unwrap()); return; }
             tauri::async_runtime::spawn(async move { responder.respond(workspace_media::response(request).await); });
@@ -3971,6 +4013,7 @@ pub fn run() {
         .setup(|app| {
             LOCAL_CANDIDATE_ISOLATION.store((app.config().identifier == "com.nanhara.hara.workspace-v1-candidate" || app.config().identifier == REDESIGN_CANDIDATE_IDENTIFIER)
                 && std::env::var_os("HARA_DESKTOP_WORKSPACE_ROOT").is_some(), Ordering::SeqCst);
+            desktop_update_menu::setup(app.handle());
             if let Err(error) = initialize_crash_tracking(app.handle()) {
                 eprintln!("Hara crash tracking could not start: {error}");
             }
@@ -4002,6 +4045,7 @@ pub fn run() {
             clean_desktop_update_storage,
             desktop_updater_target,
             desktop_update_info,
+            desktop_update_menu::desktop_update_menu_ready,
             desktop_check_update,
             desktop_restart_for_update,
             workspace_engine_stopped,
@@ -4017,6 +4061,10 @@ pub fn run() {
         .build(context)
         .expect("error while building tauri application")
         .run(|app, event| match event {
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } if label == "main" => {
+                desktop_update_menu::reset(app);
+            }
             #[cfg(desktop)]
             tauri::RunEvent::Ready => {
                 #[cfg(target_os = "macos")]

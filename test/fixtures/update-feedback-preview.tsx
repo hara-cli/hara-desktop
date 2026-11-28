@@ -1,0 +1,142 @@
+// Real updater components and controller with synthetic native metadata and update handles.
+import { useState } from "react";
+import { createRoot } from "react-dom/client";
+import { WorkspaceBootUpdate, WorkspaceSoftwareUpdate, WorkspaceUpdateNotice } from "../../src/WorkspaceSoftwareUpdate";
+import { useDesktopUpdateMenu, useDesktopVersion } from "../../src/desktop-update-session";
+import { useWorkspaceLocale } from "../../src/workspace-shell-hooks";
+import { WorkspaceUpdater, updateDefaults, type UpdateHandle } from "../../src/workspace-updater-state";
+import "../../src/App.css";
+import "../../src/theme-light.css";
+import "../../src/violet-tokens.css";
+import "../../src/workspace-local-dev.css";
+import "../../src/workspace-theme.css";
+import "../../src/workspace-settings.css";
+import "../../src/workspace-entry.css";
+
+if (!import.meta.env.DEV || location.hostname !== "127.0.0.1") throw new Error("Local fixture only");
+
+const params = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = params.get("theme") === "light" ? "light" : "dark";
+document.documentElement.dataset.visualTheme = params.get("theme") === "obsidian" ? "obsidian" : "violet-glass";
+localStorage.setItem("hara.locale", params.get("locale") ?? "zh-Hant");
+
+const counts = { checks: 0, downloads: 0, installs: 0, restarts: 0, closes: 0, versionReads: 0 };
+let complete: ((value: UpdateHandle | null) => void) | undefined;
+let reject: ((error: Error) => void) | undefined;
+let version = params.get("version") ?? "ready";
+let registration: { generation: number; sequence: number; enabled: boolean } | null = null;
+let eligible = false;
+let id = 0;
+const eventHandlers = new Map<number, (event: unknown) => void>();
+const eventListeners = new Map<number, number>();
+const info = { desktop: "1.3.1", engine: "1.3.0", channel: "stable", arch: "aarch64", entry: "workspace", publicUpdatesAllowed: true, menuGeneration: 8 };
+
+Object.assign(window, {
+  isTauri: true,
+  __TAURI_INTERNALS__: {
+    transformCallback(callback: (event: unknown) => void) {
+      eventHandlers.set(++id, callback);
+      return id;
+    },
+    async invoke(command: string, args: Record<string, number | boolean>) {
+      if (command === "desktop_update_info") {
+        counts.versionReads++;
+        if (version === "failure") throw new Error("private fixture version error");
+        if (version === "development") return { ...info, isolatedDevelopment: true, entry: null, publicUpdatesAllowed: false };
+        return info;
+      }
+      if (command === "plugin:event|listen") {
+        eventListeners.set(++id, Number(args.handler));
+        return id;
+      }
+      if (command === "plugin:event|unlisten") return;
+      if (command === "desktop_update_menu_ready") {
+        if (!registration || Number(args.sequence) > registration.sequence) registration = {
+          generation: Number(args.generation), sequence: Number(args.sequence), enabled: Boolean(args.enabled),
+        };
+        return;
+      }
+      throw new Error("Fixture refused unexpected IPC");
+    },
+  },
+  __TAURI_EVENT_PLUGIN_INTERNALS__: {
+    unregisterListener(_event: string, listener: number) {
+      const cb = eventListeners.get(listener);
+      if (cb !== undefined) eventHandlers.delete(cb);
+      eventListeners.delete(listener);
+    },
+  },
+});
+
+const controller = new WorkspaceUpdater({
+  check: () => {
+    counts.checks++;
+    return new Promise((done, fail) => { complete = done; reject = fail; });
+  },
+  load: async () => updateDefaults(),
+  save: async () => {},
+  activity: async () => ({ running: 0 }),
+  prepare: async () => ({ id: "fixture" }),
+  release: async () => {},
+  restart: async () => { counts.restarts++; },
+  error: (_error, phase) => phase === "download" ? "ws.updates.signatureFailed" : "ws.updates.connectionFailed",
+  now: () => Date.UTC(2026, 10, 28, 11, 32, 14),
+  publicUpdatesAllowed: () => eligible,
+});
+
+function sendMenu(stale = false) {
+  if (!registration?.enabled) return;
+  const { generation, sequence } = registration;
+  for (const listener of eventListeners.values()) eventHandlers.get(listener)?.({ payload: { generation: stale ? generation - 1 : generation, sequence } });
+}
+
+function Fixture() {
+  const { locale, t } = useWorkspaceLocale();
+  const [surface, setSurface] = useState(params.get("surface") ?? "settings");
+  const result = useDesktopVersion("workspace");
+  eligible = result.availability === "ready";
+  useDesktopUpdateMenu(result.info, eligible, locale, () => { void controller.check(); });
+  const props = { controller, info: result.info, availability: result.availability, onRetry: result.retry };
+  chooseSurface = setSurface;
+  return <div className="hs wsd-app vg-app" style={{ minHeight: "100vh", position: "relative" }}>
+    {surface === "settings" || surface === "other-settings" ? <main className="wss-main" style={{ maxWidth: 860, margin: "auto" }}>
+      <header className="wss-heading"><div><p>{t("ws.settings")} / {t("ws.settings.device")}</p>
+        <h1>{t(surface === "settings" ? "ws.settings.page.updates" : "ws.settings.page.appearance")}</h1></div></header>
+      {surface === "settings" ? <WorkspaceSoftwareUpdate {...props} /> :
+        <><WorkspaceUpdateNotice controller={controller} info={result.info} inline />
+          <label>{t("ws.settings.language")} <input id="fixture-focus" defaultValue={locale} /></label></>}
+    </main> : surface === "boot" ? <main className="wsd-boot"><h1>Hara</h1><p>{t("ws.boot.failed")}</p><WorkspaceBootUpdate {...props} /></main> :
+      <main className="wss-main">
+        <button id="fixture-menu" type="button" onClick={() => sendMenu()} disabled={!eligible}>{t("ws.updates.checkMenu")}</button>
+        <p><input id="fixture-focus" aria-label={t("ws.settings.page.updates")} /></p>
+        <WorkspaceUpdateNotice controller={controller} info={result.info} />
+      </main>}
+  </div>;
+}
+
+let chooseSurface: ((name: string) => void) | undefined;
+Object.assign(window, {
+  __HARA_UPDATE_FIXTURE__: {
+    count: () => ({ ...counts }),
+    menuEnabled: () => Boolean(registration?.enabled),
+    sendMenu,
+    choose: (name: string) => chooseSurface?.(name),
+    enableVersion: () => { version = "ready"; },
+    automatic: () => { void controller.check(false); },
+    finish: (outcome: "latest" | "available" | "failure") => {
+      const done = complete, fail = reject;
+      complete = undefined;
+      reject = undefined;
+      if (!done || !fail) throw new Error("No synthetic check waiting");
+      if (outcome === "failure") { fail(new Error("synthetic transport error")); return; }
+      if (outcome === "latest") { done(null); return; }
+      done({
+        version: "1.3.2",
+        close: async () => { counts.closes++; },
+        download: async progress => { counts.downloads++; progress({ event: "Finished" }); throw new Error("synthetic invalid signature"); },
+        install: async () => { counts.installs++; },
+      });
+    },
+  },
+});
+createRoot(document.getElementById("root")!).render(<Fixture />);

@@ -13,7 +13,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import CommandLineDiagnostics from "./CommandLineDiagnostics";
 import ColleagueManagePanel from "./ColleagueManagePanel";
@@ -115,6 +114,7 @@ import { isImeCompositionKey } from "./ime";
 import { classifyEngineVersion } from "./engine-version.js";
 import { applyDesktopUpdateHandoff } from "./desktop-update.js";
 import { checkDesktopUpdate, desktopUpdaterErrorText } from "./desktop-updater";
+import { useDesktopUpdateMenu, useDesktopVersion } from "./desktop-update-session";
 import { RemoteCommandRetryTracker, type RemoteCommandMethod } from "./remote-command-retry";
 import {
   isAssistantWorkspace as isAssistantCwd,
@@ -1844,7 +1844,17 @@ export default function App() {
     tone: "success" | "warning" | "error";
     title: string;
   } | null>(null);
-  const [desktopVersion, setDesktopVersion] = useState("");
+  const updateVersion = useDesktopVersion("legacy");
+  const desktopVersion = updateVersion.info?.desktop ?? "";
+  const updatesAllowed = updateVersion.availability === "ready";
+  const updateAllowedRef = useRef(updatesAllowed);
+  updateAllowedRef.current = updatesAllowed;
+  const [legacyChecking, setLegacyChecking] = useState(false);
+  const [legacyCheckedAt, setLegacyCheckedAt] = useState<number | null>(null);
+  const [legacyUpdateFailure, setLegacyUpdateFailure] = useState<"automatic" | "check" | "download" | null>(null);
+  const updateAttempt = useRef<{ manual: boolean; dismissed: boolean } | null>(null);
+  const autoCheckStarted = useRef(false);
+  useEffect(() => () => { updateAttempt.current = null; autoCheckStarted.current = false; }, []);
   const [commandLineHara, setCommandLineHara] = useState<CommandLineHaraStatus | null>(null);
   const [commandLineBusy, setCommandLineBusy] = useState(false);
   const [commandLineNotice, setCommandLineNotice] = useState("");
@@ -3884,10 +3894,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [zone, active, activeCwd]);
 
-  // Check at launch without using a duplicate OS notification. A new version gets one in-app guide;
-  // choosing "Later" snoozes that exact version for 24 hours while the settings badge stays available.
   useEffect(() => {
-    void getVersion().then(setDesktopVersion).catch(() => {});
     void invoke<DesktopUpdateStorageStatus>("inspect_desktop_update_storage")
       .then(setUpdateStorage)
       .catch(() => {});
@@ -3900,14 +3907,6 @@ export default function App() {
           .then(setCommandLineHara)
           .catch(() => {});
       });
-    void checkDesktopUpdate()
-      .then((u) => {
-        if (!u) return;
-        setUpdAvail(u.version);
-        if (!desktopUpdateIsSnoozed(u.version)) setUpdateNoticeVisible(true);
-        void u.close().catch(() => {});
-      })
-      .catch(() => {});
   }, []);
 
   const activeTimeline = active ? transcripts[active] : undefined;
@@ -6549,31 +6548,54 @@ export default function App() {
     return ready;
   };
 
-  const downloadDesktopUpdate = async () => {
-    if (updating || updateReady) return;
-    setUpdating(true);
-    setUpdateNoticeVisible(true);
+  const runDesktopUpdate = async (kind: "automatic" | "check" | "download") => {
+    if (!updatesAllowed || updating || updateReady) return;
+    if (updateAttempt.current) {
+      if (kind !== "automatic") {
+        updateAttempt.current.manual = true;
+        updateAttempt.current.dismissed = false;
+        setUpdateNoticeVisible(true);
+      }
+      return;
+    }
+    const attempt = { manual: kind !== "automatic", dismissed: false };
+    updateAttempt.current = attempt;
+    const current = () => updateAttempt.current === attempt && updateAllowedRef.current;
+    if (attempt.manual) setUpdateNoticeVisible(true);
+    setLegacyChecking(true);
+    setLegacyCheckedAt(null);
+    setUpdAvail("");
+    setLegacyUpdateFailure(null);
     setUpdateProgress(null);
     setUpd("");
     setUpdateTone("neutral");
     let candidate: Update | null = null;
+    let downloading = false;
     try {
       candidate = await checkDesktopUpdate();
+      if (!current()) return;
+      setLegacyChecking(false);
       if (!candidate) {
         setUpdAvail("");
-        setUpdateNoticeVisible(false);
-        setUpd(t("upToDate"));
+        setLegacyCheckedAt(Date.now());
         setUpdateTone("success");
         return;
       }
       setUpdAvail(candidate.version);
-      setUpd(`${t("downloadingUpdate")} ${candidate.version}`);
+      if (kind !== "download") {
+        if (!attempt.dismissed && (attempt.manual || !desktopUpdateIsSnoozed(candidate.version))) setUpdateNoticeVisible(true);
+        return;
+      }
+      downloading = true;
+      setUpdating(true);
+      setUpd(t("downloadingUpdate") + " " + candidate.version);
       // Keep the live task engine available during the network transfer. Installation is deliberately
       // deferred to restartForUpdate, after authenticated shutdown has retired the discovery record. On
       // Windows this ordering is mandatory: a running adjacent hara.exe cannot be replaced reliably.
       let downloaded = 0;
       let total: number | undefined;
       await candidate.download((event) => {
+        if (!current()) return;
         if (event.event === "Started") {
           downloaded = 0;
           total = event.data.contentLength;
@@ -6589,6 +6611,7 @@ export default function App() {
           setUpdateProgress({ downloaded: total ?? downloaded, ...(total ? { total } : {}) });
         }
       });
+      if (!current()) return;
       pendingDesktopUpdateRef.current = {
         update: candidate,
         version: candidate.version,
@@ -6600,16 +6623,34 @@ export default function App() {
       setUpdateProgress(null);
       setUpd(t("restartToApply"));
       setUpdateTone("success");
-    } catch (error: any) {
-      if (candidate) void candidate.close().catch(() => {});
-      setUpdateNoticeVisible(true);
+    } catch (error) {
+      if (!current()) return;
+      setLegacyUpdateFailure(downloading ? "download" : attempt.manual ? "check" : "automatic");
+      setUpdateNoticeVisible(!attempt.dismissed);
       setUpdateProgress(null);
-      setUpd(desktopUpdaterErrorText(locale, error));
+      setUpd(desktopUpdaterErrorText(locale, error, downloading ? "download" : "check"));
       setUpdateTone("error");
     } finally {
-      setUpdating(false);
+      if (candidate) void candidate.close().catch(() => {});
+      if (updateAttempt.current === attempt) {
+        updateAttempt.current = null;
+        setLegacyChecking(false);
+        setUpdating(false);
+      }
     }
   };
+  const downloadDesktopUpdate = () => runDesktopUpdate("download");
+  const checkLegacyDesktopUpdate = () => runDesktopUpdate("check");
+  const legacyUpdate = useRef(runDesktopUpdate);
+  legacyUpdate.current = runDesktopUpdate;
+  useEffect(() => {
+    if (updatesAllowed && !autoCheckStarted.current) {
+      autoCheckStarted.current = true;
+      void legacyUpdate.current("automatic");
+    }
+  }, [updatesAllowed]);
+  useDesktopUpdateMenu(updateVersion.info, updatesAllowed && phase === "ready" && !updating && !updateReady && !collaborationOpen,
+    locale === "zh" ? "zh-Hans" : "en", () => { void checkLegacyDesktopUpdate(); });
 
   const cleanDesktopUpdateStorage = async () => {
     if (updateStorageBusy) return;
@@ -6651,6 +6692,7 @@ export default function App() {
   };
 
   const restartForUpdate = async () => {
+    if (!updatesAllowed || updating) return;
     if (!clientRef.current?.supports("server.shutdown") && Object.values(busy).some(Boolean)) {
       setUpdateNoticeVisible(true);
       setUpd(t("restartBusy"));
@@ -6697,7 +6739,7 @@ export default function App() {
       const serverBusy = error?.code === SERVER_BUSY;
       const message = serverBusy
         ? t("restartServerBusy")
-        : String(error?.message ?? error).slice(0, 160);
+        : t("ws.updates.restartUnknown");
       setUpd(message);
       setUpdateNoticeVisible(true);
       setUpdateTone(serverBusy ? "warning" : "error");
@@ -6720,7 +6762,8 @@ export default function App() {
 
   const deferDesktopUpdate = () => {
     const version = pendingDesktopUpdateRef.current?.version || updAvail;
-    if (version) snoozeDesktopUpdate(version);
+    if (version && !legacyChecking && updateTone !== "error") snoozeDesktopUpdate(version);
+    if (updateAttempt.current) updateAttempt.current.dismissed = true;
     setUpdateNoticeVisible(false);
   };
 
@@ -7207,6 +7250,19 @@ export default function App() {
   /> : null, [delegatedInteractionSupported, active, activeSpaceId, locale, phase, readOnlySessions,
     externalQuestions, delegatedApprovals, answerExternalQuestion, answerDelegatedApproval]);
 
+  const legacyResultTitle = legacyChecking ? t("ws.updates.checking")
+    : legacyCheckedAt != null ? t("ws.updates.latest")
+    : legacyUpdateFailure === "automatic" ? t("ws.updates.autoFailed")
+    : legacyUpdateFailure === "check" ? t("ws.updates.failed")
+    : legacyUpdateFailure === "download" ? t("ws.updates.downloadFailed") : "";
+  const legacyResultDetail = legacyChecking ? t("ws.updates.checkNote")
+    : legacyCheckedAt != null ? t("ws.updates.checkedVersion", {
+      version: desktopVersion, time: new Date(legacyCheckedAt).toLocaleString(locale === "zh" ? "zh-Hans" : "en"),
+    }) : legacyUpdateFailure ? upd : "";
+  const legacyCheckFeedback = legacyResultTitle ? <div role={updateTone === "error" ? "alert" : "status"}>
+    <strong>{legacyResultTitle}</strong><p>{legacyResultDetail}</p>
+  </div> : null;
+
   // ── boot / error screen ────────────────────────────────────────────────────
   if (phase !== "ready") {
     return (
@@ -7258,6 +7314,8 @@ export default function App() {
             </button>
           </>
         )}
+        {legacyCheckFeedback}
+        {updatesAllowed && legacyUpdateFailure ? <button type="button" onClick={() => void checkLegacyDesktopUpdate()}>{t("updateRetry")}</button> : null}
       </div>
     );
   }
@@ -9398,9 +9456,80 @@ export default function App() {
     ? Math.min(100, Math.round((updateProgress.downloaded / updateProgress.total) * 100))
     : null;
   const showUpdateNotice =
-    updateNoticeVisible &&
-    (Boolean(updateNoticeVersion) || updating || updateReady || updateTone === "error") &&
-    !(settingsOpen && setSec === "engine");
+    updatesAllowed && updateNoticeVisible &&
+    (Boolean(updateNoticeVersion) || updating || updateReady || updateTone === "error" || Boolean(legacyResultTitle));
+  const desktopUpdateNotice = showUpdateNotice ? (
+    <section
+      className={`desktop-update-notice ${settingsOpen || collaborationOpen ? "is-inline" : ""} ${updateTone === "error" ? "is-error" : updateReady ? "is-ready" : ""}`}
+      aria-labelledby="desktop-update-notice-title"
+    >
+      <div className="desktop-update-seal" aria-hidden="true">
+        ↑
+      </div>
+      <div className="desktop-update-copy">
+        <div className="desktop-update-meta">
+          <span>{t("desktopUpdateLabel")}</span>
+          {updateNoticeVersion && <b>v{updateNoticeVersion}</b>}
+        </div>
+        <div role={updateTone === "error" ? "alert" : "status"}><strong id="desktop-update-notice-title">
+          {updateReady
+            ? t("updateReadyTitle")
+            : legacyResultTitle || (updating
+              ? t("updateDownloadingTitle")
+              : updateTone === "error"
+                ? t("updateFailedTitle")
+                : t("updateNoticeTitle"))}
+        </strong>
+        <p>
+          {updateReady
+            ? t("updateNoticeReadyBody")
+            : legacyResultTitle ? legacyResultDetail : updating
+              ? t("updateDownloadingBody")
+              : updateTone === "error"
+                ? `${t("updateFailureHint")}${upd ? ` ${upd}` : ""}`
+                : t("updateNoticeBody")}
+        </p></div>
+        {updating && (
+          <div
+            className={`desktop-update-progress ${updatePercent === null ? "indeterminate" : ""}`}
+            role="progressbar"
+            aria-label={t("updateProgressLabel")}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            {...(updatePercent === null ? {} : { "aria-valuenow": updatePercent })}
+          >
+            <span style={{ width: updatePercent === null ? "32%" : `${updatePercent}%` }} />
+          </div>
+        )}
+        {upd && (updateReady || updateTone === "warning") && (
+          <small className="desktop-update-status">{upd}</small>
+        )}
+        <div className="desktop-update-actions">
+          {updateReady ? (
+            <button type="button" disabled={updating} onClick={() => void restartForUpdate()}>
+              {t("restartNow")}
+            </button>
+          ) : updateTone === "error" ? (
+            <button type="button" disabled={updating} onClick={() => void checkLegacyDesktopUpdate()}>
+              {t("updateRetry")}
+            </button>
+          ) : !updating && !legacyChecking && Boolean(updAvail) ? (
+            <button type="button" onClick={() => void downloadDesktopUpdate()}>
+              {t("updateNow")}
+            </button>
+          ) : null}
+          {!updating && (
+            <button type="button" className="ghost" onClick={deferDesktopUpdate}>
+              {t(updAvail && updateTone !== "error" && !legacyChecking ? "updateLater" : "ws.updates.dismiss")}
+            </button>
+          )}
+          {!settingsOpen ? <button type="button" className="linky" onClick={openDesktopUpdateSettings}>
+            {t("updateDetails")}
+          </button> : null}
+        </div>
+      </div>
+    </section>
+  ) : null;
   const externalSessionCenterSurface = (
     <ExternalSessionCenter
       key={`${activeSpaceId}:${spaceSwitchRequestRef.current}:${server?.pid ?? "none"}`}
@@ -9577,7 +9706,7 @@ export default function App() {
   );
 
   if (collaborationOpen) return (
-    <Suspense fallback={<div role="status">{t("loading")}</div>}>
+    <>{desktopUpdateNotice}<Suspense fallback={<div role="status">{t("loading")}</div>}>
       {phase === "ready" && clientRef.current ? <WorkspaceCollaboration
         client={clientRef.current}
         locale={locale}
@@ -9587,7 +9716,7 @@ export default function App() {
         <p>{locale === "zh" ? "本機引擎連線中斷，協作內容已隱藏。" : "Core disconnected. Collaboration content is hidden."}</p>
         <button type="button" onClick={() => setCollaborationOpen(false)}>{locale === "zh" ? "返回" : "Back"}</button>
       </div>}
-    </Suspense>
+    </Suspense></>
   );
 
   return (
@@ -9657,79 +9786,7 @@ export default function App() {
           </button>
         </section>
       )}
-      {showUpdateNotice && (
-        <section
-          className={`desktop-update-notice ${updateTone === "error" ? "is-error" : updateReady ? "is-ready" : ""}`}
-          aria-labelledby="desktop-update-notice-title"
-          aria-live="polite"
-        >
-          <div className="desktop-update-seal" aria-hidden="true">
-            ↑
-          </div>
-          <div className="desktop-update-copy">
-            <div className="desktop-update-meta">
-              <span>{t("desktopUpdateLabel")}</span>
-              {updateNoticeVersion && <b>v{updateNoticeVersion}</b>}
-            </div>
-            <strong id="desktop-update-notice-title">
-              {updateReady
-                ? t("updateReadyTitle")
-                : updating
-                  ? t("updateDownloadingTitle")
-                  : updateTone === "error"
-                    ? t("updateFailedTitle")
-                    : t("updateNoticeTitle")}
-            </strong>
-            <p>
-              {updateReady
-                ? t("updateNoticeReadyBody")
-                : updating
-                  ? t("updateDownloadingBody")
-                  : updateTone === "error"
-                    ? `${t("updateFailureHint")}${upd ? ` ${upd}` : ""}`
-                    : t("updateNoticeBody")}
-            </p>
-            {updating && (
-              <div
-                className={`desktop-update-progress ${updatePercent === null ? "indeterminate" : ""}`}
-                role="progressbar"
-                aria-label={t("updateProgressLabel")}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                {...(updatePercent === null ? {} : { "aria-valuenow": updatePercent })}
-              >
-                <span style={{ width: updatePercent === null ? "32%" : `${updatePercent}%` }} />
-              </div>
-            )}
-            {upd && (updateReady || updateTone === "warning") && (
-              <small className="desktop-update-status">{upd}</small>
-            )}
-            <div className="desktop-update-actions">
-              {updateReady ? (
-                <button type="button" disabled={updating} onClick={() => void restartForUpdate()}>
-                  {t("restartNow")}
-                </button>
-              ) : updateTone === "error" ? (
-                <button type="button" disabled={updating} onClick={() => void downloadDesktopUpdate()}>
-                  {t("updateRetry")}
-                </button>
-              ) : !updating ? (
-                <button type="button" onClick={() => void downloadDesktopUpdate()}>
-                  {t("updateNow")}
-                </button>
-              ) : null}
-              {!updating && (
-                <button type="button" className="ghost" onClick={deferDesktopUpdate}>
-                  {t("updateLater")}
-                </button>
-              )}
-              <button type="button" className="linky" onClick={openDesktopUpdateSettings}>
-                {t("updateDetails")}
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
+      {!settingsOpen ? desktopUpdateNotice : null}
 
       {/* ── context list (switches with the rail) ── */}
       {(zone === "chat" || zone === "projects") && (
@@ -10436,6 +10493,7 @@ export default function App() {
         </aside>
         <div className="chat board automation-board soft-dark-settings-stage">
           <div className="scroll boardpad setstage">
+            {setSec !== "engine" ? desktopUpdateNotice : null}
             {setSec === "providers" && (
               <SettingsPage
                 id="settings-provider-title"
@@ -10681,15 +10739,19 @@ export default function App() {
                       : undefined
                   }
                 >
-                  <SettingsItem title={t("automaticCheck")} description={t("automaticCheckHint")}>
-                    <button
-                      type="button"
-                      className="ghost"
-                      disabled={updating || updateReady}
-                      onClick={() => void downloadDesktopUpdate()}
-                    >
-                      {updating ? t("workingUpdate") : t("checkUpdate")}
+                  {updatesAllowed ? legacyCheckFeedback : null}
+                  <SettingsItem title={t("automaticCheck")} description={updatesAllowed ? t("automaticCheckHint") : t(
+                    updateVersion.availability === "loading" ? "ws.updates.readingVersion" :
+                      updateVersion.availability === "failed" ? "ws.updates.versionUnavailable" : "ws.updates.modeUnavailable"
+                  )}>
+                    {updateVersion.availability === "failed" ?
+                      <button type="button" onClick={updateVersion.retry}>{t("ws.updates.readVersionAgain")}</button> : null}
+                    <button type="button" className="ghost" disabled={!updatesAllowed || updating || updateReady}
+                      onClick={() => void checkLegacyDesktopUpdate()}>
+                      {t(legacyUpdateFailure ? "updateRetry" : "checkUpdate")}
                     </button>
+                    {updatesAllowed && updAvail && !legacyChecking && !updating && !legacyUpdateFailure ?
+                      <button type="button" onClick={() => void downloadDesktopUpdate()}>{t("updateNow")}</button> : null}
                   </SettingsItem>
                   {updateStorage?.supported && (
                     <>
@@ -10744,7 +10806,7 @@ export default function App() {
                     >
                       {upd || t("restartToApply")}
                     </SettingsNotice>
-                  ) : upd ? (
+                  ) : upd && !legacyResultTitle ? (
                     <SettingsNotice tone={updateTone} title={upd} />
                   ) : null}
                 </SettingsCard>

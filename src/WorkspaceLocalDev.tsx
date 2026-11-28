@@ -63,7 +63,8 @@ import WorkspaceGroupInspector from "./WorkspaceGroupInspector";
 import "./violet-tokens.css";
 import "./violet-workspace.css";
 import WorkspaceSettings, { type SettingsPage } from "./WorkspaceSettings";
-import { useWorkspaceUpdater, WorkspaceBootUpdate, WorkspaceUpdateNotice } from "./WorkspaceSoftwareUpdate";
+import { canCheckUpdate, unavailableWorkspaceUpdates, useWorkspaceUpdater, WorkspaceBootUpdate, WorkspaceUpdateNotice } from "./WorkspaceSoftwareUpdate";
+import { useDesktopUpdateMenu } from "./desktop-update-session";
 import { OnboardingResumeCard, useWorkspaceOnboarding, WorkspaceOnboarding } from "./WorkspaceOnboarding";
 import { ONBOARDING_STEP_VIEWS } from "./onboarding-steps";
 import { isImeCompositionKey, sendsOnEnter } from "./ime";
@@ -295,7 +296,7 @@ export function WorkspaceChatEmptyState({ agent, t, onDiscuss, onAskAboutTasks }
   </div>;
 }
 
-export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, onOpenBrowser }: { model: WorkspaceDevModel; disconnected: string; onReconnect: () => void; root: string;
+export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, onOpenBrowser, updates = unavailableWorkspaceUpdates }: { model: WorkspaceDevModel; disconnected: string; onReconnect: () => void; root: string; updates?: ReturnType<typeof useWorkspaceUpdater> | typeof unavailableWorkspaceUpdates;
   mode: "workspace" | "lab"; onOpenBrowser?: () => void }) {
   const rawView = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
   const localWait = useSyncExternalStore(model.subscribeWaitTiming, model.getWaitTimingSnapshot, emptyWaitTimingSnapshot);
@@ -393,10 +394,12 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   }, [model]);
   useEffect(() => { setScheduleFeatures(null); setScheduleLoadError(""); if (scope && scheduleSupported) void refreshFeatures(); }, [scope, scheduleSupported, refreshFeatures]);
   const busy = Boolean(workspace && ["running", "draining"].includes(workspace.conversation.state));
+  const canCheckFromMenu = useSyncExternalStore(updates.controller.subscribe,
+    () => updates.availability === "ready" && canCheckUpdate(updates.controller.getSnapshot()), () => false);
   const hasConnection = Boolean(workspace?.connections.defaultConnectionId), realKey = view.directory?.executionMode === "ark-real-key", production = view.directory?.executionMode === "workspace";
   const accountUsage = new Map((workspace?.accountUsage ?? []).map(row => [row.agentId, row]));
   const selectedUsage = colleagueUsageView(accountUsage.get(view.agentId ?? ""), locale);
-  const updates = useWorkspaceUpdater(model, production);
+
   const onboarding = useWorkspaceOnboarding(model, workspace, ONBOARDING_STEP_VIEWS);
   const inChannel = route.section === "channel";
   const showColleagueInspector = inspector && !browser && route.section === "chat" && !!agent && (agent.kind === "colleague" || agent.kind === "main");
@@ -716,6 +719,10 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
         <div className="hd-header-more" ref={moreRef}><button type="button" className="hs-icon" aria-label={r("more")} aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen(value => !value)}><EllipsisHorizontalIcon className="hico" /></button>
           {moreOpen ? <div className="hd-more-menu" role="menu" aria-label={r("more")} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); setMoreOpen(false); moreRef.current?.querySelector<HTMLButtonElement>("button")?.focus(); } else if (["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")], index = buttons.indexOf(document.activeElement as HTMLButtonElement); buttons[(index + (event.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length]?.focus(); } }}>
             <button type="button" role="menuitem" disabled={!workspace} onClick={() => { setMoreOpen(false); setBrowser(true); onOpenBrowser?.(); }}><GlobeAltIcon className="hico" />{r("browser")}</button>
+            {(workspacePlatform() !== "macos" || updates.info?.menuGeneration == null) && updates.availability === "ready" ? <button type="button" role="menuitem" disabled={!canCheckFromMenu} onClick={() => {
+              setMoreOpen(false);
+              void updates.controller.check();
+            }}>{t("ws.updates.checkMenu")}</button> : null}
             <button type="button" role="menuitem" disabled={!workspace || exporting} onClick={() => { setMoreOpen(false); void exportConversation(); }}>{r("export")}</button>
             <button type="button" role="menuitem" disabled={!workspace} onClick={() => { setMoreOpen(false); setFindOpen(true); }}><MagnifyingGlassIcon className="hico" />{r("find")}</button>
             {inChannel ? <><button type="button" role="menuitem" disabled={!selectedChannel || !!disconnected} onClick={() => { setMoreOpen(false); setChannelDialog("members"); }}>{t("ws.channels.members")}</button><button type="button" role="menuitem" onClick={() => { setMoreOpen(false); setChannelDialog("invite"); }}>{t("ws.channels.invite")}</button></> : null}
@@ -815,7 +822,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
     {browser && workspace ? <Suspense fallback={<aside id="workspace-browser-panel" className="hs-browser" role="status">{t("common.loading")}</aside>}><BrowserExtension key={scope} label={workspace.label} locale={locale} inert={Boolean(modalOpen)} onClose={() => setBrowser(false)} /></Suspense> : null}
 
     {undoNotice?.scope === scope ? <WorkspaceUndoToast key={undoNotice.id} notice={undoNotice} locale={locale} onClose={() => setUndoNotice(null)} /> : null}
-    {production ? <WorkspaceUpdateNotice controller={updates.controller} onView={() => { setSettingsPage("updates"); setSettings(true); }} /> : null}
+    {production && !settings && updates.availability === "ready" ? <WorkspaceUpdateNotice controller={updates.controller} info={updates.info} onView={() => openSettingsPage("updates")} /> : null}
     {creating ? <ShellDialog label={t("ws.space.new")} onClose={() => setCreating(false)}><button className="hs-icon wsd-close" aria-label={t("ws.close")} onClick={() => setCreating(false)}><XMarkIcon className="hico" /></button>
       <h2>{t("ws.create.title")}</h2><p>{t("ws.create.body")}</p><label>{t("ws.create.name")}<input aria-label={t("ws.create.name")} value={name} maxLength={80} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !isImeCompositionKey(event.nativeEvent) && name.trim()) void create(); }} /></label>
       <button className="hs-btn pri" onClick={() => void create()} disabled={view.loading || !name.trim()}>{t("ws.space.new")}</button></ShellDialog> : null}
@@ -844,15 +851,22 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
       <div className="wsd-card-actions"><button onClick={() => setRosterMove(null)}>{t("ws.cancel")}</button><button className="hs-btn pri" disabled={!sectionName.trim()} onClick={() => { updateRosterPref(rosterMove.agentId, { section: sectionName.trim() }); setRosterMove(null); }}>{r("move")}</button></div>
     </ShellDialog> : null}
     {onboarding.surface === "sheet" && !settings && workspace ? <WorkspaceOnboarding state={onboarding} model={model} workspace={workspace} steps={ONBOARDING_STEP_VIEWS} /> : null}
-    {settings ? <WorkspaceSettings key={`settings:${view.workspaceId}`} onboarding={onboarding.available && onboarding.workspaceId ? { workspaceId: onboarding.workspaceId, readOnly: onboarding.progress?.readOnly === true, rerun: async () => { const result = await onboarding.rerun(); if (result === "started") closeSettings(); return result; } } : undefined} mainModel={model} initialPage={settingsPage} root={root} production={production} theme={theme} updater={updates.controller} versionInfo={updates.info}
+    {settings ? <WorkspaceSettings key={`settings:${view.workspaceId}`} onboarding={onboarding.available && onboarding.workspaceId ? { workspaceId: onboarding.workspaceId, readOnly: onboarding.progress?.readOnly === true, rerun: async () => { const result = await onboarding.rerun(); if (result === "started") closeSettings(); return result; } } : undefined} mainModel={model} initialPage={settingsPage} root={root} production={production} theme={theme} updater={updates.controller} versionInfo={updates.info} updateAvailability={updates.availability} retryUpdateVersion={updates.retry}
       onClose={closeSettings} onCreateSkill={id => void draftSkill(id)} /> : null}
   </div></div></div></WorkspaceAgentAppearance.Provider>;
 }
 export default function WorkspaceLocalDev({ mode = "workspace" }: { mode?: "workspace" | "lab" }) {
-  const { t } = useWorkspaceLocale();
+  const { locale, t } = useWorkspaceLocale();
   const startup = useMemo(() => new WorkspaceStartupModel(() => invoke<WorkspaceDevConnection>(mode === "lab" ? "workspace_dev_connection" : "workspace_connection", mode === "lab" ? {} : { clientLocale: currentClientLocale().tag })), [mode]);
   const view = useSyncExternalStore(startup.subscribe, startup.getSnapshot, startup.getSnapshot);
   useEffect(() => { void startup.start();return () => startup.stop(); }, [startup]);
-  if (!view.model) return <WorkspaceBoot view={view} t={t} mode={mode} onReconnect={() => void startup.start()} update={<WorkspaceBootUpdate />} />;
-  return <WorkspaceScreen model={view.model} disconnected={view.phase === "disconnected" ? t("ws.disconnected") : ""} root={view.root} mode={mode} onReconnect={() => void startup.start()} />;
+  const recovery = view.phase === "failed";
+  const updates = useWorkspaceUpdater(view.model, mode, recovery);
+  const checkable = useSyncExternalStore(updates.controller.subscribe,
+    () => canCheckUpdate(updates.controller.getSnapshot()), () => false);
+  useDesktopUpdateMenu(updates.info, updates.availability === "ready" && Boolean(view.model || recovery) && checkable,
+    locale, () => { void updates.controller.check(); });
+  if (!view.model) return <WorkspaceBoot view={view} t={t} mode={mode} onReconnect={() => void startup.start()}
+    update={<WorkspaceBootUpdate controller={updates.controller} info={updates.info} availability={updates.availability} onRetry={updates.retry} />} />;
+  return <WorkspaceScreen model={view.model} disconnected={view.phase === "disconnected" ? t("ws.disconnected") : ""} root={view.root} mode={mode} onReconnect={() => void startup.start()} updates={updates} />;
 }

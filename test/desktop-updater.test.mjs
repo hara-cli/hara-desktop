@@ -4,6 +4,7 @@ import {
   DesktopUpdaterArchitectureError,
   assertMacUpdaterManifestTarget,
   desktopUpdaterErrorText,
+  desktopUpdaterErrorCode,
 } from "../src/desktop-updater-policy.ts";
 
 const manifest = {
@@ -33,4 +34,15 @@ test("missing or ambiguous macOS updater metadata fails closed with localized co
   const message = desktopUpdaterErrorText("zh", new DesktopUpdaterArchitectureError());
   assert.match(message, /本机架构不一致/);
   assert.doesNotMatch(message, /architecture mismatch/);
+});
+
+test("updater feedback uses only evidenced categories and never relays arbitrary diagnostics", () => {
+  assert.equal(desktopUpdaterErrorCode("HARA_UPDATE_TRANSPORT"), "transport");
+  assert.equal(desktopUpdaterErrorCode("HARA_UPDATE_ARCHITECTURE"), "architecture");
+  assert.equal(desktopUpdaterErrorCode("The signature verification failed", "download"), "signature");
+  assert.equal(desktopUpdaterErrorCode("The signature verification failed", "check"), "unknown");
+  for (const error of ["service signature /fixture/private-path", new Error("HARA_UPDATE_TRANSPORT: private detail")]) {
+    assert.equal(desktopUpdaterErrorCode(error), "unknown");
+    assert.doesNotMatch(desktopUpdaterErrorText("en", error), /private|signature/i);
+  }
 });
