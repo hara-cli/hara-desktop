@@ -72,6 +72,54 @@ export function observeCoreExit(home, pid, { probe = process.kill, readLog = rea
   };
 }
 
+function readLifecycleTail(file) {
+  const fd = openSync(file, "r");
+  try {
+    const fileStats = fstatSync(fd);
+    const { size } = fileStats;
+    if (!fileStats.isFile()) throw new Error("invalid lifecycle log");
+    const bytes = Buffer.alloc(Math.min(size, 16 * 1024));
+    const offset = size - bytes.length;
+    const text = bytes.toString("utf8", 0, readSync(fd, bytes, 0, bytes.length, offset));
+    const lines = text.split("\n");
+    if (offset > 0) lines.shift();
+    lines.pop(); // An incomplete append is not a receipt.
+    return lines;
+  } finally { closeSync(fd); }
+}
+
+export function observeNativeCoreLifecycle(home, desktopPid, discoveryPid, { readLog = readLifecycleTail } = {}) {
+  let lines;
+  try { lines = readLog(join(home, ".hara", "workspace-core-lifecycle.log")); }
+  catch (error) { return { correlation: error?.code === "ENOENT" ? "log_missing" : "log_unreadable", events: [] }; }
+  const launches = new Map();
+  for (const line of lines) {
+    const row = /^v1 (\d{1,10}) (\d{1,10}) (spawn|discovery_matched|exit_before_discovery|exit_after_discovery|wait_failed) (\d{1,15}) (-|\d{1,10})\r?$/u.exec(line);
+    if (!row || Number(row[1]) !== desktopPid) continue;
+    const [, , child, stage, ms, status] = row;
+    const pid = Number(child), elapsedMs = Number(ms), exitCode = status === "-" ? null : Number(status);
+    if (pid <= 1 || pid > 0xffffffff || (exitCode !== null && exitCode > 0xffffffff)) continue;
+    const event = { stage, elapsedMs, exitCode };
+    if (stage === "spawn" && elapsedMs === 0 && exitCode === null) {
+      launches.set(pid, [event]);
+      continue;
+    }
+    const events = launches.get(pid);
+    const last = events?.at(-1);
+    if (!last || elapsedMs < last.elapsedMs) continue;
+    if (last.stage === "spawn" && ((stage === "discovery_matched" && exitCode === null) || stage === "exit_before_discovery")
+      || last.stage === "discovery_matched" && (stage === "exit_after_discovery" || (stage === "wait_failed" && exitCode === null))) {
+      events.push(event);
+    }
+  }
+  if (discoveryPid !== undefined) {
+    const events = launches.get(discoveryPid);
+    return events ? { correlation: "discovery_pid", events } : { correlation: "no_match", events: [] };
+  }
+  if (launches.size === 1) return { correlation: "single_native_spawn", events: launches.values().next().value };
+  return { correlation: launches.size > 1 ? "ambiguous" : "no_match", events: [] };
+}
+
 export class SmokeProcessError extends SmokeError {
   constructor(outcome, exitCode = null) {
     const safeOutcome = outcomes.has(outcome) ? outcome : "failed";

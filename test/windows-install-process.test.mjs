@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { SmokeProcessError, observeCoreExit, observeCoreIdentity, sameCoreDiscovery, smokeRuntime, verifyIdentity } from "../scripts/windows-install-process.mjs";
+import { SmokeProcessError, observeCoreExit, observeCoreIdentity, observeNativeCoreLifecycle, sameCoreDiscovery, smokeRuntime, verifyIdentity } from "../scripts/windows-install-process.mjs";
 import { SmokeError, check } from "../scripts/windows-install-workspace.mjs";
 
 function recorder(options) {
@@ -273,6 +273,36 @@ test("installer Core missing-CIM diagnostic uses signal zero and only fixed clas
     { pidPresence: "present", desktopEarlyExit: "not_seen", coreCliStartupError: "not_seen" });
 });
 
+test("native lifecycle correlates the same Desktop and discovered child without publishing either PID", () => {
+  const observe = (pid, lines) => observeNativeCoreLifecycle("fixture-home", 55, pid, { readLog: () => lines });
+  const spawn = { stage: "spawn", elapsedMs: 0, exitCode: null };
+  const events = [
+    "v1 25 62 spawn 0 -", "v1 25 62 exit_before_discovery 5 9",
+    "v1 55 61 spawn 0 -", "v1 55 61 exit_before_discovery 10 37",
+    "v1 55 62 spawn 0 -", "v1 55 62 discovery_matched 719 -",
+    "v1 55 62 exit_after_discovery 710 42",
+    "v1 55 62 exit_after_discovery 733 4294967296",
+    "v1 55 62 exit_after_discovery 733 3221225477",
+    "v1 55 62 exit_after_discovery 733 0 extra PRIVATE TOKEN",
+  ];
+  assert.deepEqual(observe(62, events), {
+    correlation: "discovery_pid",
+    events: [spawn, { stage: "discovery_matched", elapsedMs: 719, exitCode: null },
+      { stage: "exit_after_discovery", elapsedMs: 733, exitCode: 3221225477 }],
+  });
+  assert.deepEqual(observe(61, events), {
+    correlation: "discovery_pid", events: [spawn, { stage: "exit_before_discovery", elapsedMs: 10, exitCode: 37 }],
+  });
+  assert.deepEqual(observe(undefined, events), { correlation: "ambiguous", events: [] });
+  assert.deepEqual(observe(86, events), { correlation: "no_match", events: [] });
+  assert.deepEqual(observe(undefined, events.slice(0, 4)), {
+    correlation: "single_native_spawn", events: [spawn, { stage: "exit_before_discovery", elapsedMs: 10, exitCode: 37 }],
+  });
+  assert.deepEqual(observeNativeCoreLifecycle("fixture-home", 55, 62, {
+    readLog() { throw Object.assign(new Error("PRIVATE PATH"), { code: "ENOENT" }); },
+  }), { correlation: "log_missing", events: [] });
+});
+
 for (const changed of [false, true]) {
   test("installer observes a missing Core before cleanup and marks " + (changed ? "different generations" : "the same generation"), async () => {
     const source = readFileSync(new URL("../scripts/windows-install-smoke.mjs", import.meta.url), "utf8");
@@ -288,6 +318,11 @@ for (const changed of [false, true]) {
       join: (...parts) => parts[1] === "hara-desktop.exe" ? otherExecutable : join(...parts),
       spawn: () => child, SmokeError, SmokeProcessError, check, observeCoreIdentity, sameCoreDiscovery, verifyIdentity,
       readDiscovery: () => current,
+      observeNativeCoreLifecycle(home, desktopPid, corePid) {
+        assert.deepEqual([home, desktopPid, corePid], ["fixture-home", child.pid, changed ? next.pid : record.pid]);
+        actions.push("native-lifecycle");
+        return { correlation: "discovery_pid", events: [] };
+      },
       writeSync: (_fd, line) => lines.push(JSON.parse(line)),
       wait: async () => {
         if (changed && current === record) {
@@ -310,8 +345,13 @@ for (const changed of [false, true]) {
       child.exitCode = 0;
       return { exitCode: 0 };
     };
-    await assert.rejects(start(runtime, "nsis", "fixture-app", "fixture-home"), { message: "timeout" });
-    assert.deepEqual(actions, [record.pid, changed ? next.pid : record.pid, "stop-desktop"]);
+    await assert.rejects(start(runtime, "nsis", "fixture-app", "fixture-home", {
+      onCoreLifecycle(observation) {
+        assert.deepEqual(observation, { correlation: "discovery_pid", events: [] });
+        actions.push("receipt");
+      },
+    }), { message: "timeout" });
+    assert.deepEqual(actions, [record.pid, changed ? next.pid : record.pid, "native-lifecycle", "receipt", "stop-desktop"]);
     const probes = lines.filter(line => line.stage === "core.exit_probe");
     assert.deepEqual(probes.map(line => [line.sample, line.sameGenerationAsFirstUnseen, line.pidPresence]),
       [["first_unseen", true, "present"], ["before_cleanup", !changed, changed ? "absent" : "present"]]);

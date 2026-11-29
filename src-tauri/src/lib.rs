@@ -1405,7 +1405,43 @@ fn workspace_connection_at(root: &Path) -> Result<WorkspaceDevConnection, String
     Ok(WorkspaceDevConnection { port, token: token.into(), instance_id: instance.into(), root: root.to_string_lossy().into_owned(), synthetic_only: false, execution_mode: "workspace".into() })
 }
 
-struct OwnedWorkspaceStartup { root: PathBuf, child: std::process::Child }
+struct OwnedWorkspaceStartup {
+    root: PathBuf,
+    child: std::process::Child,
+    #[cfg(windows)]
+    launched_at: std::time::Instant,
+}
+
+#[cfg(windows)]
+enum WorkspaceCoreLifecycle {
+    Spawn,
+    DiscoveryMatched,
+    ExitBeforeDiscovery(std::process::ExitStatus),
+    ExitAfterDiscovery(std::process::ExitStatus),
+    WaitFailed,
+}
+
+#[cfg(windows)]
+impl OwnedWorkspaceStartup {
+    fn record_lifecycle(&self, event: WorkspaceCoreLifecycle) {
+        let elapsed = self.launched_at.elapsed().as_millis();
+        let Some(data) = self.root.parent() else { return };
+        let path = data.join("workspace-core-lifecycle.log");
+        let rotate = fs::metadata(&path).is_ok_and(|metadata| metadata.len() > MAX_WORKSPACE_STARTUP_LOG_BYTES);
+        let Some(mut file) = private_log_file(&path, rotate) else { return };
+        let (label, elapsed, code) = match event {
+            WorkspaceCoreLifecycle::Spawn => ("spawn", 0, None),
+            WorkspaceCoreLifecycle::DiscoveryMatched => ("discovery_matched", elapsed, None),
+            WorkspaceCoreLifecycle::ExitBeforeDiscovery(status) => ("exit_before_discovery", elapsed, status.code()),
+            WorkspaceCoreLifecycle::ExitAfterDiscovery(status) => ("exit_after_discovery", elapsed, status.code()),
+            WorkspaceCoreLifecycle::WaitFailed => ("wait_failed", elapsed, None),
+        };
+        // Keep both PIDs private for correlation. Preserve all 32 bits of a Windows exit code.
+        let status = code.map_or_else(|| "-".to_owned(), |value| (value as u32).to_string());
+        let row = format!("v1 {} {} {label} {elapsed} {status}\n", std::process::id(), self.child.id());
+        let _ = file.write_all(row.as_bytes());
+    }
+}
 
 // Read-only discovery roots belong to the OS account, not the data/SDK HOME or bundle identifier.
 // getpwuid_r is deliberate: NSHomeDirectory/os::homedir may reflect an isolated process HOME.
@@ -1527,14 +1563,28 @@ fn observe_owned_workspace_start(pending: &mut Option<OwnedWorkspaceStartup>, wa
     loop {
         let owned = pending.as_mut().ok_or("No owned Workspace startup")?;
         if let Some(status) = owned.child.try_wait().map_err(|_| "Cannot inspect owned Workspace startup")? {
+            #[cfg(windows)]
+            owned.record_lifecycle(WorkspaceCoreLifecycle::ExitBeforeDiscovery(status));
             if let Some(data) = owned.root.parent() { append_workspace_startup_log_at(data, &format!("engine exited before connecting: {status}")); }
             *pending = None; return Err("Workspace Core startup failed; original data preserved".into());
         }
         if let Ok(value) = workspace_connection_at(&owned.root) {
             if let Ok((_, record)) = read_private_discovery_at(&owned.root.join("home/.hara/workspace-runtime/serve-v2.json")) {
                 if record.pid == owned.child.id() {
-                    let mut child = pending.take().unwrap().child;
-                    std::thread::spawn(move || { let _ = child.wait(); }); return Ok(value);
+                    let mut owned = pending.take().unwrap();
+                    #[cfg(windows)]
+                    owned.record_lifecycle(WorkspaceCoreLifecycle::DiscoveryMatched);
+                    std::thread::spawn(move || {
+                        let status = owned.child.wait();
+                        #[cfg(windows)]
+                        owned.record_lifecycle(match status {
+                            Ok(status) => WorkspaceCoreLifecycle::ExitAfterDiscovery(status),
+                            Err(_) => WorkspaceCoreLifecycle::WaitFailed,
+                        });
+                        #[cfg(not(windows))]
+                        let _ = status;
+                    });
+                    return Ok(value);
                 }
             }
         }
@@ -1566,6 +1616,37 @@ mod windows_workspace_root_tests {
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         fs::create_dir(&base).unwrap();
         base
+    }
+
+    #[test]
+    fn workspace_core_lifecycle_reports_status_from_the_owned_windows_child() {
+        let base = profile_base("child-lifecycle");
+        let child = std::process::Command::new("cmd.exe")
+            .args(["/D", "/C", "exit", "37"])
+            .spawn()
+            .unwrap();
+        let mut owned = OwnedWorkspaceStartup { root: base.join("workspaces-v1"), child,
+            launched_at: std::time::Instant::now() };
+        let pid = owned.child.id();
+        owned.record_lifecycle(WorkspaceCoreLifecycle::Spawn);
+        owned.record_lifecycle(WorkspaceCoreLifecycle::DiscoveryMatched);
+        let status = owned.child.wait().unwrap();
+        owned.record_lifecycle(WorkspaceCoreLifecycle::ExitAfterDiscovery(status));
+        let log = fs::read_to_string(base.join("workspace-core-lifecycle.log")).unwrap();
+        let rows: Vec<_> = log.lines().map(|line| line.split_whitespace().collect::<Vec<_>>()).collect();
+        let parent = std::process::id().to_string();
+        let child_pid = pid.to_string();
+        assert_eq!(rows.len(), 3);
+        for row in &rows {
+            assert_eq!(row.len(), 6);
+            assert_eq!(&row[..3], &["v1", parent.as_str(), child_pid.as_str()]);
+        }
+        assert_eq!(&rows[0][3..], &["spawn", "0", "-"]);
+        assert_eq!(rows[1][3], "discovery_matched");
+        assert_eq!(rows[2][3], "exit_after_discovery");
+        assert!(rows[2][4].parse::<u128>().unwrap() >= rows[1][4].parse::<u128>().unwrap());
+        assert_eq!(rows[2][5], "37");
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
@@ -1690,7 +1771,14 @@ fn connect_or_start_workspace(client_locale: Option<String>) -> Result<Workspace
     #[cfg(unix)] { use std::os::unix::process::CommandExt; command.process_group(0); }
     #[cfg(windows)] { use std::os::windows::process::CommandExt; command.creation_flags(0x08000000); }
     let child = command.spawn().map_err(|_| "Cannot start Workspace Core")?;
-    *pending = Some(OwnedWorkspaceStartup { root, child });
+    let owned = OwnedWorkspaceStartup {
+        root, child,
+        #[cfg(windows)]
+        launched_at: std::time::Instant::now(),
+    };
+    #[cfg(windows)]
+    owned.record_lifecycle(WorkspaceCoreLifecycle::Spawn);
+    *pending = Some(owned);
     observe_owned_workspace_start(pending, std::time::Duration::from_secs(20))
 }
 

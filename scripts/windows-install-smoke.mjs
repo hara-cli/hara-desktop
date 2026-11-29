@@ -9,7 +9,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { binarySHA, readWindowsVaultBinding, verifyWindowsVaultSidecar, windowsVaultRequired } from "./windows-vault-bundle.mjs";
 import { assertMsiRegistrationClear, assertNoLegacyMsi, installedBinaries, installNsis, parseWindowsSmokeMode, windowsSmokeInstallers,
   withMsiInstallation } from "./windows-install-layout.mjs";
-import { SmokeProcessError, observeCoreExit, observeCoreIdentity, sameCoreDiscovery, smokeRuntime, verifyIdentity } from "./windows-install-process.mjs";
+import { SmokeProcessError, observeCoreExit, observeCoreIdentity, observeNativeCoreLifecycle, sameCoreDiscovery, smokeRuntime, verifyIdentity } from "./windows-install-process.mjs";
 import { SmokeError, check, origin, withWorkspace } from "./windows-install-workspace.mjs";
 
 const model = "hara-vault-smoke-model";
@@ -36,7 +36,7 @@ function readDiscovery(path) {
   try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
 }
 
-async function start(runtime, kind, root, home, { previousInstance, direct = false } = {}) {
+async function start(runtime, kind, root, home, { previousInstance, direct = false, onCoreLifecycle } = {}) {
   const workspaceRoot = join(home, ".hara", "workspaces-v1"), core = join(root, "hara.exe");
   const executable = direct ? core : join(root, "hara-desktop.exe");
   if (direct) mkdirSync(workspaceRoot, { recursive: true });
@@ -46,7 +46,7 @@ async function start(runtime, kind, root, home, { previousInstance, direct = fal
         HARA_CLIENT_LOCALE: "en", HARA_UPDATE_CHECK: "0" }
     : { ...process.env, HOME: home, USERPROFILE: home, WEBVIEW2_USER_DATA_FOLDER: join(home, "webview") };
   const args = direct ? ["workspace", "serve", "--root", workspaceRoot, "--port", "0"] : [];
-  let child, launchError = false, owner, ownedCore, unseenCore, firstUnseenCore;
+  let child, launchError = false, owner, ownedCore, unseenCore, firstUnseenCore, latestDiscovery;
   const reportCoreExit = (sample, record) => {
     const observation = observeCoreExit(home, record.pid);
     try {
@@ -57,6 +57,13 @@ async function start(runtime, kind, root, home, { previousInstance, direct = fal
   const running = () => child?.pid && child.exitCode === null && child.signalCode === null;
   const stop = async () => {
     if (!child?.pid) return;
+    if (onCoreLifecycle) {
+      try {
+        const discoveryPid = sameCoreDiscovery(latestDiscovery, readDiscovery(discovery)) ? latestDiscovery.pid : undefined;
+        onCoreLifecycle(observeNativeCoreLifecycle(home, child.pid, discoveryPid));
+      }
+      catch { /* Observation cannot affect cleanup or readiness. */ }
+    }
     try {
       await runtime.phase(kind, "desktop.stop", async () => {
         const options = { cleanup: true };
@@ -111,6 +118,7 @@ async function start(runtime, kind, root, home, { previousInstance, direct = fal
             check(record.pid === child.pid, "Discovery PID did not match the directly launched Core");
             return { record, stop };
           }
+          latestDiscovery = record;
           const row = await identify(runtime, kind, record.pid, { until: deadline });
           unseenCore = undefined;
           const observed = observeCoreIdentity(record, readDiscovery(discovery), row, core, child.pid);
@@ -155,7 +163,7 @@ function savedConnection(view, id) {
   return row;
 }
 
-async function credentials(runtime, kind, root, home, { onInitialized, onRpcFailure }) {
+async function credentials(runtime, kind, root, home, { onInitialized, onRpcFailure, onCoreLifecycle }) {
   const keys = [randomBytes(24).toString("hex"), randomBytes(24).toString("hex")];
   let expected = null, seen = 0, unexpected = 0;
   const server = createServer((req, res) => {
@@ -185,7 +193,7 @@ async function credentials(runtime, kind, root, home, { onInitialized, onRpcFail
       server.listen({ port: 0, host: origin, signal: listener.signal });
       return runtime.waitFor(listening, 5000);
     });
-    const first = await start(runtime, kind, root, home);
+    const first = await start(runtime, kind, root, home, { onCoreLifecycle: observation => onCoreLifecycle("initial", observation) });
     let saved;
     try {
       saved = await runtime.phase(kind, "vault.save", () => withWorkspace(first.record, async (rpc, snapshot) => {
@@ -198,7 +206,8 @@ async function credentials(runtime, kind, root, home, { onInitialized, onRpcFail
       }, { onInitialized, onRpcFailure, remaining: runtime.remaining }));
     } finally { await first.stop(); }
     const second = await runtime.phase(kind, "vault.restart",
-      () => start(runtime, kind, root, home, { previousInstance: first.record.instanceId }));
+      () => start(runtime, kind, root, home, { previousInstance: first.record.instanceId,
+        onCoreLifecycle: observation => onCoreLifecycle("restart", observation) }));
     try {
       return await runtime.phase(kind, "vault.rotate", () => withWorkspace(second.record, async (rpc, snapshot) => {
         const reopened = await snapshot();
@@ -335,6 +344,9 @@ async function main([releaseBase, output, ...flags]) {
             result.results.push({ kind, installerSHA256: binarySHA(artifact), expectedWorkerSHA256: receipt.expectedWorkerSHA256,
               workerSHA256, sidecarSHA256: receipt.sidecarSHA256, ...await credentials(runtime, kind, root, home, {
                 onRpcFailure,
+                onCoreLifecycle(launch, observation) {
+                  (result.coreLifecycle ??= []).push({ kind, launch, ...observation });
+                },
                 onInitialized(credentialStorage) {
                   writeSync(process.stdout.fd, JSON.stringify({ stage: "initialize", installerKind, credentialStorage }) + "\n");
                 },
