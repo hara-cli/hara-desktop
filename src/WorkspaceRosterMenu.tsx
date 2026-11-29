@@ -1,4 +1,4 @@
-import { BookmarkIcon, EnvelopeIcon, FolderIcon, PencilSquareIcon, AdjustmentsHorizontalIcon, EyeSlashIcon, EyeIcon, TrashIcon, ArrowTopRightOnSquareIcon, PlusIcon, MinusIcon, CheckIcon, ChevronRightIcon } from "@heroicons/react/24/outline";
+import { BookmarkIcon, EnvelopeIcon, FolderIcon, PencilSquareIcon, IdentificationIcon, AdjustmentsHorizontalIcon, EyeSlashIcon, EyeIcon, TrashIcon, ArrowTopRightOnSquareIcon, PlusIcon, MinusIcon, CheckIcon, ChevronRightIcon } from "@heroicons/react/24/outline";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
@@ -11,9 +11,10 @@ interface Props {
   targetKind?: "colleague" | "group"; conversationId?: string;
   folders?: string[]; currentFolder?: string;
   onClose(): void; onManage(): void; onPin(): void; onMove(): void; onUnread(): void; onRename(): void; onHide(): void;
+  onEditProfile?(): void;
   onMoveTo?(folder: string): void; onArchive?(): void; onNewSession?(): void; onCopyId?(): void;
 }
-export function WorkspaceRosterMenu({ agent, x, y, locale, pinned, hidden = false, unread = false, targetKind = "colleague", folders = [], currentFolder, onClose, onManage, onPin, onMove, onUnread, onRename, onHide, onMoveTo, onArchive, onNewSession }: Props) {
+export function WorkspaceRosterMenu({ agent, x, y, locale, pinned, hidden = false, unread = false, targetKind = "colleague", folders = [], currentFolder, onClose, onManage, onPin, onMove, onUnread, onRename, onHide, onEditProfile, onMoveTo, onArchive, onNewSession }: Props) {
   const r = (key: Parameters<typeof redesignText>[1]) => redesignText(locale, key);
   const ref = useRef<HTMLDivElement>(null), sub = useRef<HTMLDivElement>(null), folderTrigger = useRef<HTMLButtonElement>(null);
   const previousFocus = useRef(typeof document === "undefined" ? null : document.activeElement as HTMLElement | null);
@@ -66,7 +67,9 @@ export function WorkspaceRosterMenu({ agent, x, y, locale, pinned, hidden = fals
       {main ? <>{item(r(unread ? "read" : "unread"), onUnread, <EnvelopeIcon />)}{item(r("manageHara"), onManage, <AdjustmentsHorizontalIcon />)}{onNewSession ? item(r("newSession"), onNewSession, <ArrowTopRightOnSquareIcon />, false, "⌘N") : null}</> : <>
         {item(r(pinned ? "unpin" : "pin"), onPin, <BookmarkIcon />)}{item(r(unread ? "read" : "unread"), onUnread, <EnvelopeIcon />)}
         <button type="button" ref={folderTrigger} role="menuitem" aria-haspopup="menu" aria-expanded={submenu} onClick={() => setSubmenu(value => !value)}><span aria-hidden="true"><FolderIcon /></span><span>{r("folder")}</span><span aria-hidden="true"><ChevronRightIcon /></span></button>
-        <hr />{item(r(targetKind === "group" ? "renameGroup" : "renameColleague"), onRename, <PencilSquareIcon />)}{item(r(targetKind === "group" ? "manageGroup" : "manageColleague"), onManage, <AdjustmentsHorizontalIcon />, false, "⌘I")}
+        <hr />{item(r(targetKind === "group" ? "renameGroup" : "renameColleague"), onRename, <PencilSquareIcon />)}
+        {targetKind === "colleague" && onEditProfile ? item(r("editColleagueProfile"), onEditProfile, <IdentificationIcon />) : null}
+        {item(r(targetKind === "group" ? "manageGroup" : "manageColleague"), onManage, <AdjustmentsHorizontalIcon />, false, "⌘I")}
         {targetKind !== "group" && onNewSession ? item(r("newSession"), onNewSession, <ArrowTopRightOnSquareIcon />) : null}
         <hr />{item(r(hidden ? "show" : "hide"), onHide, hidden ? <EyeIcon /> : <EyeSlashIcon />)}
         {targetKind !== "group" && onArchive ? item(r("deleteColleague"), onArchive, <TrashIcon />, true) : null}

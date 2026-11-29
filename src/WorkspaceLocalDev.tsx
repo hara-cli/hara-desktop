@@ -314,7 +314,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   const theme = useStableWorkspaceTheme(model);
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("overview"), [browser, setBrowser] = useState(false);
   const [inspector, setInspector] = useState(false);
-  const [inspectorSettingsRequest, setInspectorSettingsRequest] = useState<{ scope: string; agentId: string; serial: number } | null>(null);
+  const [inspectorSettingsRequest, setInspectorSettingsRequest] = useState<{ scope: string; agentId: string; serial: number; openProfile?: boolean } | null>(null);
   const inspectorRequestSerial = useRef(0);
   useEffect(() => { if (!inspector) setInspectorSettingsRequest(null); }, [inspector]);
   const [moreOpen, setMoreOpen] = useState(false), [findOpen, setFindOpen] = useState(false), [findQuery, setFindQuery] = useState("");
@@ -334,7 +334,6 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   const [rosterPrefs, setRosterPrefs] = useState<Record<string, RosterPreference>>({});
   const [rosterPrefsWorkspaceId, setRosterPrefsWorkspaceId] = useState<string | null>(null);
   const [rosterMove, setRosterMove] = useState<WorkspaceDevAgent | null>(null), [sectionName, setSectionName] = useState("");
-  const [renameAgentId, setRenameAgentId] = useState<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null), end = useRef<HTMLDivElement>(null), nearBottom = useRef(true), selectedRow = useRef<HTMLButtonElement>(null);
   const scroll = useRef<HTMLDivElement>(null), scrollContext = useRef("");
   const scrollResume = useRef<{ key: string; top: number; atBottom: boolean } | null>(null);
@@ -364,6 +363,8 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   const scope = retainedScope.current.value;
   const scopeRef = useRef(scope); scopeRef.current = scope;
   const inspectorAgentId = agent?.agentId;
+  const currentInspectorRequest = inspectorSettingsRequest?.scope === scope && inspectorSettingsRequest.agentId === inspectorAgentId
+    ? inspectorSettingsRequest : null;
   const consumeInspectorSettingsRequest = useCallback((serial: number) => {
     setInspectorSettingsRequest(current => current && current.scope === scope && current.agentId === inspectorAgentId && current.serial === serial ? null : current);
   }, [scope, inspectorAgentId]);
@@ -646,7 +647,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
     if (changed) { setRosterPrefs(next); try { localStorage.setItem(`hara.roster.${workspace.workspaceId}`, JSON.stringify(next)); } catch { /* local view preference only */ } }
   }, [channelView.catalog, inChannel, channelView.channelId, rosterPrefsWorkspaceId]);
   const menuGroup = rosterMenu?.kind === "group" ? channelView.catalog?.channels.find(row => `channel:${row.id}` === rosterMenu.agentId) : undefined;
-  const menuAgent = workspace && rosterMenu?.workspaceId === workspace.workspaceId ? menuGroup ? { agentId: rosterMenu.agentId, kind: "colleague" as const, state: "active", identity: { displayName: menuGroup.name }, runtime: { id: "pi", label: "Pi", available: true } } : agents.find(row => row.agentId === rosterMenu?.agentId) : undefined;
+  const menuAgent: WorkspaceDevAgent | undefined = workspace && rosterMenu?.workspaceId === workspace.workspaceId ? menuGroup ? { agentId: rosterMenu.agentId, kind: "colleague" as const, state: "active", identity: { displayName: menuGroup.name }, runtime: { id: "pi", label: "Pi", available: true } } : agents.find(row => row.agentId === rosterMenu?.agentId) : undefined;
   const folderOptions = [...new Set(Object.values(activeRosterPrefs).map(pref => pref.section).filter((value): value is string => Boolean(value)))].sort();
   const mainAgent = agents.find(row => row.kind === "main");
   const mainSnapshot = shell.snapshots.find(row => row.selectedAgentId === mainAgent?.agentId);
@@ -689,9 +690,19 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
       if (scopeRef.current === editingScope) setInlineRename(previous => previous?.id === editing.id ? null : previous);
     } catch { if (scopeRef.current === editingScope) { setInlineRename(previous => previous?.id === editing.id ? { ...previous, pending: false } : previous); setUndoNotice({ id: ++toastCounter.current, scope: editingScope, text: r("changeFailed") }); } }
   };
-  const manageRosterAgent = async (target: WorkspaceDevAgent, rename = false) => {
+  const manageRosterAgent = async (target: WorkspaceDevAgent, editProfile = false) => {
+    if (!workspace || (editProfile && disconnected)) return;
     await openAgent(target.agentId);
-    if (model.getSnapshot().workspace?.selectedAgentId === target.agentId) { setBrowser(false); setInspector(true); setRenameAgentId(rename ? target.agentId : null); }
+    const current = model.getSnapshot().workspace;
+    if (current?.workspaceId !== workspace.workspaceId || current.resourceGeneration !== workspace.resourceGeneration
+        || current.selectedAgentId !== target.agentId) return;
+    if (editProfile) {
+      const selected = current.agents.find(row => row.agentId === target.agentId);
+      if (selected?.kind !== "colleague" || selected.state !== "active" || !selected.configRevision || !selected.agentEpoch) return;
+      setInspectorSettingsRequest({ scope, agentId: target.agentId, serial: ++inspectorRequestSerial.current, openProfile: true });
+    }
+    setBrowser(false);
+    setInspector(true);
   };
   return <WorkspaceAgentAppearance.Provider value={appearanceSupported}><div className="hs wsd-app vg-app hd-redesign" lang={locale} data-platform={workspacePlatform()} data-workspace-mode={mode}><div className="hs-frame"><div style={conversationStyle} className={`hs-win${browser ? " has-browser" : showColleagueInspector || showGroupInspector || showContextInspector ? " has-inspector" : ""}`}>
     <WorkspaceSidebarC locale={locale} workspaceId={view.workspaceId} workspaceName={workspace?.label ?? t("vg.workspace")} directory={view.directory} main={mainAgent} mainPreview={mainActivity.preview} mainEntry={mainEntry}
@@ -808,7 +819,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
         {view.runtimeBlocked && !question && !busy ? <p role="status">{t("ws.runtimeAccess.runBlocked")} <button type="button" className="hs-btn sec" onClick={() => { if (view.agentId) { setInspectorSettingsRequest({ scope, agentId: view.agentId, serial: ++inspectorRequestSerial.current }); setInspector(true); } }}>{t("ws.runtimeAccess.openInspector")}</button></p> : null}
         {view.draft.trim() ? <p className="hs-hint"><span>{t("ws.composer.hint.keys")}</span></p> : null}</footer> : null}
     </main>
-    {showColleagueInspector && agent && workspace ? <WorkspaceColleagueInspector key={`${workspace.workspaceId}:${workspace.resourceGeneration}:${agent.agentId}:${renameAgentId === agent.agentId ? "rename" : "manage"}`} extensionsModel={model} initialProfileOpen={renameAgentId === agent.agentId} settingsRequest={inspectorSettingsRequest?.scope === scope && inspectorSettingsRequest.agentId === agent.agentId ? inspectorSettingsRequest.serial : undefined} onSettingsRequestConsumed={consumeInspectorSettingsRequest} agent={agent} workspace={workspace} features={features} supported={scheduleSupported} locale={locale} error={featuresError} inert={Boolean(modalOpen)} onClose={() => { setInspector(false); setRenameAgentId(null); manageButton.current?.focus(); }} onRefresh={() => void refreshFeatures()}
+    {showColleagueInspector && agent && workspace ? <WorkspaceColleagueInspector key={`${workspace.workspaceId}:${workspace.resourceGeneration}:${agent.agentId}`} extensionsModel={model} settingsRequest={currentInspectorRequest?.serial} openProfileOnSettingsRequest={currentInspectorRequest?.openProfile} onSettingsRequestConsumed={consumeInspectorSettingsRequest} agent={agent} workspace={workspace} features={features} supported={scheduleSupported} locale={locale} error={featuresError} inert={Boolean(modalOpen)} onClose={() => { setInspector(false); manageButton.current?.focus(); }} onRefresh={() => void refreshFeatures()}
       listModels={listBotModels} listConnectionModels={listConnectionModels} connectionModelSupported={model.supportsConnectionModels?.() === true} permissionSupported={model.supportsRuntimePermissions?.() === true} onApplyPermissionTier={tier => model.setAgentPermissionTier(agent, tier)} onApplyRuntime={(runtimeId, sessionRestart) => model.setAgentRuntime(agent, runtimeId, sessionRestart)}
       onApplyModel={(runtimeId, modelId, revision, effort) => model.selectRuntimeModel(runtimeId, modelId, revision, effort)}
       onApplyConnectionModel={(connectionId, modelId, revision, effort) => model.selectConnectionModel(connectionId, modelId, revision, effort)}
@@ -837,6 +848,8 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
       onPin={() => updateRosterPref(menuAgent.agentId, { pinned: !activeRosterPrefs[menuAgent.agentId]?.pinned })}
       onMove={() => { setSectionName(""); setRosterMove(menuAgent); }} onMoveTo={section => updateRosterPref(menuAgent.agentId, { section })} onUnread={() => updateRosterPref(menuAgent.agentId, { unread: !activeRosterPrefs[menuAgent.agentId]?.unread })}
       onRename={() => setInlineRename({ id: menuAgent.agentId, name: menuAgent.identity.displayName, kind: menuGroup ? "group" : "colleague", pending: false })}
+      onEditProfile={!menuGroup && !disconnected && menuAgent.kind === "colleague" && menuAgent.state === "active" && menuAgent.configRevision && menuAgent.agentEpoch
+        ? () => void manageRosterAgent(menuAgent, true) : undefined}
       onHide={() => hideRoster(menuAgent)}
       onArchive={!menuGroup && menuAgent.kind !== "main" && model.supportsAgentArchive() && !archiveBusy ? () => void archiveRoster(menuAgent) : undefined}
       onNewSession={!menuGroup && model.supportsNativeSessions() && shell.snapshots.some(row => row.selectedAgentId === menuAgent.agentId && row.conversation.nativeSession?.runtimeId === menuAgent.runtime.id) ? () => { void openAgent(menuAgent.agentId).then(() => { const current = model.getSnapshot().workspace; if (current?.selectedAgentId === menuAgent.agentId && !["running", "draining"].includes(current.conversation.state)) { if (model.supportsNativeSessions() && current.conversation.nativeSession) void model.newNativeSession(); } }); } : undefined} /> : null}

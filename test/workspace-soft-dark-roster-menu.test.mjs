@@ -35,3 +35,15 @@ test("group menus omit deletion and internal identifiers; names have custom focu
   const source = readFileSync(new URL("src/WorkspaceSidebarC.tsx", new URL("../", import.meta.url)), "utf8");
   assert.doesNotMatch(source, /title=/); assert.match(source, /role="tooltip"/);
 });
+
+test("only an authorized colleague menu shows the full profile action", () => {
+  for (const [locale, label] of [["en", "Edit Profile / Change Avatar…"], ["zh-Hans", "编辑名片／换头像…"], ["zh-Hant", "編輯名片／換頭像…"]]) {
+    const renders = (agentKind, targetKind) => renderToStaticMarkup(createElement(module.exports.WorkspaceRosterMenu, {
+      ...props(agentKind), locale, targetKind, onEditProfile() {},
+    }));
+    assert.ok(renders("colleague", "colleague").includes(label));
+    assert.ok(!renders("main", "colleague").includes(label));
+    assert.ok(!renders("colleague", "group").includes(label));
+  }
+  assert.doesNotMatch(render("colleague"), /Edit Profile/);
+});

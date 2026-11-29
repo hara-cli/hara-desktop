@@ -86,8 +86,12 @@ export function WorkspaceAgentProfileSheet({ agent, locale, onClose, onSave }: {
     if (!canEditAvatar || controlsDisabled) return;
     const version = ++imageVersion.current; imageRequest.current?.abort(); const request = new AbortController(); imageRequest.current = request; setImageBusy(true); setError("");
     try { const prepared = await prepareAgentAvatar(file, request.signal); if (imageVersion.current === version) setAvatar(prepared); }
-    catch (cause) { if (imageVersion.current === version) setError(cause instanceof AvatarImageError && cause.code === "tooLarge" ? t("ws.profileSheet.avatarTooLarge")
-      : cause instanceof AvatarImageError && cause.code === "format" ? r("avatarImageFormat") : cause instanceof AvatarImageError && cause.code === "dimensions" ? r("avatarImageDimensions") : t("ws.profileSheet.avatarReadFailed")); }
+    catch (cause) {
+      if (imageVersion.current !== version) return;
+      const code = cause instanceof AvatarImageError ? cause.code : null;
+      setError(code === "inputTooLarge" ? r("avatarSourceTooLarge") : code === "tooLarge" ? t("ws.profileSheet.avatarTooLarge")
+        : code === "format" ? r("avatarImageFormat") : code === "dimensions" ? r("avatarImageDimensions") : t("ws.profileSheet.avatarReadFailed"));
+    }
     finally { if (imageVersion.current === version) setImageBusy(false); }
   };
   const previewAgent = stale ? agent : { ...agent, identity: { ...agent.identity,

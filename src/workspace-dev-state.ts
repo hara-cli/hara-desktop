@@ -825,13 +825,14 @@ export class WorkspaceDevModel {
     if (!Object.keys(values).length) return;
     const workspace = this.view.workspace, epoch = this.epoch;
     const current = workspace?.agents.find(row => row.agentId === agent.agentId);
-    if (!current || current.configRevision !== agent.configRevision || current.agentEpoch !== agent.agentEpoch) throw new WorkspaceViewError("ws.notice.scopeChanged");
+    if (!current || current.configRevision !== agent.configRevision || current.agentEpoch !== agent.agentEpoch
+      || expectedScope !== undefined && expectedScope !== this.mediaScope) throw new WorkspaceViewError("ws.notice.scopeChanged");
     const appearance = values.accent !== undefined || values.avatarStyle !== undefined;
     if (appearance) {
       if (!this.supportsAgentAppearance() || current.kind !== "colleague" || current.state !== "active"
         || values.accent !== undefined && agentAccent(values.accent) !== values.accent
         || values.avatarStyle !== undefined && !agentAvatarStyle(values.avatarStyle)) throw new WorkspaceViewError("ws.notice.invalidView");
-      if (!expectedScope || expectedScope !== this.mediaScope || workspace?.selectedAgentId !== agent.agentId) throw new WorkspaceViewError("ws.notice.scopeChanged");
+      if (!expectedScope || workspace?.selectedAgentId !== agent.agentId) throw new WorkspaceViewError("ws.notice.scopeChanged");
     }
     // Fill the RPC-required name from the raw snapshot, not a localized presentation label.
     const profile = { displayName: current.identity.displayName, ...values };

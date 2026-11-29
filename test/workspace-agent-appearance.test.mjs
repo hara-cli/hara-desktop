@@ -81,6 +81,19 @@ test("unsupported, stale or forged appearance changes send zero writes", async (
   assert.equal(capable.writes().length, 0);
 });
 
+test("an avatar editor from another workspace cannot write to an identical colleague revision", async () => {
+  const f = fixture();
+  await f.model.selectWorkspace("A");
+  const oldScope = f.model.mediaScope;
+  await f.model.selectWorkspace("B");
+  const patch = { avatar: "data:image/png;base64,iVBORw0KGgo=" };
+  await assert.rejects(f.model.updateAgentPersona(colleague, patch, oldScope), { messageKey: "ws.notice.scopeChanged" });
+  assert.equal(f.writes().length, 0);
+  await f.model.updateAgentPersona(colleague, patch, f.model.mediaScope);
+  assert.equal(f.writes().at(-1).params.workspaceId, "B");
+  assert.deepEqual(f.writes().at(-1).params.input.profile, { displayName: "Fixture", ...patch });
+});
+
 test("a lost reply rereads the snapshot without resubmitting a persona change", async () => {
   const interruptions = [new WorkspaceRpcWaitError(method), new WorkspaceViewError("ws.rpc.disconnected"),
     new WorkspaceViewError("ws.rpc.transportLost")];

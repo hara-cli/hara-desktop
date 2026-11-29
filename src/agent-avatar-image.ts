@@ -1,7 +1,9 @@
-import { MAX_AGENT_AVATAR_BYTES, renderableAgentAvatar } from "./agent-visual.ts";
+import { renderableAgentAvatar } from "./agent-visual.ts";
+
+export const MAX_AGENT_AVATAR_INPUT_BYTES = 10 * 1024 * 1024;
 
 export class AvatarImageError extends Error {
-  readonly code: "tooLarge" | "format" | "dimensions" | "decode" | "encode";
+  readonly code: "inputTooLarge" | "tooLarge" | "format" | "dimensions" | "decode" | "encode";
   constructor(code: AvatarImageError["code"]) { super(`Avatar image: ${code}`); this.name = "AvatarImageError"; this.code = code; }
 }
 export function avatarImageMime(bytes: Uint8Array): "image/png" | "image/jpeg" | null {
@@ -51,17 +53,17 @@ export async function prepareAgentAvatar(file: Pick<File, "size" | "arrayBuffer"
   const active = () => { if (signal?.aborted) throw new DOMException("Avatar selection cancelled", "AbortError"); };
   active();
   if (!Number.isSafeInteger(file.size) || file.size < 1) throw new AvatarImageError("format");
-  if (file.size > MAX_AGENT_AVATAR_BYTES) throw new AvatarImageError("tooLarge");
-  let bytes: Uint8Array;
-  try { bytes = new Uint8Array(await file.arrayBuffer()); } catch { throw new AvatarImageError("decode"); }
+  if (file.size > MAX_AGENT_AVATAR_INPUT_BYTES) throw new AvatarImageError("inputTooLarge");
+  let buffer: ArrayBuffer;
+  try { buffer = await file.arrayBuffer(); } catch { throw new AvatarImageError("decode"); }
   active();
-  if (bytes.length > MAX_AGENT_AVATAR_BYTES) throw new AvatarImageError("tooLarge");
+  if (buffer.byteLength > MAX_AGENT_AVATAR_INPUT_BYTES) throw new AvatarImageError("inputTooLarge");
+  const bytes = new Uint8Array(buffer);
   const mime = avatarImageMime(bytes);
   if (!mime) throw new AvatarImageError("format");
   avatarImageDimensions(bytes);
-  let binary = "";
-  for (let start = 0; start < bytes.length; start += 8192) binary += String.fromCharCode(...bytes.subarray(start, start + 8192));
-  const input = `data:${mime};base64,${btoa(binary)}`, image = new Image();
+  const image = new Image();
+  const input = URL.createObjectURL(new Blob([buffer], { type: mime }));
   let stopLoading: (() => void) | undefined;
   try {
     await new Promise<void>((resolve, reject) => {
@@ -79,13 +81,16 @@ export async function prepareAgentAvatar(file: Pick<File, "size" | "arrayBuffer"
     const sizes = [...new Set([crop.output, 192, 128, 96, 64].filter(size => size <= crop.output))];
     const canvas = document.createElement("canvas"), context = canvas.getContext("2d");
     if (!context) throw new AvatarImageError("encode");
+    const qualities = mime === "image/jpeg" ? [0.9, 0.8, 0.65] : [undefined];
     for (const size of sizes) {
       canvas.width = canvas.height = size;
       context.drawImage(image, crop.x, crop.y, crop.side, crop.side, 0, 0, size, size);
-      const output = canvas.toDataURL(mime, mime === "image/jpeg" ? 0.9 : undefined);
-      if (renderableAgentAvatar({ avatar: output })) return output;
+      for (const quality of qualities) {
+        const output = canvas.toDataURL(mime, quality);
+        if (renderableAgentAvatar({ avatar: output })) return output;
+      }
     }
     throw new AvatarImageError("tooLarge");
   } catch (cause) { if (cause instanceof DOMException && cause.name === "AbortError") throw cause; if (cause instanceof AvatarImageError) throw cause; throw new AvatarImageError("encode"); }
-  finally { stopLoading?.(); }
+  finally { stopLoading?.(); URL.revokeObjectURL(input); }
 }

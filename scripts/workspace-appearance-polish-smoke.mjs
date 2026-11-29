@@ -94,7 +94,7 @@ async function ready(expression, label) {
 const receipts=[];
 async function capture(name){const value=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});writeFileSync(join(output,`${name}.png`),Buffer.from(value.data,'base64'),{mode:0o600});}
 async function click(selector){const point=await evaluate(`(()=>{const node=document.querySelector(${JSON.stringify(selector)});if(!node)throw new Error('Missing control');node.scrollIntoView({block:'nearest'});const r=node.getBoundingClientRect();if(!r.width||!r.height)throw new Error('Control is hidden');return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);await send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});await send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});await send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point});await settled();}
-async function key(key,extra={}){const code=({Escape:27,Tab:9,i:73,Enter:13})[key]??0;await send('Input.dispatchKeyEvent',{type:'keyDown',key,code:key==='i'?'KeyI':key,windowsVirtualKeyCode:code,...extra});await send('Input.dispatchKeyEvent',{type:'keyUp',key,code:key==='i'?'KeyI':key,windowsVirtualKeyCode:code,...extra});await settled();}
+async function key(key,extra={}){const code=({Escape:27,Tab:9,i:73,Enter:13,F10:121})[key]??0;await send('Input.dispatchKeyEvent',{type:'keyDown',key,code:key==='i'?'KeyI':key,windowsVirtualKeyCode:code,...extra});await send('Input.dispatchKeyEvent',{type:'keyUp',key,code:key==='i'?'KeyI':key,windowsVirtualKeyCode:code,...extra});await settled();}
 async function navigate(width,height,locale,theme){step=`appearance/${width}x${height}/${locale}/${theme}`;await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});const url=new URL('test/fixtures/workspace-shell-preview.html',base);url.search=new URLSearchParams({locale,theme,scenario:'appearance-polish',reset:'1'}).toString();await navigateCdp(send,socket,{url:url.href,sessionId,step,timeoutMs:receipts.length===0?30000:12000});await ready("window.__HARA_SHELL_FIXTURE__?.model.getSnapshot().agentId==='person-0' && !!document.querySelector('.hs-field textarea')",'Appearance fixture must mount');await settled();}
 const saveSelector='.workspace-profile-sheet .agent-profile-form>button:last-of-type';
 async function openProfile(){
@@ -123,8 +123,8 @@ function avatarMetadataSummary(bytes, mime) {
  if(mime==='image/png'){const chunks=[];let at=8;while(at+12<=bytes.length){const length=view.getUint32(at);if(at+12+length>bytes.length)throw new Error('Invalid synthetic PNG chunk');const name=String.fromCharCode(...bytes.subarray(at+4,at+8));chunks.push(name);at+=12+length;if(name==='IEND')break}return {pngMetadata:chunks.filter(name=>['tEXt','iTXt','eXIf'].includes(name)),jpegApp1:0,exif:false}}
  const segments=[];let at=2,exif=false;while(at+1<bytes.length){if(bytes[at++]!==255)throw new Error('Invalid synthetic JPEG marker');while(bytes[at]===255)at++;const marker=bytes[at++];if(marker===218||marker===217)break;if(marker===1||(marker>=208&&marker<=215))continue;if(at+2>bytes.length)throw new Error('Truncated synthetic JPEG');const length=view.getUint16(at);if(length<2||at+length>bytes.length)throw new Error('Invalid synthetic JPEG length');segments.push(marker);if(marker===225&&String.fromCharCode(...bytes.subarray(at+2,at+8))==='Exif\0\0')exif=true;at+=length}return {pngMetadata:[],jpegApp1:segments.filter(marker=>marker===225).length,exif};
 }
-async function selectImage(colour,{delayed=false,oversized=false,invalid=false,mime='image/png',metadata=false,square=false}={}){
- return evaluate(`(async()=>{const canvas=document.createElement('canvas');canvas.width=${square?64:400};canvas.height=${square?64:200};const c=canvas.getContext('2d');c.fillStyle='red';c.fillRect(0,0,canvas.width,canvas.height);c.fillStyle=${JSON.stringify(colour)};c.fillRect(${square?0:100},0,${square?64:200},canvas.height);const mime=${JSON.stringify(mime)},blob=await new Promise(done=>canvas.toBlob(done,mime)),original=new Uint8Array(await blob.arrayBuffer());const bytes=${metadata?`(${withSyntheticAvatarMetadata.toString()})(original,mime)`:'original'};const file=${oversized?"new File([new Uint8Array(128*1024+1)],'synthetic-oversized.png',{type:'image/png'})":invalid?"new File(['not an image'],'synthetic-invalid.png',{type:'image/png'})":"new File([bytes],'synthetic-avatar'+(mime==='image/jpeg'?'.jpg':'.png'),{type:mime})"};
+async function selectImage(colour,{delayed=false,oversized=false,invalid=false,mime='image/png',metadata=false,square=false,large=false}={}){
+ return evaluate(`(async()=>{const canvas=document.createElement('canvas');canvas.width=${large?768:square?64:400};canvas.height=${large?768:square?64:200};const c=canvas.getContext('2d');c.fillStyle='red';c.fillRect(0,0,canvas.width,canvas.height);c.fillStyle=${JSON.stringify(colour)};c.fillRect(${square?0:100},0,${square?64:200},canvas.height);if(${large}){const pixels=c.createImageData(canvas.width,canvas.height);let seed=731;for(let i=0;i<pixels.data.length;i+=4){seed=(Math.imul(1664525,seed)+1013904223)>>>0;pixels.data.set([seed>>>24,(seed>>>16)&255,(seed>>>8)&255,255],i);}c.putImageData(pixels,0,0);}const mime=${JSON.stringify(mime)},blob=await new Promise(done=>canvas.toBlob(done,mime,0.98)),original=new Uint8Array(await blob.arrayBuffer());const bytes=${metadata?`(${withSyntheticAvatarMetadata.toString()})(original,mime)`:'original'};const file=${oversized?"new File([new Uint8Array(10*1024*1024+1)],'synthetic-oversized.png',{type:'image/png'})":invalid?"new File(['not an image'],'synthetic-invalid.png',{type:'image/png'})":"new File([bytes],'synthetic-avatar'+(mime==='image/jpeg'?'.jpg':'.png'),{type:mime})"};
  if(${delayed}){const bytes=await file.arrayBuffer();Object.defineProperty(file,'arrayBuffer',{value:()=>new Promise(done=>{window.__HARA_RELEASE_AVATAR__=()=>done(bytes)})});}
  const files=new DataTransfer();files.items.add(file);const input=document.querySelector('.workspace-profile-sheet input[type=file]');input.files=files.files;input.dispatchEvent(new Event('change',{bubbles:true}));return {inputBytes:file.size,inputMetadata:(${avatarMetadataSummary.toString()})(bytes,mime)};})()`);
 }
@@ -154,6 +154,18 @@ try{
   await selectImage('lime',{oversized:true});await ready("!!document.querySelector('.workspace-profile-sheet [role=alert]')",'Oversized files receive an error');assert.equal(await evaluate(`document.querySelector('${saveSelector}').disabled`),true);
   await selectImage('lime',{invalid:true});await ready(`document.querySelector('.workspace-profile-sheet [role=alert]')?.textContent===${JSON.stringify(redesignText(locale,'avatarImageFormat'))}`,'Signature checks reject a fake PNG');
   await selectImage('lime');await ready("!!document.querySelector('.workspace-profile-avatar-preview img') && !document.querySelector('.workspace-profile-sheet [role=alert]') && !document.querySelector('.workspace-profile-sheet [role=status]')",'A bounded PNG is cropped');const green=await imageMetrics('.workspace-profile-avatar-preview img');assert.equal(green.width,green.height);assert.equal(green.width,200);assert.ok(green.bytes<=128*1024);for(const pixel of green.pixels)assert.deepEqual(pixel,[0,255,0,255],'The centre crop excludes both red side bands');
+  if (receipts.length === 0) {
+    for (const mime of ['image/png', 'image/jpeg']) {
+      const input = await selectImage('lime', { mime, large: true });
+      assert.ok(input.inputBytes > 128 * 1024 && input.inputBytes <= 10 * 1024 * 1024);
+      await ready("!!document.querySelector('.workspace-profile-avatar-preview img') && !document.querySelector('.workspace-profile-sheet [role=status]') && !document.querySelector('.workspace-profile-sheet [role=alert]')", 'A larger source is prepared');
+      const result = await imageMetrics('.workspace-profile-avatar-preview img');
+      assert.equal(result.mime, mime);
+      assert.equal(result.width, result.height);
+      assert.ok(result.width <= 256 && result.bytes <= 128 * 1024);
+      writeFileSync(join(output, `large-avatar-${mime.split('/')[1]}.json`), JSON.stringify({ input, result }, null, 2) + '\n', { mode: 0o600 });
+    }
+  }
   const metadataCases=[];
   for(const [mime,square]of [['image/png',true],['image/jpeg',true],['image/jpeg',false]]){
    const input=await selectImage('lime',{mime,metadata:true,square});assert.ok(input.inputBytes<=128*1024);
@@ -166,6 +178,27 @@ try{
   const write=await evaluate("(()=>{const row=window.__HARA_SHELL_FIXTURE__.calls.filter(row=>row.method==='workspace.agents.updatePersona').at(-1);return {keys:Object.keys(row.params.input.profile).sort(),name:row.params.input.profile.displayName,configRevision:row.params.configRevision,agentId:row.params.agentId}})()");assert.deepEqual(write.keys,['avatar','displayName']);assert.equal(write.name,'Coder');assert.equal(write.configRevision,1);assert.equal(write.agentId,'person-0');
   const header=await imageMetrics('.hd-header .hd-colleague-avatar img'),sidebar=await imageMetrics('[data-roster-id="person-0"] .hd-colleague-avatar img');assert.deepEqual(header,blue);assert.deepEqual(sidebar,blue);
   await openProfile();await evaluate("window.__HARA_SHELL_FIXTURE__.appearanceUpdate('person-0',{title:'Synthetic peer change'})");await ready(`document.querySelector('.workspace-profile-sheet [role=status]')?.textContent===${JSON.stringify(redesignText(locale,'profileChanged'))}`,'Incoming profile changes freeze the old editor');assert.equal(await evaluate(`document.querySelector('${saveSelector}').disabled`),true);await key('Escape');assert.equal(await evaluate("!!document.querySelector('.workspace-profile-sheet')"),false);assert.equal(await evaluate("!!document.querySelector('#workspace-inspector')"),true,'Escape closes only the profile modal');assert.equal(await evaluate("document.activeElement?.classList.contains('hd-profile-avatar')"),true,'Closing the sheet restores focus to its avatar trigger');
+  if (receipts.length === 0) {
+    const rosterRow = '[data-roster-id="person-0"]';
+    const editLabel = redesignText(locale, 'editColleagueProfile');
+    for (const viaKeyboard of [false, true]) {
+      if (viaKeyboard) {
+        await evaluate(`document.querySelector(${JSON.stringify(rosterRow)}).focus()`);
+        await key('F10', { modifiers: 8 });
+      } else {
+        const point = await evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(rosterRow)}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'right', buttons: 2, clickCount: 1, ...point });
+        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'right', buttons: 0, clickCount: 1, ...point });
+      }
+      const menuEntry = `[...document.querySelectorAll('[role=menuitem]')].find(node=>node.textContent.trim()===${JSON.stringify(editLabel)})`;
+      await ready(`!!(${menuEntry})`, 'Roster menu offers Edit profile');
+      await evaluate(`(${menuEntry}).click()`);
+      await ready("document.querySelector('.workspace-profile-sheet input:not([type])')?.value==='Coder'", 'Roster action opens the selected colleague profile');
+      if (!viaKeyboard) await capture('roster-edit-avatar');
+      await key('Escape');
+      await ready("!document.querySelector('.workspace-profile-sheet')", 'Profile editor closes before reopening');
+    }
+  }
   await evaluate("window.__HARA_SHELL_FIXTURE__.appearanceUpdate('person-0',{avatar:'data:image/png;base64,iVBORw0KGgo='})");await ready("!document.querySelector('.hd-header .hd-colleague-avatar img') && !document.querySelector('[data-roster-id=person-0] .hd-colleague-avatar img')",'Broken bounded images return to shared initials');
   await capture(`s2-colours-${locale}-${theme}-${width}x${height}`);receipts.push({width,height,locale,theme,colours,green,blue,write,mainProfile,metadataCases,staleBlocked:true,escapeKeptInspector:true,modelCalls:0});
  }

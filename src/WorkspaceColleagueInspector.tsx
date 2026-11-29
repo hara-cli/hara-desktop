@@ -17,7 +17,7 @@ import { ColleagueWorkScopeCard } from "./ColleagueWorkScopeCard";
 
 type Schedule = WorkspaceFeatureView["schedules"][number];
 
-export default function WorkspaceColleagueInspector({ agent, workspace, features, locale, error, inert, supported, extensionsModel, initialProfileOpen = false, settingsRequest, onSettingsRequestConsumed, onClose, onRefresh, onToggle, onSave, onDelete, listModels, listConnectionModels, connectionModelSupported, onApplyRuntime, permissionSupported = false, onApplyPermissionTier, onApplyModel, onApplyConnectionModel, onRescan, onRegisterRuntime, onRuntimeDirectory, onConnections, onSaveProfile }: {
+export default function WorkspaceColleagueInspector({ agent, workspace, features, locale, error, inert, supported, extensionsModel, settingsRequest, openProfileOnSettingsRequest = false, onSettingsRequestConsumed, onClose, onRefresh, onToggle, onSave, onDelete, listModels, listConnectionModels, connectionModelSupported, onApplyRuntime, permissionSupported = false, onApplyPermissionTier, onApplyModel, onApplyConnectionModel, onRescan, onRegisterRuntime, onRuntimeDirectory, onConnections, onSaveProfile }: {
   agent: WorkspaceDevAgent;
   workspace: WorkspaceDevSnapshot;
   features: WorkspaceFeatureView | null;
@@ -26,7 +26,7 @@ export default function WorkspaceColleagueInspector({ agent, workspace, features
   inert: boolean;
   supported: boolean;
   extensionsModel?: WorkspaceDevModel;
-  initialProfileOpen?: boolean;
+  openProfileOnSettingsRequest?: boolean;
   settingsRequest?: number;
   onSettingsRequestConsumed?(serial: number): void;
   onClose(): void;
@@ -60,17 +60,18 @@ export default function WorkspaceColleagueInspector({ agent, workspace, features
   const [values, setValues] = useState({ name: "", cron: "", tz: "", task: "" });
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState("");
-  const [profileOpen, setProfileOpen] = useState(initialProfileOpen);
+  const [profileOpen, setProfileOpen] = useState(false);
   type Tab = "activity" | "resources" | "settings";
   const tabId = useId(), scheduleTarget = useRef<HTMLDetailsElement>(null), jumpToSchedule = useRef(false);
-  const [tab, setTab] = useState<Tab>(initialProfileOpen || settingsRequest !== undefined ? "settings" : "activity");
-  const [settingsMounted, setSettingsMounted] = useState(initialProfileOpen || settingsRequest !== undefined);
+  const [tab, setTab] = useState<Tab>(settingsRequest !== undefined ? "settings" : "activity");
+  const [settingsMounted, setSettingsMounted] = useState(settingsRequest !== undefined);
   const activate = (next: Tab) => { if (next === "settings") setSettingsMounted(true); setTab(next); };
   useEffect(() => {
     if (settingsRequest === undefined) return;
     setSettingsMounted(true); setTab("settings");
+    if (openProfileOnSettingsRequest) setProfileOpen(true);
     onSettingsRequestConsumed?.(settingsRequest);
-  }, [settingsRequest, onSettingsRequestConsumed]);
+  }, [settingsRequest, openProfileOnSettingsRequest, onSettingsRequestConsumed]);
   useLayoutEffect(() => { if (tab === "settings" && jumpToSchedule.current && scheduleTarget.current) { scheduleTarget.current.open = true; scheduleTarget.current.scrollIntoView({ block: "start" }); jumpToSchedule.current = false; } }, [tab, settingsMounted]);
 
   const run = async (action: () => Promise<void>) => {
