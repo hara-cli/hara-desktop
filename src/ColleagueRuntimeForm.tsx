@@ -47,9 +47,9 @@ function FormDialog({ label, pending, onClose, children }: { label: string; pend
  * engine immediately shows that engine's models, default, effort choices and version. A first use or an
  * updated file is confirmed once, inside Apply; Core refuses execution until then.
  */
-export default function ColleagueRuntimeForm({ agent, workspace, model, locale, permissionSupported = false, onApplyPermissionTier, onRuntimeDirectory, onConnections }: {
+export default function ColleagueRuntimeForm({ agent, workspace, model, locale, permissionSupported = false, onApplyPermissionTier, onRuntimeDirectory, onConnections, visible = true }: {
   agent: WorkspaceDevAgent; workspace: WorkspaceDevSnapshot; model: WorkspaceDevModel; locale: "en" | "zh-Hans" | "zh-Hant";
-  permissionSupported?: boolean; onApplyPermissionTier?(tier: RuntimePermissionTier): Promise<void>; onRuntimeDirectory(): void; onConnections?(): void;
+  visible?: boolean; permissionSupported?: boolean; onApplyPermissionTier?(tier: RuntimePermissionTier): Promise<void>; onRuntimeDirectory(): void; onConnections?(): void;
 }) {
   const t = makeT(locale);
   const r = (key: Parameters<typeof redesignText>[1]) => redesignText(locale, key);
@@ -65,6 +65,29 @@ export default function ColleagueRuntimeForm({ agent, workspace, model, locale, 
   const [dropped, setDropped] = useState<{ model: string; level: string } | null>(null);
   const [busy, setBusy] = useState(false), [scanning, setScanning] = useState(false);
   const [notice, setNotice] = useState(""), [error, setError] = useState("");
+  const [discovery, setDiscovery] = useState<{ scope: string; phase: "checking" | "failed" } | null>(null);
+  const discoveryScope = JSON.stringify([workspace.workspaceId, workspace.resourceGeneration]);
+  const discoveryRequest = useRef<Promise<void> | null>(null);
+  const retryDiscovery = () => {
+    if (!visible) return;
+    const request = model.retryRuntimeDiscovery?.(workspace.workspaceId, workspace.resourceGeneration);
+    if (!request || discoveryRequest.current === request) return;
+    discoveryRequest.current = request;
+    setDiscovery({ scope: discoveryScope, phase: "checking" });
+    const finish = (failed: boolean) => {
+      if (discoveryRequest.current !== request) return;
+      discoveryRequest.current = null;
+      setDiscovery(failed ? { scope: discoveryScope, phase: "failed" } : null);
+    };
+    void request.then(() => finish(false), () => finish(true));
+  };
+  useEffect(() => {
+    setDiscovery(null);
+    retryDiscovery();
+    return () => { discoveryRequest.current = null; };
+  }, [model, discoveryScope, visible]);
+  const discoveryPhase = discovery?.scope === discoveryScope ? discovery.phase : null;
+  const discovering = discoveryPhase === "checking" || workspace.runtimes?.detection?.running === true;
   const [confirming, setConfirming] = useState(false);
   const [loginSource, setLoginSource] = useState<RuntimeLoginSource>("host");
   const [restart, setRestart] = useState<WorkspaceSessionRestart>("keep");
@@ -176,20 +199,25 @@ export default function ColleagueRuntimeForm({ agent, workspace, model, locale, 
   const platform = model.runtimePlatform?.() ?? DEFAULT_RUNTIME_PLATFORM;
   const permissionBlocked = !permissionSupported || !onApplyPermissionTier || busy || freshBlocked;
   return <div className="vg-runtime-access vg-rf" data-runtime-form="a">
-    <details className="hd-manage-section hd-engine-section" open><summary>{r("engine")}<small>{engineName(agent.runtime.id)}</small></summary>
+    <details className="hd-manage-section hd-engine-section" open onToggle={event => { if (event.currentTarget.open) retryDiscovery(); }}><summary>{r("engine")}<small>{engineName(agent.runtime.id)}</small></summary>
     <section className="vg-context-card vg-p0-card vg-rf-card" aria-label={t("ws.rf.title")}>
       <label className="vg-rf-field">{t("ws.rf.engine")}
-        <select aria-label={t("ws.rf.engine")} value={draftRuntime} disabled={busy || scanning} onChange={event => { setDraftRuntime(event.target.value); setNotice(""); setError(""); }}>
+        <select aria-label={t("ws.rf.engine")} value={draftRuntime} disabled={busy || scanning} onFocus={retryDiscovery} onPointerDown={retryDiscovery} onChange={event => { setDraftRuntime(event.target.value); setNotice(""); setError(""); }}>
           {!options.some(row => row.id === agent.runtime.id) ? <option value={agent.runtime.id}>{engineName(agent.runtime.id)}</option> : null}
           {/* Option text is the engine name; the selected engine's status shows once, in the chip below. Only an
               unselectable engine keeps its reason, since nothing else explains why it is disabled. */}
           {options.map(row => {
-            const rowStatus = engineStatus(workspace.runtimes?.options.find(item => item.runtimeId === row.id)?.use, workspace.runtimes?.options.find(item => item.runtimeId === row.id)?.unavailableReason);
+            const runtime = workspace.runtimes?.options.find(item => item.runtimeId === row.id);
+            const retrying = discovering && (runtime?.unavailableReason === "not_installed" || row.reason === "not_installed");
+            const rowStatus = engineStatus(retrying ? "detecting" : runtime?.use, runtime?.unavailableReason);
             const selectable = row.selectable ?? row.available;
             return <option key={row.id} value={row.id} disabled={!selectable && row.id !== agent.runtime.id}>{engineName(row.id)}{!selectable && row.id !== agent.runtime.id && rowStatus ? ` · ${statusText(rowStatus)}` : ""}</option>;
           })}
         </select>
       </label>
+      <p className="vg-muted" role="status" hidden={!discovering && discoveryPhase !== "failed"}>
+        {discovering ? t("ws.rf.status.detecting") : discoveryPhase === "failed" ? t("ws.runtimes.detectFailed") : ""}
+      </p>
       <div className="vg-rf-meta" data-runtime-use={use ?? "unknown"}>
         {status && draftRuntime !== "pi" && draftRuntime !== "hara" ? <span className={`vg-rf-chip ${use === "ready" ? "ok" : use === "unavailable" ? "fail" : "warn"}`} title={chipText}>{chipText}</span> : null}
         {(form?.version ?? runtimeRow?.version) ? <span>{t("ws.rf.version", { version: (form?.version ?? runtimeRow?.version)! })}</span> : null}
@@ -220,7 +248,7 @@ export default function ColleagueRuntimeForm({ agent, workspace, model, locale, 
       </> : null}
       {use === "unavailable" || use === "detecting" ? <div className="vg-rf-actions">
         <button type="button" disabled={busy || scanning} onClick={() => void rescan()}>{t(scanning ? "ws.rf.status.detecting" : "ws.rf.recheck")}</button>
-        {form?.unavailableReason === "not_installed" || runtimeRow?.unavailableReason === "not_installed" ? <button type="button" className="vg-runtime-install" onClick={onRuntimeDirectory}>{t("ws.rf.install")} <span aria-hidden="true">↗</span></button> : null}
+        {!discovering && (form?.unavailableReason === "not_installed" || runtimeRow?.unavailableReason === "not_installed") ? <button type="button" className="vg-runtime-install" onClick={onRuntimeDirectory}>{t("ws.rf.install")} <span aria-hidden="true">↗</span></button> : null}
       </div> : null}
       <details className="vg-rf-details"><summary>{r("details")}</summary>{draftRuntime === "pi" ? <p>{r("piDetails")} (Hara {desktopPackage.version})</p> : <>
         {(form?.path ?? runtimeRow?.path) ? <code>{form?.path ?? runtimeRow?.path}</code> : null}

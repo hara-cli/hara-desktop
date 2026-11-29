@@ -13,13 +13,16 @@ const snapshot = (workspaceId = "A", selectedAgentId = "main", resourceGeneratio
   label: workspaceId, agents, syntheticOnly: true, connections: { revision: 1, defaultConnectionId: "synthetic", connections: [] }, approvals: [],
   conversation: { revision: 0, state: "completed", sessionId: `${workspaceId}-${selectedAgentId}`, taskId: null, runId: null, taskState: null,
     objective: "", history: [], pastTaskCount: 0, usage: { modelCalls: 0, inputTokens: 0, outputTokens: 0 }, runUsage: { modelCalls: 0, inputTokens: 0, outputTokens: 0 }, completion: null } });
-function fixture() {
+function fixture(production = false) {
   const calls = [], handlers = {}; let serial = 0;
   const rpc = { async request(method, params) { calls.push({ method, params }); if (handlers[method]) return handlers[method](params);
-    if (method === "workspace.list") return directory;
-    if (["workspace.select", "workspace.snapshot", "workspace.agent.select"].includes(method)) return snapshot(params.workspaceId, params.agentId);
+    if (method === "workspace.list") return production ? { ...directory, syntheticOnly: false, executionMode: "workspace" } : directory;
+    if (["workspace.select", "workspace.snapshot", "workspace.agent.select"].includes(method)) {
+      const value = snapshot(params.workspaceId, params.agentId);
+      return production ? { ...value, syntheticOnly: false, executionMode: "workspace" } : value;
+    }
     return {}; } };
-  const model = new WorkspaceDevModel(rpc, () => `nonce-${++serial}`);
+  const model = new WorkspaceDevModel(rpc, () => `nonce-${++serial}`, !production, production ? "workspace" : "synthetic");
   return { model, calls, handlers, ready: () => model.selectWorkspace("A") };
 }
 
@@ -572,4 +575,51 @@ test("private Codex login guidance is a scoped read, rejects stale replies and n
   const pending = defer(); f.handlers["workspace.runtime.loginInstructions"] = () => pending.promise;
   const request = f.model.codexLoginInstructions(); await f.model.selectWorkspace("B");
   pending.resolve(result); await assert.rejects(request, /scopeChanged/);
+});
+
+test("automatic discovery respects freshness and scope, joins in flight, and keeps detected agy unavailable", async () => {
+  const f = fixture(true), old = new Date(Date.now() - 90_000).toISOString();
+  let completedAt = new Date().toISOString(), running = false, detected = false;
+  f.handlers["workspace.snapshot"] = () => ({ ...snapshot(), syntheticOnly: false, executionMode: "workspace",
+    runtimes: { detection: { completedAt, running, incomplete: [] }, options: [
+      { runtimeId: "agy", registered: false, state: detected ? "detected" : "not_installed", use: "unavailable", unavailableReason: detected ? "adapter_pending" : "not_installed" },
+      { runtimeId: "cursor", registered: false, state: detected ? "detected" : "not_installed", use: detected ? "confirm_first_use" : "unavailable" },
+    ] },
+    runtimeOptions: [{ id: "agy", available: false, selectable: false }, { id: "cursor", available: false, selectable: detected }, { id: "pi", available: true }],
+  });
+  await f.ready(); await f.model.refresh();
+  const retry = () => f.model.retryRuntimeDiscovery("A", "generation-1");
+  assert.equal(retry(), undefined, "fresh negatives are not retried");
+  completedAt = old; running = true; await f.model.refresh();
+  assert.equal(retry(), undefined, "Core already checking");
+  running = false; await f.model.refresh();
+  assert.equal(f.model.retryRuntimeDiscovery("A", "retired"), undefined);
+  const callsBefore = f.calls.length;
+  const pending = defer(); f.handlers["workspace.runtime.detect"] = () => pending.promise;
+  const scan = retry();
+  assert.ok(scan); assert.equal(retry(), scan, "same in-flight request");
+  detected = true; pending.resolve(); await scan;
+  assert.equal(f.model.getSnapshot().workspace.runtimeOptions[0].selectable, false);
+  assert.equal(f.model.getSnapshot().workspace.runtimes.options[0].unavailableReason, "adapter_pending");
+  assert.equal(f.model.getSnapshot().workspace.runtimeOptions[1].selectable, true);
+  detected = false; await f.model.refresh();
+  assert.equal(retry(), undefined, "the same cached negative cannot loop");
+  const calls = f.calls.slice(callsBefore);
+  assert.deepEqual(calls.find(row => row.method === "workspace.runtime.detect")?.params,
+    { workspaceId: "A", expectedGeneration: "generation-1" });
+  assert.equal(calls.filter(row => row.method === "workspace.runtime.detect").length, 1);
+  assert.ok(calls.every(row => ["workspace.runtime.detect", "workspace.snapshot"].includes(row.method)));
+});
+
+test("automatic discovery failure neither blocks a working binding nor retries before cooldown", async () => {
+  const f = fixture(true);
+  await f.ready();
+  f.handlers["workspace.snapshot"] = () => ({ ...snapshot(), syntheticOnly: false, executionMode: "workspace",
+    runtimes: { detection: { completedAt: new Date(Date.now() - 90_000).toISOString(), running: false, incomplete: [] },
+      options: [{ runtimeId: "cursor", registered: false, state: "not_installed" }] } });
+  await f.model.refresh();
+  f.handlers["workspace.runtime.detect"] = () => { throw new Error("synthetic timeout"); };
+  await assert.rejects(f.model.retryRuntimeDiscovery("A", "generation-1"), /synthetic timeout/);
+  assert.equal(f.model.getSnapshot().runtimeBlocked, false);
+  assert.equal(f.model.retryRuntimeDiscovery("A", "generation-1"), undefined);
 });

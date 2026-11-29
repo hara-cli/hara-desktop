@@ -182,3 +182,25 @@ test("Pi model failures give localized connection/credential/refresh guidance wi
     }
   }
 });
+
+test("a live local recheck replaces missing verdicts without enabling Antigravity or Cursor prematurely", () => {
+  for (const locale of ["en", "zh-Hans", "zh-Hant"]) {
+    const t = makeT(locale), base = snapshot("codex");
+    const options = ["agy", "cursor"].map(runtimeId => ({ runtimeId, use: "unavailable",
+      unavailableReason: "not_installed", installed: false, registered: false, state: "not_installed" }));
+    const renderScan = (running, entries) => render(h(module.exports.Form, { agent: base.agents[0],
+      workspace: { ...base, runtimeOptions: [{ id: "codex", available: true }, { id: "agy", available: false, selectable: false },
+        { id: "cursor", available: false, selectable: false }],
+        runtimes: { builtIn: "pi", options: entries, operations: [], detection: { running, incomplete: [], completedAt: null } } },
+      model: { supportsConnectionModels: () => false }, locale, onRuntimeDirectory() {} }));
+    const checking = renderScan(true, options);
+    assert.match(checking, /<option value="agy" disabled="">/);
+    assert.match(checking, /<option value="cursor" disabled="">/);
+    assert.ok(checking.includes(t("ws.rf.status.detecting")));
+    assert.ok(!checking.includes(t("ws.rf.reason.not_installed")));
+    const settled = renderScan(false, [{ ...options[0], state: "detected", unavailableReason: "adapter_pending" }, options[1]]);
+    assert.ok(settled.includes(t("ws.rf.reason.adapter_pending")));
+    assert.ok(settled.includes(t("ws.rf.reason.not_installed")));
+    assert.match(settled, /<option value="agy" disabled="">/);
+  }
+});

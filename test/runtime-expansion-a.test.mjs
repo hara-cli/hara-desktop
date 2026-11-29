@@ -24,12 +24,12 @@ function load(file, mocks = {}) {
   return exports;
 }
 const picker = load("AgentRuntimePicker.tsx");
-for (const [locale, unavailable, guide] of [["en", "not installed", "Official installation guide"], ["zh-Hans", "未安装", "官方安装说明"], ["zh-Hant", "未安裝", "官方安裝說明"]]) {
+for (const [locale, guide] of [["en", "Official installation guide"], ["zh-Hans", "官方安装说明"], ["zh-Hant", "官方安裝說明"]]) {
   test(`Gemini/Kimi registry options and manual installation copy in ${locale}`, () => {
     const agent = { agentId: "fixture", configRevision: 1, agentEpoch: 1, runtime: { id: "pi", label: "Pi" } };
     const options = [{ id: "pi", label: "Pi", available: true }, ...["gemini", "kimi"].map(id => ({ id, available: false, reason: "not_installed" }))];
     const html = renderToStaticMarkup(React.createElement(picker.WorkspaceAgentRuntimePicker, { agent, options, locale, saving: false, onApply() {} }));
-    assert.ok(html.includes("Gemini CLI") && html.includes("Kimi Code") && html.includes(unavailable));
+    assert.ok(html.includes("Gemini CLI") && html.includes("Kimi Code") && html.includes(makeT(locale)("ws.runtimePicker.notInstalled")));
     const settings = load("WorkspaceRuntimeSettings.tsx", { "./WorkspaceRuntimeProxy": { WorkspaceRuntimeProxy: () => null },
       "./workspace-shell-hooks": { useWorkspaceLocale: () => ({ t: makeT(locale), locale }) }, "./workspace-settings-copy": { runtimeOperationText: (_t, state) => state } });
     const workspace = { workspaceId: "fixture", resourceGeneration: "one", runtimes: { options: ["gemini", "kimi"].map(runtimeId => ({ runtimeId,

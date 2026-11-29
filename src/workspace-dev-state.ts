@@ -182,6 +182,8 @@ export class WorkspaceDevModel {
   private readonly runtimeModelFailures = new Set<string>();
   private readonly runtimeModelRequests = new Map<string, number>();
   private runtimeModelRequest = 0;
+  private lastAutomaticRuntimeScan = -Infinity;
+  private readonly runtimeScans = new Map<string, Promise<void>>();
   /** Per-agent suppress of the Soft Dark resume card after clear / new chat / explicit dismiss. */
   private readonly dismissedRecovery = new Map<string, string>();
   private readonly pending = new Map<string, PendingMessage>();
@@ -614,14 +616,40 @@ export class WorkspaceDevModel {
     const { runId, step, engineChoice, thirdPartySkipped, dismissed, completedAt } = fields;
     return onboardingView(await this.workspaceRequest<unknown>("workspace.onboarding.set", { expectedRevision, runId, step, engineChoice, thirdPartySkipped, dismissed, completedAt }));
   }
+  /** A visible card can retry a stale negative scan. Keep retries bounded even when Core returns
+   * the same result (the pinned Core does not distinguish all per-candidate timeouts). */
+  retryRuntimeDiscovery(workspaceId: string, generation: string): Promise<void> | undefined {
+    const workspace = this.view.workspace, detection = workspace?.runtimes?.detection;
+    if (this.syntheticOnly || this.executionMode !== "workspace" || workspace?.workspaceId !== workspaceId
+        || workspace.resourceGeneration !== generation || !detection?.completedAt || detection.running
+        || !workspace.runtimes?.options.some(row => !row.registered && (row.state === "not_installed" || row.unavailableReason === "not_installed"))) return;
+    const active = this.runtimeScans.get(JSON.stringify([workspaceId, generation]));
+    if (active) return active;
+    const now = Date.now(), completed = Date.parse(detection.completedAt);
+    if (!Number.isFinite(completed) || now - completed < 30_000 || now - this.lastAutomaticRuntimeScan < 60_000) return;
+    this.lastAutomaticRuntimeScan = now;
+    return this.scanRuntimes();
+  }
   async detectRuntimes(): Promise<void> {
     const key = this.runtimeBindingKey(), epoch = this.epoch;
     this.runtimeModelRequests.set(key, ++this.runtimeModelRequest);
-    try { await this.workspaceRequest("workspace.runtime.detect"); await this.refresh(); }
+    try { await this.scanRuntimes(); }
     catch (cause) {
       if (epoch === this.epoch && key === this.runtimeBindingKey()) { this.runtimeModelFailures.add(key); this.update({}); }
       throw cause;
     }
+  }
+  private scanRuntimes(): Promise<void> {
+    const workspace = this.view.workspace;
+    const scanKey = JSON.stringify([workspace?.workspaceId, workspace?.resourceGeneration]);
+    const inFlight = this.runtimeScans.get(scanKey);
+    if (inFlight) return inFlight;
+    const scan = this.workspaceRequest("workspace.runtime.detect").then(async () => {
+      const current = this.view.workspace;
+      if (current?.workspaceId === workspace?.workspaceId && current?.resourceGeneration === workspace?.resourceGeneration) await this.refresh();
+    }).finally(() => { this.runtimeScans.delete(scanKey); });
+    this.runtimeScans.set(scanKey, scan);
+    return scan;
   }
   async codexLoginInstructions(): Promise<{ runtimeId: "codex"; shell: "posix" | "powershell"; command: string }> {
     const result = await this.workspaceRequest<{ runtimeId: "codex"; shell: "posix" | "powershell"; command: string }>("workspace.runtime.loginInstructions", { runtimeId: "codex" });
