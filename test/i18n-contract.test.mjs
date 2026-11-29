@@ -115,8 +115,8 @@ test('this release only offers languages marked stable (Jeff 2026-11-08 revision
 
 test('missing keys fall back within the chain and never leak an empty string', () => {
   assert.equal(formatMessage('zh-Hant', 'ws.key.that.does.not.exist'), 'ws.key.that.does.not.exist');
-  // zh-Hant -> en, never zh-Hant -> zh-Hans (Jeff decision Q2).
-  assert.deepEqual(LANGUAGES.find(language => language.tag === 'zh-Hant').fallback, ['en']);
+  // Follow the pinned Core locale registry used by the RPC.
+  assert.deepEqual(LANGUAGES.find(language => language.tag === 'zh-Hant').fallback, ['zh-Hans', 'en']);
 });
 
 test('only plural/select messages take the ICU path; today none do', () => {

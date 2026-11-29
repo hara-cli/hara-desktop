@@ -11,7 +11,9 @@ test('CI 7/8: every Core code has stable locale keys; all copied resources match
  const manifest=JSON.parse(read('CORE_I18N_SOURCE.json'));for(const[name,digest]of Object.entries(manifest.files))assert.equal(hash(read(name)),digest,name);
  assert.equal(hash(read('registry.json')),LOCALE_REGISTRY_SHA256);const errors=JSON.parse(read('errors.json')),en=JSON.parse(read('en/errors.json')),zh=JSON.parse(read('zh-Hans/errors.json'));assert.equal(errors.errors.length,102);
  for(const row of errors.errors){assert.equal(typeof en[row.key],'string');assert.equal(typeof zh[row.key],'string');assert.equal(workspaceCoreMessage(row.key,'en'),en[row.key]);}
- assert.deepEqual(LOCALE_REGISTRY.languages.filter(row=>row.status==='stable').map(row=>row.tag),['en','zh-Hans']);assert.deepEqual(localeDescriptor('zh-Hant').fallback,['en']);
+ const hant=JSON.parse(read('zh-Hant/errors.json'));assert.equal(Object.keys(hant).length,errors.errors.length);
+ for(const row of errors.errors)assert.equal(typeof hant[row.key],'string');
+ assert.deepEqual(LOCALE_REGISTRY.languages.filter(row=>row.status==='stable').map(row=>row.tag),['en','zh-Hans']);assert.deepEqual(localeDescriptor('zh-Hant').fallback,['zh-Hans','en']);
 });
 test('Core i18n provenance names the exact pinned sidecar commit, as the release signer re-syncs it',()=>{
  // build-mac-signed.sh -> refresh-sidecar.sh rewrites CORE_I18N_SOURCE.json from SIDECAR_COMMIT and then

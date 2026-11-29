@@ -11,6 +11,7 @@
     "zh-Hans/core.json": "e0df613845f2b37fdae3de9388510a9e18062e45aca9a77e6cd0bf3f74b0ba36",
     "zh-Hans/errors.json": "9d5893f60c61f250e7f721d4f30fff60e88266fb06e4567936d822fc8d1f7573",
     "zh-Hant/core.json": "2497df31d45456fb542fcadb7d0a379856c39230ca94137103334a7f222c18b3",
+    "zh-Hant/errors.json": "601fec4c984a4daebbe53b1bf6b8b15e0a842ef653c7560b3ffb6d8fd5b93782",
     "core-messages.ts": "1d13e76e19b5adc66df637bac60c64c794afc4b8093990ae5da90915df1a0592"
   }
 }

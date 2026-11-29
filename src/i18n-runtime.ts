@@ -10,9 +10,9 @@
  * `zh-Hans-CN`. Adding Japanese or Korean needs one registry record and one folder,
  * not a new branch in the matcher.
  *
- * Fallback never crosses writing systems (Jeff decision Q2): zh-Hant -> en, not
- * zh-Hant -> zh-Hans. A missing key shows the key itself so it is visible in review,
- * never a silent empty string.
+ * The pinned Core registry defines the fallback order. Traditional Chinese tries
+ * Simplified Chinese before English when a translation is missing. An absent key
+ * shows the key itself in review.
  */
 import registry from "./locales/registry.json" with { type: "json" };
 import enWs from "./locales/en/ws.json" with { type: "json" };
