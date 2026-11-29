@@ -7,6 +7,7 @@ import { WorkspaceBootUpdate, WorkspaceSoftwareUpdate, WorkspaceUpdateNotice } f
 import { useDesktopUpdateMenu, useDesktopVersion } from "../../src/desktop-update-session";
 import { useWorkspaceLocale } from "../../src/workspace-shell-hooks";
 import { WorkspaceUpdater, updateDefaults, type UpdateHandle } from "../../src/workspace-updater-state";
+import desktopPackage from "../../package.json";
 import sidecarVersion from "../../src-tauri/binaries/SIDECAR_VERSION?raw";
 import "../../src/App.css";
 import "../../src/theme-light.css";
@@ -33,7 +34,7 @@ let eligible = false;
 let id = 0;
 const eventHandlers = new Map<number, (event: unknown) => void>();
 const eventListeners = new Map<number, number>();
-const info = { desktop: "1.3.1", engine: sidecarVersion.trim(), channel: "stable", arch: "aarch64", entry: "workspace", publicUpdatesAllowed: true, menuGeneration: 8 };
+const info = { desktop: desktopPackage.version, engine: sidecarVersion.trim(), channel: "stable", arch: "aarch64", entry: "workspace", publicUpdatesAllowed: true, menuGeneration: 8 };
 
 Object.assign(window, {
   isTauri: true,
@@ -169,7 +170,7 @@ Object.assign(window, {
       if (outcome === "failure") { fail(new Error("synthetic transport error")); return; }
       if (outcome === "latest") { done(null); return; }
       done({
-        version: "1.3.2",
+        version: "1.3.3",
         close: async () => { counts.closes++; },
         download: async progress => {
           counts.downloads++;
