@@ -13,9 +13,9 @@ const snapshot = (workspaceId = "A", selectedAgentId = "main", resourceGeneratio
   label: workspaceId, agents, syntheticOnly: true, connections: { revision: 1, defaultConnectionId: "synthetic", connections: [] }, approvals: [],
   conversation: { revision: 0, state: "completed", sessionId: `${workspaceId}-${selectedAgentId}`, taskId: null, runId: null, taskState: null,
     objective: "", history: [], pastTaskCount: 0, usage: { modelCalls: 0, inputTokens: 0, outputTokens: 0 }, runUsage: { modelCalls: 0, inputTokens: 0, outputTokens: 0 }, completion: null } });
-function fixture(production = false) {
+function fixture(production = false, capabilities = []) {
   const calls = [], handlers = {}; let serial = 0;
-  const rpc = { async request(method, params) { calls.push({ method, params }); if (handlers[method]) return handlers[method](params);
+  const rpc = { supportsCapability: name => capabilities.includes(name), async request(method, params) { calls.push({ method, params }); if (handlers[method]) return handlers[method](params);
     if (method === "workspace.list") return production ? { ...directory, syntheticOnly: false, executionMode: "workspace" } : directory;
     if (["workspace.select", "workspace.snapshot", "workspace.agent.select"].includes(method)) {
       const value = snapshot(params.workspaceId, params.agentId);
@@ -622,4 +622,84 @@ test("automatic discovery failure neither blocks a working binding nor retries b
   await assert.rejects(f.model.retryRuntimeDiscovery("A", "generation-1"), /synthetic timeout/);
   assert.equal(f.model.getSnapshot().runtimeBlocked, false);
   assert.equal(f.model.retryRuntimeDiscovery("A", "generation-1"), undefined);
+});
+
+const chatRecoveryCapability = "workspace.chat-recovery.v1";
+const retainedProblem = {
+  ...snapshot().conversation, runId: "run-paused", taskId: "task-paused", taskState: "interrupted", state: "blocked",
+  history: [{ role: "user", content: "Keep the original conversation" }],
+  recoveryQuestion: { id: "retained-question", reason: "tool_problem", canContinue: false },
+};
+
+test("fresh-task intent survives waiting for ACK and treats a continue message as a new task", async () => {
+  const f = fixture(false, [chatRecoveryCapability]);
+  const pending = defer();
+  f.handlers["workspace.snapshot"] = () => ({ ...snapshot(), conversation: retainedProblem });
+  f.handlers["workspace.session.send"] = () => pending.promise;
+  await f.ready(); await f.model.refresh();
+  f.model.prepareFreshTask();
+  assert.equal(f.model.getSnapshot().freshTask, true);
+  assert.equal(f.model.getSnapshot().dismissedRecoveryIdentity, null);
+  assert.equal(f.calls.some(row => row.method.startsWith("workspace.session.")), false);
+  f.model.setDraft("/continue");
+  const send = f.model.send();
+  assert.equal(f.model.getSnapshot().dismissedRecoveryIdentity, null);
+  assert.deepEqual(f.calls.find(row => row.method === "workspace.session.send")?.params, {
+    workspaceId: "A", expectedGeneration: "generation-1", agentId: "main", requestId: "nonce-1",
+    source: "ui", message: "/continue", startFresh: true,
+  });
+  pending.resolve({ runId: "new-run" });
+  await send;
+  assert.equal(f.model.getSnapshot().dismissedRecoveryIdentity, "run:run-paused");
+  assert.equal(f.model.getSnapshot().freshTask, false);
+  assert.equal(f.model.getSnapshot().draft, "");
+  assert.deepEqual(f.model.getSnapshot().workspace.conversation.history, retainedProblem.history);
+});
+
+test("rejected fresh task leaves the draft, recovery card and explicit intent in place", async () => {
+  const f = fixture(false, [chatRecoveryCapability]);
+  f.handlers["workspace.snapshot"] = () => ({ ...snapshot(), conversation: retainedProblem });
+  f.handlers["workspace.session.send"] = () => { throw { code: -32000, message: "Fixture refusal" }; };
+  await f.ready(); await f.model.refresh();
+  f.model.prepareFreshTask(); f.model.setDraft("New instruction");
+  await f.model.send();
+  assert.equal(f.model.getSnapshot().dismissedRecoveryIdentity, null);
+  assert.equal(f.model.getSnapshot().freshTask, true);
+  assert.equal(f.model.getSnapshot().draft, "New instruction");
+  f.model.cancelFreshTask();
+  assert.equal(f.model.getSnapshot().freshTask, false);
+});
+
+test("noncontinuable recovery never silently continues and a deliberate answer uses the retained question ID", async () => {
+  const f = fixture(false, [chatRecoveryCapability, "workspace.user-interaction.v1"]);
+  f.handlers["workspace.snapshot"] = () => ({ ...snapshot(), conversation: retainedProblem });
+  await f.ready(); await f.model.refresh();
+  await f.model.send(true);
+  assert.ok(!f.calls.some(row => row.method === "workspace.session.resume"));
+  await f.model.answer("retained-question", "Use the alternate file");
+  assert.equal(f.calls.find(row => row.method === "workspace.session.answer")?.params.questionId, "retained-question");
+});
+
+test("old Core never receives the fresh-task payload flag", async () => {
+  const f = fixture();
+  await f.ready();
+  f.model.prepareFreshTask();
+  assert.equal(f.model.getSnapshot().freshTask, false);
+  f.model.setDraft("Following the old contract");
+  await f.model.send();
+  assert.ok(!Object.hasOwn(f.calls.find(row => row.method === "workspace.session.send").params, "startFresh"));
+});
+
+test("workspace.changed replaces the scoped runtime snapshot and ignores another Workspace", async () => {
+  const f = fixture(true);
+  await f.ready();
+  const original = f.calls.length;
+  f.model.workspaceChanged("B");
+  assert.equal(f.calls.length, original);
+  f.handlers["workspace.snapshot"] = () => ({ ...snapshot(), syntheticOnly: false, executionMode: "workspace",
+    runtimeOptions: [{ id: "cursor", available: false, selectable: true }],
+  });
+  f.model.workspaceChanged("A");
+  await tick();
+  assert.equal(f.model.getSnapshot().workspace.runtimeOptions[0].selectable, true);
 });

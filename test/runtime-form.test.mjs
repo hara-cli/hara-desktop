@@ -7,7 +7,7 @@ import { makeT } from "../src/i18n.ts";
 import { WorkspaceDevModel } from "../src/workspace-dev-state.ts";
 import { RUNTIME_FORM_KEYS } from "../src/runtime-form-i18n.ts";
 import { RUNTIME_FAILURE_MARKER } from "../src/runtime-failure.ts";
-import { AUTO_EFFORT, ENGINE_DEFAULT_EFFORT, changedFields, defaultModel, effortChoices, effortForWire, engineStatus, formBaseline,
+import { AUTO_EFFORT, ENGINE_DEFAULT_EFFORT, changedFields, defaultModel, effortChoices, effortForWire, engineStatus, runtimeDiscoveryReason, formBaseline,
   modelLevels, reconcileEffort, savedEffortChoice, separateLoginOffered, canApplyPiModel, piModelErrorKey } from "../src/runtime-form.ts";
 
 const sol = { id: "sol", label: "Sol", supportedReasoningEfforts: ["xhigh", "low", "high", "medium"] };
@@ -125,7 +125,7 @@ test("state: malformed form data is refused; partial results pass through; fresh
 });
 
 const require = createRequire(import.meta.url);
-const bundle = await build({ stdin: { contents: 'export {default as Form} from "./src/ColleagueRuntimeForm.tsx";export {WorkspaceTaskRecovery} from "./src/WorkspaceTaskRecovery.tsx";',
+const bundle = await build({ stdin: { contents: 'export {default as Form} from "./src/ColleagueRuntimeForm.tsx";export {WorkspaceTaskRecovery} from "./src/WorkspaceTaskRecovery.tsx";export {WorkspaceInspectorResources} from "./src/WorkspaceInspectorPanels.tsx";',
   loader: "tsx", resolveDir: fileURLToPath(new URL("../", import.meta.url)) }, bundle: true, platform: "node", format: "cjs", jsx: "automatic", external: ["react"],
   loader: { ".css": "empty", ".svg": "dataurl" }, write: false });
 const module = { exports: {} }; new Function("require", "module", "exports", bundle.outputFiles[0].text)(require, module, module.exports);
@@ -202,5 +202,47 @@ test("a live local recheck replaces missing verdicts without enabling Antigravit
     assert.ok(settled.includes(t("ws.rf.reason.adapter_pending")));
     assert.ok(settled.includes(t("ws.rf.reason.not_installed")));
     assert.match(settled, /<option value="agy" disabled="">/);
+  }
+});
+
+test("an observed file or incomplete probe turns a missing projection into an incomplete check", () => {
+  const t = makeT("zh-Hant");
+  for (const flags of [[true, false], [false, true], [true, true]]) {
+    const reason = runtimeDiscoveryReason("not_installed", ...flags);
+    assert.equal(t(engineStatus("unavailable", reason).reasonKey), "檢查未完成");
+  }
+  assert.equal(runtimeDiscoveryReason("not_installed", false, false), "not_installed");
+  assert.equal(runtimeDiscoveryReason("adapter_pending", true, true), "adapter_pending");
+});
+
+test("internal paths are in collapsed Advanced and expose no grant actions on all three locales", () => {
+  const old = snapshot("pi");
+  const workspace = { ...old, selectedAgentId: old.agents[0].agentId,
+    colleagueHome: { path: "/synthetic/working", legacyPath: "/synthetic/related", created: true, available: true } };
+  for (const locale of ["en", "zh-Hans", "zh-Hant"]) {
+    const t = makeT(locale), html = render(h(module.exports.WorkspaceInspectorResources, {
+      workspace, agent: { ...workspace.agents[0], kind: "colleague" }, locale, supported: false, features: null, error: "", onRefresh() {},
+    }));
+    const advanced = html.match(/<details class="hd-manage-section hd-internal-folder-locations">(.*?)<\/details>/s)?.[1];
+    assert.ok(advanced);
+    for (const value of ["/synthetic/working", "/synthetic/related", t("ws.localFolders.copy"), t("ws.localFolders.show")])
+      assert.ok(advanced.includes(value), value);
+    assert.equal(html.split("/synthetic/working").length, 2, "working path appears only in Advanced");
+    assert.doesNotMatch(html, /ws\.localFolders\.|allow-folder-grants|Add folder|添加文件夹|新增資料夾/);
+  }
+});
+
+test("noncontinuable retained question renders the answer action and never a retry", () => {
+  for (const locale of ["en", "zh-Hans", "zh-Hant"]) {
+    const t = makeT(locale), html = render(h(module.exports.WorkspaceTaskRecovery, { t, disabled: false,
+      conversation: { state: "blocked", taskState: "interrupted", sessionId: "s", taskId: "t", runId: "r",
+        history: [{ role: "user", content: "hello" }],
+        recoveryQuestion: { id: "q", reason: "tool_problem", canContinue: false } },
+      onContinue() {}, onRepair() {}, onDismiss() {}, onAnswerRecovery() {},
+    }));
+    assert.ok(html.includes(t("ws.resume.answerQuestion")));
+    assert.ok(html.includes(t("ws.resume.dismiss")));
+    assert.ok(!html.includes(t("ws.resume.action")));
+    assert.doesNotMatch(html, /data-recovery-retry/);
   }
 });

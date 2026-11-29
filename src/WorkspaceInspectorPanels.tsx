@@ -1,4 +1,7 @@
 import { makeT } from "./i18n";
+import { useState } from "react";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { copyTextToClipboard } from "./clipboard";
 import { redesignText } from "./desktop-redesign-copy";
 import { taskStatus } from "./workspace-shell-state";
 import { workspaceMessageText } from "./workspace-settings-copy";
@@ -39,16 +42,42 @@ export function WorkspaceInspectorActivity({ agent, workspace, features: input, 
     </section> : null}
   </>;
 }
+function InternalFolderLocations({ home, t }: {
+  home: NonNullable<WorkspaceDevSnapshot["colleagueHome"]>;
+  t: ReturnType<typeof makeT>;
+}) {
+  const [message, setMessage] = useState<{ key: "ws.localFolders.copied" | "ws.localFolders.copyFailed" | "ws.localFolders.showFailed"; error: boolean } | null>(null);
+  const rows = [{ key: "ws.localFolders.working" as const, path: home.path, available: home.available },
+    ...(home.legacyPath && home.legacyPath !== home.path
+      ? [{ key: "ws.localFolders.related" as const, path: home.legacyPath, available: true }] : [])];
+  return <details className="hd-manage-section hd-internal-folder-locations">
+    <summary>{t("ws.localFolders.advanced")}</summary>
+    <ul className="hd-folder-location-list">{rows.map(row => <li key={row.key}>
+      <strong>{t(row.key)}</strong><code>{row.path}</code>
+      <div className="hd-folder-location-actions">
+        <button type="button" className="hs-btn ghost" disabled={!row.available} onClick={() => {
+          setMessage(null);
+          void revealItemInDir(row.path).catch(() => setMessage({ key: "ws.localFolders.showFailed", error: true }));
+        }}>{t("ws.localFolders.show")}</button>
+        <button type="button" className="hs-btn ghost" onClick={() => {
+          void copyTextToClipboard(row.path).then(ok => setMessage({ key: ok ? "ws.localFolders.copied" : "ws.localFolders.copyFailed", error: !ok }));
+        }}>{t("ws.localFolders.copy")}</button>
+      </div>
+    </li>)}</ul>
+    {message ? <p role={message.error ? "alert" : "status"}>{t(message.key)}</p> : null}
+  </details>;
+}
+
 export function WorkspaceInspectorResources({ agent, workspace, features: input, locale, supported, error, onRefresh }: Props) {
   const t = makeT(locale), r = (key: Parameters<typeof redesignText>[1]) => redesignText(locale, key);
   const home = agent.kind === "colleague" && workspace.selectedAgentId === agent.agentId ? workspace.colleagueHome : undefined;
   const features = scopedInspectorFeatures(workspace, input);
   return <>
-    <section className="hd-inspector-section" aria-label={r("inspectorFiles")}><h3>{r("inspectorFiles")}</h3>
-      {home ? <><dl><dt>{r("workingFolder")}</dt><dd><code>{home.path}</code></dd><dt>{r("relatedFolder")}</dt><dd><code>{home.legacyPath}</code></dd></dl>
-        {!home.created ? <p>{r("folderLazy")}</p> : !home.available ? <p role="alert">{r("folderUnavailable")}</p> : null}{home.codexMigrationPending ? <p>{r("codexFolderPending")}</p> : null}</> : <p>{r("inspectorFolderUnknown")}</p>}
-      <p className="hd-inspector-note">{r("inspectorFilesUnavailable")}</p>
-    </section>
+    {home ? <section className="hd-inspector-section" aria-label={t("ws.localFolders.title")}>
+      <h3>{t("ws.localFolders.title")}</h3>
+      {home.created && !home.available ? <p role="alert">{r("folderUnavailable")}</p> : null}
+      <InternalFolderLocations home={home} t={t} />
+    </section> : null}
     <section className="hd-inspector-section" aria-label={r("inspectorSkills")}><h3>{r("inspectorSkills")}</h3>
       <FeatureNotice locale={locale} supported={supported} features={features} error={error} onRefresh={onRefresh} />
       {supported && features && !error ? features.skills.length ? <ul className="hd-inspector-list">{features.skills.map(skill => <li key={skill.id}><strong>{skill.id}</strong><span>{r(skill.enabled ? "inspectorEnabled" : "inspectorDisabled")}</span><p>{skill.description}</p><small>{t(skill.source === "private" ? "ws.skills.private" : "ws.skills.global")}</small></li>)}</ul> : <p>{t("ws.skills.empty")}</p> : null}

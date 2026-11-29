@@ -42,15 +42,29 @@ function RuntimeFailureRetry({ diagnostic, disabled, t, onContinue, label }: {
     <button type="button" className="hs-btn pri" data-recovery-retry="true" onClick={() => retryRuntimeFailure(diagnostic, disabled, onContinue)} disabled={disabled || remaining > 0}>{label ?? t("ws.resume.retry")}</button></>;
 }
 
-export function WorkspaceTaskRecovery({ conversation, t, disabled, continueDisabled = false, dismissedIdentity = null, runtimeId, loginSource, runtimeVersion, runtimeStages, runtimeUpdate = null, onConfirmUpdate, onContinue, onRepair, onDismiss, onLogin, onRescan, onRuntimeSettings, onNewSession }: {
+export function WorkspaceTaskRecovery({ conversation, t, disabled, continueDisabled = false, dismissedIdentity = null, runtimeId, loginSource, runtimeVersion, runtimeStages, runtimeUpdate = null, onConfirmUpdate, onContinue, onRepair, onDismiss, onLogin, onRescan, onRuntimeSettings, onNewSession, onAnswerRecovery }: {
   conversation: WorkspaceDevSnapshot["conversation"]; t: ReturnType<typeof makeT>; disabled: boolean; continueDisabled?: boolean;
   dismissedIdentity?: string | null; runtimeId?: string; loginSource?: "host" | "isolated"; onContinue(): void; onRepair(): void; onDismiss?(): void;
   runtimeStages?: RuntimeStageReport[];   runtimeVersion?: RuntimeVersionBinding | null; onLogin?(): void; onRescan?(): void; onRuntimeSettings?(): void;
   onNewSession?(): void;
+  onAnswerRecovery?(questionId: string): void;
   /** Core runtime-form: the bound engine's file was updated and needs one confirmation before it runs again. */
   runtimeUpdate?: { engine: string; version: string | null } | null; onConfirmUpdate?(): void;
 }) {
   if (!workspaceRecoveryPromptVisible(conversation, dismissedIdentity)) return null;
+  const retainedQuestion = conversation.recoveryQuestion;
+  if (retainedQuestion && retainedQuestion.canContinue !== true) {
+    return <section className="wsd-resume" aria-labelledby="workspace-recovery-title" data-recovery="question">
+      <strong id="workspace-recovery-title">{t("ws.resume.questionTitle")}</strong>
+      <p>{t(`ws.question.template.${retainedQuestion.reason}`)}</p>
+      <div className="wsd-resume-actions">
+        {retainedQuestion.reason === "tool_problem" && onAnswerRecovery ? <button type="button" className="hs-btn pri"
+          disabled={disabled || continueDisabled} onClick={() => onAnswerRecovery(retainedQuestion.id)}>{t("ws.resume.answerQuestion")}</button> : null}
+        {onDismiss ? <button type="button" className="hs-btn ghost" data-recovery-dismiss="true" onClick={onDismiss}
+          disabled={disabled}>{t("ws.resume.dismiss")}</button> : null}
+      </div>
+    </section>;
+  }
   const contextFull = conversation.nativeSession?.status === "new_session_required";
   const resumeFailed = conversation.nativeSession?.status === "recovery_needed" || /\bcodex_resume_failed_history_preserved\b/.test(conversation.blockReason ?? "");
   const nativeFailure = runtimeTurnFailure(conversation.blockReason, runtimeId);

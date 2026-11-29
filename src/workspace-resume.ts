@@ -84,10 +84,11 @@ export function workspaceRecoveryPromptVisible(
   dismissedIdentity: string | null | undefined = null,
 ): boolean {
   if (conversation.pendingQuestion) return false;
+  const identity = workspaceRecoveryIdentity(conversation);
+  if (identity && dismissedIdentity === identity) return false;
+  if (conversation.recoveryQuestion) return true;
   const state = workspaceRecoveryState(conversation);
   if (!["needs_recovery", "blocked", "cancelled", "interrupted"].includes(state)) return false;
   if (Array.isArray(conversation.history) && conversation.history.length === 0) return false;
-  const identity = workspaceRecoveryIdentity(conversation);
-  if (identity && dismissedIdentity === identity) return false;
   return true;
 }

@@ -250,3 +250,10 @@
 .hs.hd-redesign.vg-app .vg-rf .vg-rf-foot>.vg-rf-chip.dirty{padding:0;border:0;border-radius:0;font-size:12px;color:var(--hd-ink)}
 .hs.hd-redesign.vg-app .vg-rf .vg-rf-foot>.vg-rf-chip.dirty::before{content:"";display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;background:var(--hara-status-approval);vertical-align:middle}
 .hs.hd-redesign.vg-app .vg-rf .vg-rf-meta>.vg-rf-chip{max-width:100%;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:inline-block}
+
+.hd-internal-folder-locations > summary { padding-inline: 0; }
+.hd-folder-location-list { list-style: none; margin: 0; padding: 0; }
+.hd-folder-location-list > li { padding: 10px 0; border-top: 1px solid var(--hara-border-subtle); }
+.hd-folder-location-list code { display: block; margin-top: 4px; overflow-wrap: anywhere; color: var(--hara-text-secondary); }
+.hd-folder-location-actions, .hd-local-task-intent { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.hd-local-task-intent { padding: 0 8px 6px; color: var(--hara-text-secondary); }

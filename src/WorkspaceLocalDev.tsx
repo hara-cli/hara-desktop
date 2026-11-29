@@ -318,6 +318,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   const inspectorRequestSerial = useRef(0);
   useEffect(() => { if (!inspector) setInspectorSettingsRequest(null); }, [inspector]);
   const [moreOpen, setMoreOpen] = useState(false), [findOpen, setFindOpen] = useState(false), [findQuery, setFindQuery] = useState("");
+  const [recoveryReply, setRecoveryReply] = useState<{ scope: string; questionId: string } | null>(null);
   const [findResult, setFindResult] = useState({ count: 0, index: 0 });
   const [exporting, setExporting] = useState(false);
   const [mentionOpen, setMentionOpen] = useState(false), [attaching, setAttaching] = useState(false);
@@ -451,16 +452,21 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
 
   useEffect(() => { setBrowser(false); }, [scope]);
   const connect = () => production ? (setSettingsPage("connections"), setSettings(true)) : realKey ? model.addApprovedConnection() : model.addSynthetic();
-  const canSend = Boolean(workspace && agent?.state === "active" && hasConnection && (!view.runtimeBlocked || workspace.conversation.pendingQuestion) && view.draft.trim() && !view.sending && !view.runtimeChanging && !busy && !view.pendingUnknown && !disconnected);
-  // One composer: a pending sync question takes the draft as its answer; a lone async ask takes it while the run continues.
-  const question = workspace?.conversation.pendingQuestion ?? null;
+  const retainedQuestion = model.supportsChatRecovery?.() ? workspace?.conversation.recoveryQuestion : null;
+  const recoveryAnswerId = !view.freshTask && recoveryReply?.scope === scope && retainedQuestion?.id === recoveryReply?.questionId
+    ? retainedQuestion?.id : undefined;
+  const question = view.freshTask ? null : workspace?.conversation.pendingQuestion ?? null;
+  const canSend = Boolean(workspace && agent?.state === "active" && hasConnection && (!view.runtimeBlocked || question || recoveryAnswerId)
+    && view.draft.trim() && !view.sending && !view.runtimeChanging && !busy && !view.pendingUnknown && !disconnected);
+  // A retained answer, a new task and the normal composer use the same input.
   const asyncAsks = workspace && model.supportsAsyncQuestions?.() === true ? workspaceAsyncAsks(workspace.conversation) : [];
   const asyncTarget = busy && asyncAsks.length === 1 ? asyncAsks[0] : null;
   const canAnswerAsync = Boolean(asyncTarget && view.draft.trim() && !disconnected);
   const submitComposer = () => {
     if (asyncTarget) { if (canAnswerAsync) void model.answerAsync(asyncTarget.requestId, view.draft, true); }
     else if (canSend) {
-      const draft = !question && scheduleSupported && agent?.kind === "colleague" ? parseColleagueScheduleRequest(view.draft) : null;
+      if (recoveryAnswerId && !question) { void model.answer(recoveryAnswerId, view.draft, true); return; }
+      const draft = !view.freshTask && !question && scheduleSupported && agent?.kind === "colleague" ? parseColleagueScheduleRequest(view.draft) : null;
       if (draft && agent && scope) {
         setPendingSchedule({ id: crypto.randomUUID(), scope, agentId: agent.agentId, draft });
         setScheduleError(""); setScheduleNotice(null); model.setDraft(""); setInspector(true);
@@ -781,7 +787,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
             </section> : null}
             {scheduleNotice?.scope === scope && scheduleNotice.agentId === agent?.agentId && !pendingSchedule ? <p className="vg-schedule-notice" role="status">{t("ws.scheduleDraft.createdNotice", { name: scheduleNotice.name })}</p> : null}
             {liveApprovals.map(card => <ApprovalCard key={card.id} card={card} model={model} t={t} locale={locale} onRestoreArchived={model.supportsAgentArchive() ? async target => { await model.setAgentArchived(target, false); } : undefined} disabled={Boolean(disconnected)} />)}
-            {!compactFailureHandled(workspace.conversation, currentWaitReport(workspace.conversation, stageReports, localWait)) ? <WorkspaceTaskRecovery runtimeStages={stageReports} conversation={workspace.conversation} t={t} disabled={Boolean(disconnected) || view.sending || view.runtimeChanging || view.pendingUnknown}
+            {retainedQuestion || !compactFailureHandled(workspace.conversation, currentWaitReport(workspace.conversation, stageReports, localWait)) ? <WorkspaceTaskRecovery runtimeStages={stageReports} conversation={workspace.conversation} t={t} disabled={Boolean(disconnected) || view.sending || view.runtimeChanging || view.pendingUnknown}
               runtimeVersion={runtimeVersionFor(workspace.runtimes?.options, agent?.runtime.id)}
               runtimeId={agent?.runtime.id} loginSource={workspace.runtimes?.options.find(row => row.runtimeId === agent?.runtime.id)?.loginSource} onLogin={() => openSettingsPage("runtimes")} onRescan={() => void model.detectRuntimes().catch(() => {})}
               onRuntimeSettings={() => openSettingsPage("runtimes")}
@@ -794,7 +800,18 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
                 if (!agent || !row?.fingerprint) return;
                 void model.applyRuntimeForm(agent, { runtimeId: agent.runtime.id as AgentRuntimeId, confirm: { fingerprint: row.fingerprint, loginSource: row.loginSource ?? "host" } })
                   .then(result => { if (!result.failed) void model.send(true); }).catch(() => { /* The card stays; Settings shows the reason. */ }); }}
-              onDismiss={() => model.dismissRecovery()} /> : null}
+              onAnswerRecovery={model.supportsChatRecovery?.() ? questionId => {
+                model.cancelFreshTask();
+                setRecoveryReply({ scope, questionId });
+                input.current?.focus();
+              } : undefined}
+              onDismiss={() => {
+                if (model.supportsChatRecovery?.()) {
+                  setRecoveryReply(null);
+                  model.prepareFreshTask();
+                  input.current?.focus();
+                } else model.dismissRecovery();
+              }} /> : null}
             {question ? <WorkspaceUserQuestion key={`${scope}:${question.id}`} conversation={workspace.conversation} t={t}
               disabled={Boolean(disconnected) || view.sending || view.pendingUnknown} supported={model.supportsUserQuestions?.() === true}
               onTypeAnswer={() => input.current?.focus()} onAnswer={(questionId, answer) => void model.answer(questionId, answer)} onPause={questionId => void model.pauseQuestion(questionId)} onRepair={() => { setSettingsPage("connections"); setSettings(true); }} /> : null}
@@ -803,9 +820,15 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
           </div>}
       </div>
       {workspace && inChannel ? <LocalChannelComposer showAutonomy={false} key={`${scope}:${channelView.channelId}`} view={channelView} model={channels} colleagues={colleagues} t={t} disconnected={!!disconnected} hasConnection={hasConnection} configure={() => void connect()} /> : null}
-      {workspace && route.section === "chat" ? <footer className="hs-compose wsd-composer-wrap" data-composer={question ? "question" : undefined}><WorkspaceAsyncQuestions asks={asyncAsks} t={t}
+      {workspace && route.section === "chat" ? <footer className="hs-compose wsd-composer-wrap" data-composer={question || recoveryAnswerId ? "question" : undefined}>
+        {view.freshTask || recoveryAnswerId ? <div className="hd-local-task-intent">
+          <span role="status">{t(view.freshTask ? "ws.resume.freshDraft" : "ws.resume.answerDraft")}</span>
+          <button type="button" className="hs-btn ghost" disabled={view.sending || view.pendingUnknown} onClick={() => {
+            model.cancelFreshTask(); setRecoveryReply(null); input.current?.focus();
+          }}>{t("ws.cancel")}</button>
+        </div> : null}<WorkspaceAsyncQuestions asks={asyncAsks} t={t}
           onTypeAnswer={() => input.current?.focus()} disabled={Boolean(disconnected)} onAnswer={(questionId, answer) => void model.answerAsync(questionId, answer)} /><div className="hs-field wsd-composer"><textarea id="workspace-composer-input" ref={input} aria-label={t("ws.composer.placeholder", { name: agent?.identity.displayName ?? "Hara" })} value={view.draft}
-        placeholder={!hasConnection ? t("ws.composer.noConnection") : t(question ? "ws.question.composerPlaceholder" : "ws.composer.placeholder", { name: agent?.identity.displayName ?? "Hara" })} disabled={!hasConnection || view.runtimeChanging} rows={1}
+        placeholder={!hasConnection ? t("ws.composer.noConnection") : t(question || recoveryAnswerId ? "ws.question.composerPlaceholder" : "ws.composer.placeholder", { name: agent?.identity.displayName ?? "Hara" })} disabled={!hasConnection || view.runtimeChanging} rows={1}
         onChange={event => model.setDraft(event.target.value)} onKeyDown={event => { if (sendsOnEnter(event.nativeEvent)) { event.preventDefault(); submitComposer(); } }} />
         <WorkspaceComposerTools key={`${scope}:${view.agentId}`} label={r("composerActions")} attachLabel={r("attach")} mentionLabel={r("mention")}
           attachDisabled={!hasConnection || !!disconnected || attaching} mentionDisabled={!hasConnection || view.runtimeChanging}

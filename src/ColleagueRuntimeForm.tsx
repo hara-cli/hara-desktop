@@ -11,7 +11,7 @@ import { inheritsPersonalExtensions } from "./runtime-expansion";
 import { WorkspaceRuntimeVersion } from "./WorkspaceRuntimeVersion";
 import { runtimeVersionFor } from "./runtime-version-drift";
 import { workspaceMessageText } from "./workspace-settings-copy";
-import { AUTO_EFFORT, ENGINE_DEFAULT_EFFORT, changedFields, effortChoices, effortForWire, engineStatus, formBaseline, needsConfirmation,
+import { AUTO_EFFORT, ENGINE_DEFAULT_EFFORT, changedFields, effortChoices, effortForWire, engineStatus, runtimeDiscoveryReason, formBaseline, needsConfirmation,
   reconcileEffort, separateLoginOffered, defaultModel, canApplyPiModel, piModelErrorKey, type FormInventory } from "./runtime-form";
 import type { RuntimeLoginSource, RuntimePermissionTier, WorkspaceDevAgent, WorkspaceDevModel, WorkspaceDevSnapshot,
   WorkspaceRuntimeFormOptions, WorkspaceSessionRestart } from "./workspace-dev-state";
@@ -85,7 +85,7 @@ export default function ColleagueRuntimeForm({ agent, workspace, model, locale, 
     setDiscovery(null);
     retryDiscovery();
     return () => { discoveryRequest.current = null; };
-  }, [model, discoveryScope, visible]);
+  }, [model, discoveryScope, visible, workspace.runtimes?.detection?.completedAt]);
   const discoveryPhase = discovery?.scope === discoveryScope ? discovery.phase : null;
   const discovering = discoveryPhase === "checking" || workspace.runtimes?.detection?.running === true;
   const [confirming, setConfirming] = useState(false);
@@ -129,7 +129,10 @@ export default function ColleagueRuntimeForm({ agent, workspace, model, locale, 
   const runtimeRow = workspace.runtimes?.options.find(row => row.runtimeId === draftRuntime);
   const form = inventory?.form;
   const use = draftRuntime === "pi" || draftRuntime === "hara" ? "ready" : form?.use ?? runtimeRow?.use;
-  const status = engineStatus(use, form?.unavailableReason ?? runtimeRow?.unavailableReason);
+  const incomplete = workspace.runtimes?.detection?.incomplete ?? [];
+  const reason = runtimeDiscoveryReason(form?.unavailableReason ?? runtimeRow?.unavailableReason,
+    Boolean(form?.path ?? runtimeRow?.path), incomplete.includes(draftRuntime));
+  const status = engineStatus(use, reason);
   const selectedModel = inventory?.models.find(row => row.id === draftModel);
   const choices = effortChoices(selectedModel, draftRuntime);
   const piModelReady = draftRuntime !== "pi" || canApplyPiModel(ready, connection?.id, inventory, draftModel);
@@ -187,7 +190,7 @@ export default function ColleagueRuntimeForm({ agent, workspace, model, locale, 
   const rescan = async () => {
     setScanning(true); setError("");
     try { await model.detectRuntimes(); setReload(value => value + 1); }
-    catch (cause) { setError(workspaceMessageText(t, cause instanceof Error ? cause.message : String(cause))); }
+    catch { setError(t("ws.runtimes.detectFailed")); }
     finally { setScanning(false); }
   };
   const refreshModels = async () => {
@@ -209,7 +212,9 @@ export default function ColleagueRuntimeForm({ agent, workspace, model, locale, 
           {options.map(row => {
             const runtime = workspace.runtimes?.options.find(item => item.runtimeId === row.id);
             const retrying = discovering && (runtime?.unavailableReason === "not_installed" || row.reason === "not_installed");
-            const rowStatus = engineStatus(retrying ? "detecting" : runtime?.use, runtime?.unavailableReason);
+            const discoveryReason = runtimeDiscoveryReason(runtime?.unavailableReason ?? row.reason,
+              Boolean(runtime?.path), incomplete.includes(row.id));
+            const rowStatus = engineStatus(retrying ? "detecting" : runtime?.use ?? (discoveryReason ? "unavailable" : undefined), discoveryReason);
             const selectable = row.selectable ?? row.available;
             return <option key={row.id} value={row.id} disabled={!selectable && row.id !== agent.runtime.id}>{engineName(row.id)}{!selectable && row.id !== agent.runtime.id && rowStatus ? ` · ${statusText(rowStatus)}` : ""}</option>;
           })}
@@ -248,7 +253,7 @@ export default function ColleagueRuntimeForm({ agent, workspace, model, locale, 
       </> : null}
       {use === "unavailable" || use === "detecting" ? <div className="vg-rf-actions">
         <button type="button" disabled={busy || scanning} onClick={() => void rescan()}>{t(scanning ? "ws.rf.status.detecting" : "ws.rf.recheck")}</button>
-        {!discovering && (form?.unavailableReason === "not_installed" || runtimeRow?.unavailableReason === "not_installed") ? <button type="button" className="vg-runtime-install" onClick={onRuntimeDirectory}>{t("ws.rf.install")} <span aria-hidden="true">↗</span></button> : null}
+        {!discovering && reason === "not_installed" ? <button type="button" className="vg-runtime-install" onClick={onRuntimeDirectory}>{t("ws.rf.install")} <span aria-hidden="true">↗</span></button> : null}
       </div> : null}
       <details className="vg-rf-details"><summary>{r("details")}</summary>{draftRuntime === "pi" ? <p>{r("piDetails")} (Hara {desktopPackage.version})</p> : <>
         {(form?.path ?? runtimeRow?.path) ? <code>{form?.path ?? runtimeRow?.path}</code> : null}

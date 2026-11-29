@@ -69,6 +69,11 @@ export function changedFields(current: { runtimeId: string }, draft: { runtimeId
   return fields;
 }
 
+/** An incomplete probe is evidence of uncertainty, even if an older projection says missing. */
+export function runtimeDiscoveryReason(reason: string | undefined, foundPath: boolean, incomplete: boolean): string | undefined {
+  return reason === "not_installed" && (foundPath || incomplete) ? "detection_failed" : reason;
+}
+
 /** Engine row status text key and its reason key, from Core's runtime-form projection. */
 export function engineStatus(use: string | undefined, reason: string | undefined): { key: string; reasonKey?: string } | null {
   if (!use) return null;
