@@ -6,6 +6,9 @@ import { parseMessageTimingInput, type MessageTimingInput } from "./message-timi
 import type { WorkspaceDevRpc } from "./workspace-dev-state";
 import { WorkspaceRpcWaitError, WorkspaceViewError } from "./workspace-dev-errors.ts";
 import { DEFAULT_RUNTIME_PLATFORM, parseRuntimePlatform, type WorkspaceRuntimePlatform } from "./runtime-platform.ts";
+// Enable for the trial only after the pinned Core's selection-epoch fix passes review.
+const ENABLE_LIVE_TRACE = false;
+
 export interface WorkspaceDevConnection { port: number; token: string; instanceId: string; root: string; syntheticOnly: boolean; executionMode?: "synthetic" | "ark-real-key" | "workspace" }
 /** One listener per socket, bounded pending requests, no token persistence/logging or legacy fallback. */
 export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
@@ -62,7 +65,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
       const failed = () => { clean();reject(new WorkspaceViewError("ws.rpc.connectFailed")); };
       const timer = setTimeout(failed, 10000);this.socket.addEventListener("open", opened, { once: true });this.socket.addEventListener("error", failed, { once: true });this.socket.addEventListener("close", failed, { once: true });
     });
-    const result = await this.request<{ capabilities: string[]; syntheticOnly: boolean; executionMode?: string; runtimePlatform?: unknown }>("initialize", { token, clientCapabilities: ["workspace.extensions.manager.v1", "workspace.extensions.owner-review.v1", "workspace.assistant-preview.v1", FOLDER_ACCESS_CAPABILITY, LIVE_TRACE_CAPABILITY] });
+    const result = await this.request<{ capabilities: string[]; syntheticOnly: boolean; executionMode?: string; runtimePlatform?: unknown }>("initialize", { token, clientCapabilities: ["workspace.extensions.manager.v1", "workspace.extensions.owner-review.v1", "workspace.assistant-preview.v1", FOLDER_ACCESS_CAPABILITY, ...(ENABLE_LIVE_TRACE ? [LIVE_TRACE_CAPABILITY] : [])] });
     const capabilities = Array.isArray(result.capabilities) && result.capabilities.length <= 128
       && result.capabilities.every(value => typeof value === "string" && /^[a-z][a-z0-9.-]{0,100}$/.test(value)) ? result.capabilities : [];
     if (this.production ? !capabilities.includes("workspace.v1") || result.syntheticOnly !== false || result.executionMode !== "workspace"
@@ -70,7 +73,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
       ? result.syntheticOnly !== false || result.executionMode !== "ark-real-key" || !capabilities.includes("workspace.real-key-slice.v1")
       : result.syntheticOnly !== true || (result.executionMode && result.executionMode !== "synthetic"))) {
       this.close(); throw new WorkspaceViewError("ws.rpc.unsupportedDev"); }
-    this.capabilities = new Set(capabilities);
+    this.capabilities = new Set(capabilities.filter(capability => capability !== LIVE_TRACE_CAPABILITY || ENABLE_LIVE_TRACE));
     this.platform = parseRuntimePlatform(result.runtimePlatform);
     if (this.capabilities.has("workspace.message-timing.v1")) {
       const began = performance.now();
