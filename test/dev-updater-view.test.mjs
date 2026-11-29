@@ -45,3 +45,13 @@ test("formal version view retains its update action and automatic-check control"
   const html=renderToStaticMarkup(React.createElement(f.component,{controller,info:{desktop:"1.2.3",engine:"1.3.0",arch:"aarch64",channel:"stable",publicUpdatesAllowed:true}}));
   assert.match(html,/<button/);assert.match(html,/role="switch"/);assert.doesNotMatch(html,/hara-desk-dev/);assert.deepEqual(f.native,[]);
 });
+
+test("a failed version read offers one primary recovery action next to the disabled update check", () => {
+  const f = view("en");
+  const controller = { subscribe: () => () => {}, getSnapshot: () => ({ phase: "error", preferences: updateDefaults() }) };
+  const html = renderToStaticMarkup(React.createElement(f.component, { controller, info: null, availability: "failed", onRetry() {} }));
+  assert.match(html, /<p role="alert">Could not confirm the installed version\.<\/p>/);
+  assert.match(html, /<div class="wsd-card-actions"><button type="button" class="wsd-primary">Read Version Again<\/button><button type="button" disabled="">Check for updates<\/button><\/div>/);
+  assert.equal((html.match(/class="wsd-primary"/g) ?? []).length, 1);
+  assert.deepEqual(f.native, []);
+});

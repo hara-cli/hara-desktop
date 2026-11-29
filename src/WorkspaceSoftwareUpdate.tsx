@@ -149,14 +149,11 @@ function UpdateCopy({ value, info, titleTag: Title = "strong" }: {
   </div>;
 }
 
-function UpdateAvailabilityNote({ availability, onRetry }: { availability: UpdateAvailability; onRetry?: () => void }) {
+function UpdateAvailabilityNote({ availability }: { availability: UpdateAvailability }) {
   const { t } = useWorkspaceLocale();
   const key = availability === "loading" ? "ws.updates.readingVersion" :
     availability === "failed" ? "ws.updates.versionUnavailable" : "ws.updates.modeUnavailable";
-  return <>
-    <p role={availability === "failed" ? "alert" : "status"}>{t(key)}</p>
-    {availability === "failed" && onRetry ? <button type="button" onClick={onRetry}>{t("ws.updates.readVersionAgain")}</button> : null}
-  </>;
+  return <p role={availability === "failed" ? "alert" : "status"}>{t(key)}</p>;
 }
 
 type UpdateProps = { controller: WorkspaceUpdater; info: DesktopVersionInfo | null; availability?: UpdateAvailability; onRetry?: () => void };
@@ -167,7 +164,8 @@ export function WorkspaceBootUpdate({ controller, info, availability = "unavaila
   const { t } = useWorkspaceLocale();
   if (info?.isolatedDevelopment) return <DevelopmentUpdateVersion info={info} />;
   if (availability !== "ready") return <section className="wsd-boot-update">
-    <UpdateAvailabilityNote availability={availability} onRetry={onRetry} />
+    <UpdateAvailabilityNote availability={availability} />
+    {availability === "failed" && onRetry ? <button type="button" onClick={onRetry}>{t("ws.updates.readVersionAgain")}</button> : null}
   </section>;
   return <section className="wsd-boot-update" data-update-state={value.phase}>
     <UpdateCopy value={value} info={info} />
@@ -205,7 +203,7 @@ export function WorkspaceSoftwareUpdate({ controller, info, availability = info?
     <article className={`wss-update-card is-${active ? value.phase : availability}`} data-update-state={active ? value.phase : availability}>
       <span className="wss-update-symbol" aria-hidden>{active && value.phase === "latest" ? "✓" : value.phase === "error" ? "!" : "↻"}</span>
       <div>{active ? <UpdateCopy value={value} info={info} titleTag="h2" /> : <>
-        <h2>{t("ws.updates.checkTitle")}</h2><UpdateAvailabilityNote availability={availability} onRetry={onRetry} />
+        <h2>{t("ws.updates.checkTitle")}</h2><UpdateAvailabilityNote availability={availability} />
       </>}
         {active && value.phase !== "latest" && value.phase !== "checking" && info ? <p>{t(
           value.phase === "ready" ? "ws.updates.readyNote" : value.phase === "downloading" ? "ws.updates.working" : "ws.updates.current",
@@ -214,8 +212,9 @@ export function WorkspaceSoftwareUpdate({ controller, info, availability = info?
         {active && value.phase === "available" && value.notes ? <details><summary>{t("ws.updates.notes")}</summary><pre>{value.notes}</pre></details> : null}
         {active && value.phase === "downloading" ? <><Progress value={value} t={t} /><span>{percent === null ? `${Math.round(value.downloaded / 1024)} KB` : `${percent}%`}</span></> : null}
         <div className="wsd-card-actions">
+          {availability === "failed" && onRetry ? <button type="button" className="wsd-primary" onClick={onRetry}>{t("ws.updates.readVersionAgain")}</button> : null}
           {!active || value.phase === "idle" || value.phase === "latest" || value.phase === "checking" || value.phase === "error" ?
-            <button type="button" className="wsd-primary" disabled={!active} aria-disabled={active && value.phase === "checking" && value.notice || undefined} onClick={() => { if (value.phase !== "checking" || !value.notice) void controller.check(); }}>{t(value.phase === "error" ? "ws.action.retry" : "ws.updates.check")}</button> : null}
+            <button type="button" className={active ? "wsd-primary" : undefined} disabled={!active} aria-disabled={active && value.phase === "checking" && value.notice || undefined} onClick={() => { if (value.phase !== "checking" || !value.notice) void controller.check(); }}>{t(active && value.phase === "error" ? "ws.action.retry" : "ws.updates.check")}</button> : null}
           {active && value.phase === "available" ? <><button className="wsd-primary" onClick={() => void controller.download()}>{t("ws.updates.download")}</button><button onClick={() => void controller.later()}>{t("ws.updates.remind")}</button><button onClick={() => void controller.skip()}>{t("ws.updates.skip")}</button></> : null}
           {active && value.phase === "ready" ? <><button className="wsd-primary" disabled={value.installing} onClick={() => void controller.restart()}>{t(value.installing ? "ws.updates.installing" : "ws.updates.restart")}</button><button disabled={value.installing} onClick={() => controller.hideNotice()}>{t("ws.updates.later")}</button></> : null}
         </div>

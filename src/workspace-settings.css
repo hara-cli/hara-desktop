@@ -222,5 +222,9 @@
 .hs.wss-app .wss-updates button.wsd-primary[aria-disabled="true"]:hover{
   background:var(--disabled-bg);color:var(--disabled-ink);border-color:var(--control);cursor:default;
 }
+.hs.wss-app .wss-update-card.is-failed .wsd-card-actions button:disabled{
+  border-color:var(--hara-border-default);
+}
+.wss-updates .wss-advanced>summary small{margin-inline-start:auto;text-align:end}
 .wss-update-copy .wss-update-message{margin-block:6px}
 .wss-update-toast progress,.wss-update-inline progress{width:100%;margin-block:8px}
