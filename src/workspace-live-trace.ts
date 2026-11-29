@@ -1,0 +1,111 @@
+import { parseRuntimeStageReport, runtimeStageActivities, type RuntimeStageReport } from "./runtime-stage-events.ts";
+
+export const LIVE_TRACE_CAPABILITY = "workspace.live-trace.v1";
+const PHASES = ["queued", "starting", "thinking", "tool", "writing", "waiting", "settled", "working"] as const;
+const WAITS = ["question", "folder_access", "permission"] as const;
+
+interface LiveSpan {
+  seq: number;
+  kind: "queued" | "spawn" | "cold_start" | "model_roundtrip" | "tool_call";
+  toolName: string | null;
+  targetLabel?: string;
+  lastActivityMs: number;
+  quiet: boolean;
+}
+export interface WorkspaceLiveTrace {
+  report: RuntimeStageReport;
+  delivery: "live" | "buffered";
+  elapsedMs: number;
+  phase: typeof PHASES[number];
+  waitingFor: typeof WAITS[number] | null;
+  active: LiveSpan[];
+}
+const object = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+const boundedInt = (value: unknown, upper: number): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= upper;
+const oneOf = <T extends string>(choices: readonly T[], value: unknown): value is T =>
+  typeof value === "string" && choices.includes(value as T);
+
+export function parseWorkspaceLiveTrace(value: unknown): WorkspaceLiveTrace | null {
+  const row = object(value);
+  const report = parseRuntimeStageReport(row?.report);
+  if (!row || !report || !oneOf(PHASES, row.phase) || (row.waitingFor !== null && !oneOf(WAITS, row.waitingFor))
+    || !boundedInt(row.elapsedMs, 86_400_000) || !boundedInt(row.steps, 1_000_000)
+    || (row.delivery !== "live" && row.delivery !== "buffered") || !Array.isArray(row.active) || row.active.length > 256) return null;
+  const running = report.state === "running";
+  if (running === (row.phase === "settled") || (running && (row.phase === "waiting") !== (row.waitingFor !== null))
+    || (row.delivery === "buffered" && running && (row.steps !== 0 || report.events.length || row.active.length))
+    || (!running && row.active.length)) return null;
+
+  const starts = new Map(report.events.filter(event => event.phase === "start").map(event => [event.seq, event]));
+  const active: LiveSpan[] = [];
+  const seen = new Set<number>();
+  for (const value of row.active) {
+    const span = object(value);
+    if (!span || !boundedInt(span.seq, 1_000_000) || !boundedInt(span.lastActivityMs, row.elapsedMs)
+      || !boundedInt(span.startedMs, span.lastActivityMs) || typeof span.quiet !== "boolean"
+      || seen.has(span.seq)) return null;
+    seen.add(span.seq);
+    const event = starts.get(span.seq);
+    // Core may trim an old start from its capped report. Without that record there is no safe display label.
+    if (!event) continue;
+    if (!oneOf(["queued", "spawn", "cold_start", "model_roundtrip", "tool_call"] as const, span.kind)
+      || event.kind !== span.kind || event.offsetMs !== span.startedMs || event.call !== span.call
+      || event.toolName !== span.toolName || event.targetLabel !== span.targetLabel) return null;
+    active.push({ seq: span.seq, kind: span.kind, toolName: event.toolName, targetLabel: event.targetLabel,
+      lastActivityMs: span.lastActivityMs, quiet: span.quiet && row.waitingFor === null });
+  }
+  return { report, delivery: row.delivery, elapsedMs: row.elapsedMs, phase: row.phase, waitingFor: row.waitingFor, active };
+}
+
+const TOOL_ACTIONS = {
+  read: ["read", "read_file", "workspace_read"],
+  write: ["write", "write_file", "workspace_write"],
+  edit: ["edit", "edit_file", "apply_patch"],
+  search: ["grep", "glob", "find", "web_search", "rg"],
+  list: ["ls", "list_files"],
+  command: ["bash", "shell", "exec", "powershell", "run_command"],
+} as const;
+type ToolAction = keyof typeof TOOL_ACTIONS | "generic";
+export function traceToolAction(name: string | null): ToolAction {
+  for (const [action, names] of Object.entries(TOOL_ACTIONS)) if (names.some(item => item === name)) return action as ToolAction;
+  return "generic";
+}
+
+export type TraceRow =
+  | { kind: "tool"; seq: number; action: ToolAction; target?: string; count: number; outcome: "completed" | "error" | "cancelled"; error: RuntimeStageReport["errorKind"] }
+  | { kind: "retry"; seq: number; count: number; error: RuntimeStageReport["errorKind"] };
+
+export function traceRows(report: RuntimeStageReport): { rows: TraceRow[]; steps: number; failures: number } {
+  const rows: TraceRow[] = [];
+  let steps = 0, failures = 0;
+  for (const event of runtimeStageActivities(report)) {
+    const last = rows[rows.length - 1];
+    if (event.kind === "retry") {
+      if (last?.kind === "retry" && last.error === event.errorKind) last.count++;
+      else rows.push({ kind: "retry", seq: event.seq, count: 1, error: event.errorKind });
+    }
+    if (event.kind !== "tool_call") continue;
+    steps++;
+    if (!event.endRecorded) continue;
+    const action = traceToolAction(event.toolName), outcome = event.outcome;
+    if (!outcome) continue;
+    if (outcome === "error") failures++;
+    if (last?.kind === "tool" && last.action === action && last.outcome === outcome && last.error === event.errorKind) {
+      last.count++;
+      last.target = event.targetLabel;
+    } else rows.push({ kind: "tool", seq: event.seq, action, target: event.targetLabel, count: 1, outcome, error: event.errorKind });
+  }
+  return { rows, steps, failures };
+}
+
+export function matchesLiveTrace(trace: WorkspaceLiveTrace, scope: {
+  workspaceId: string; resourceGeneration: string; agentId: string; sessionId: string; runId: string | null;
+  history: readonly { role: string }[];
+}): boolean {
+  const report = trace.report;
+  return report.workspaceId === scope.workspaceId && report.resourceGeneration === scope.resourceGeneration
+    && report.agentId === scope.agentId && report.sessionId === scope.sessionId && report.runId === scope.runId
+    && scope.history[report.historyStart]?.role === "user";
+}

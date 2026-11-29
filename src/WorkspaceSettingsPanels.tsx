@@ -68,12 +68,15 @@ export function WorkspaceThemeSettings({ theme, locale }: { theme: ReturnType<ty
 }
 const systemPrefersLight = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: light)").matches;
 /** Appearance «Advanced»: transparency, motion, timing diagnostics and the brand colour note; defaults unchanged. */
-export function WorkspaceAppearanceAdvanced({ theme, locale }: { theme: ReturnType<typeof useStableWorkspaceTheme>; locale?: Locale }) {
+export function WorkspaceAppearanceAdvanced({ theme, locale, liveTrace = false }: { theme: ReturnType<typeof useStableWorkspaceTheme>; locale?: Locale; liveTrace?: boolean }) {
   const current = useWorkspaceLocale(), t = settingsTranslator(locale ? makeT(locale) : current.t);
   const appearance = theme.appearance ?? loadAppearance(), timing = theme.settings?.alwaysShowTimingDiagnostics === true;
-  const customized = [...(appearance.transparency !== "system" ? [t("vg.transparency")] : []), ...(appearance.motion !== "system" ? [t("vg.motion")] : []), ...(timing ? [t("ws.stages.alwaysShow")] : [])];
+  const customized = [...(appearance.transparency !== "system" ? [t("vg.transparency")] : []), ...(appearance.motion !== "system" ? [t("vg.motion")] : []), ...(timing ? [t("ws.stages.alwaysShow")] : []), ...(liveTrace && appearance.showLiveTrace === false ? [t("ws.trace.preference")] : [])];
   return <SettingsAdvanced page="appearance" items={[t("vg.transparency"), t("vg.motion"), t("ws.settings.appearance.timing"), t("ws.settings.appearance.brand")]} customized={customized}>
     {(["transparency", "motion"] as const).map(kind => <div className="vg-material-pref" key={kind}><h3>{t(kind === "motion" ? "vg.motion" : "vg.transparency")}</h3><div role="group" aria-label={t(kind === "motion" ? "vg.motion" : "vg.transparency")}>{(kind === "motion" ? ["system", "off", "reduced", "standard"] as const : ["system", "off", "standard", "enhanced"] as const).map(value => <button key={value} type="button" aria-pressed={appearance[kind] === value} onClick={() => theme.changeAppearance({ [kind]: value })}>{t(value === "system" ? "ws.theme.system" : `vg.${value}`)}</button>)}</div></div>)}
+    {liveTrace ? <div className="wss-setting-row"><span>{t("ws.trace.preference")}</span>
+      <ToggleSwitch label={t("ws.trace.preference")} checked={appearance.showLiveTrace !== false}
+        onCheckedChange={showLiveTrace => theme.changeAppearance({ showLiveTrace })} /></div> : null}
     <div className="wss-setting-row"><span>{t("ws.stages.alwaysShow")}</span><ToggleSwitch label={t("ws.stages.alwaysShow")} checked={timing} disabled={!theme.settings || theme.settings.readOnly}
       onCheckedChange={checked => void theme.changeTimingDiagnostics(checked)} /></div>
     <p className="vg-brand-note"><span aria-hidden />{t("vg.brand")} · #7C3AED</p>

@@ -37,6 +37,8 @@ import type { WorkspaceDevConnection } from "./workspace-dev-rpc";
 import { WorkspaceStartupModel } from "./workspace-startup";
 import { WorkspaceBoot } from "./WorkspaceBoot";
 import { WorkspaceTaskRecovery } from "./WorkspaceTaskRecovery";
+import { WorkspaceLiveSteps, WorkspaceTraceSummary } from "./WorkspaceLiveTrace";
+import { traceRows } from "./workspace-live-trace";
 import { WorkspaceRuntimeStages } from "./WorkspaceRuntimeStages";
 import { runtimeStagesBefore, type RuntimeDiagnosticReceipt, type RuntimeStageReport } from "./runtime-stage-events";
 import { WorkspaceAsyncQuestions, WorkspaceUserQuestion } from "./WorkspaceUserQuestion";
@@ -169,29 +171,40 @@ function SettledApprovalCard({ state, name, agentId, t, locale, onOpenAgent }: {
     <p>{t(copy, { name: label })}</p>
   </section>;
 }
-export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en", showAuthor = false, previousMessageAt: initialMessageAt, detailed = false, stages = [], historyOffset = 0, onExportStage, stageDisabled = false, alwaysShowTimingDiagnostics = false, messageTimings = [], conversation, contextCompactions, compactions = contextCompactions ?? [] }: {
+export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en", showAuthor = false, previousMessageAt: initialMessageAt, detailed = false, stages = [], traceEnabled = false, historyOffset = 0, onExportStage, stageDisabled = false, alwaysShowTimingDiagnostics = false, messageTimings = [], conversation, contextCompactions, compactions = contextCompactions ?? [] }: {
   locale?: string; showAuthor?: boolean; previousMessageAt?: string; media?: WorkspaceMediaAccess; onOpenAgent?: (id: string) => void; conversation?: WaitConversation; contextCompactions?: readonly ContextCompactionView[]; compactions?: readonly ContextCompactionView[];
   messageTimings?: readonly MessageTimingReport[];
   history: WorkspaceDevMessage[]; agent?: WorkspaceDevAgent; t: Translate; detailed?: boolean; stages?: RuntimeStageReport[];
-  alwaysShowTimingDiagnostics?: boolean; historyOffset?: number; onExportStage?: (report: RuntimeStageReport) => Promise<RuntimeDiagnosticReceipt>; stageDisabled?: boolean;
+  alwaysShowTimingDiagnostics?: boolean; traceEnabled?: boolean; historyOffset?: number; onExportStage?: (report: RuntimeStageReport) => Promise<RuntimeDiagnosticReceipt>; stageDisabled?: boolean;
 }) {
   let previous: WorkspaceDevMessage | undefined;
   let previousMessageAt = initialMessageAt;
   const stageBoundaries = runtimeStagesBefore(stages, history, historyOffset);
   const [diagnostics, setDiagnostics] = useState<{ attemptId: string; request: number } | null>(null);
   const assistantReports = new Map<number, RuntimeStageReport[]>(), withoutAssistant = new Set<string>();
+  const compactTraces = new Set<string>();
+  const traceCoverage: { start: number; end: number }[] = [];
   for (const [boundary, reports] of stageBoundaries) for (const report of reports) {
     if (report.state === "running" || conversation?.runId === report.runId && ["running", "draining"].includes(conversation.state)) continue;
+    const trace = traceEnabled ? traceRows(report) : null;
+    if (trace && (trace.rows.length || trace.steps || report.state === "incomplete" || report.state === "cancelled" || report.state === "error")) {
+      compactTraces.add(report.attemptId);
+      if (trace.steps) traceCoverage.push({ start: report.historyStart, end: boundary });
+    }
     let last = -1;
     for (let index = Math.max(0, report.historyStart - historyOffset); index < Math.min(history.length, boundary - historyOffset); index++) if (history[index].role === "assistant") last = index;
     if (last < 0) withoutAssistant.add(report.attemptId);
     else assistantReports.set(last, [...(assistantReports.get(last) ?? []), report]);
   }
   const chip = (report: RuntimeStageReport) => <WorkspaceTimingChip key={report.attemptId} report={report} timings={messageTimings} conversation={conversation} compactions={compactions} t={t} disabled={stageDisabled} onDiagnostics={() => setDiagnostics(previous => ({ attemptId: report.attemptId, request: (previous?.request ?? 0) + 1 }))} />;
+  const summary = (report: RuntimeStageReport) => <WorkspaceTraceSummary key={report.attemptId} report={report} t={t}>
+    <WorkspaceRuntimeStages report={report} messageTimings={messageTimings} t={t} forceVisible onExport={onExportStage} disabled={stageDisabled} />
+  </WorkspaceTraceSummary>;
   const renderStages = (boundary: number) => (stageBoundaries.get(boundary) ?? []).map(report => <Fragment key={report.attemptId}>
+    {compactTraces.has(report.attemptId) ? (withoutAssistant.has(report.attemptId) ? summary(report) : null) : <>
     {withoutAssistant.has(report.attemptId) ? <div className="hs-who wsd-timing-orphan">{chip(report)}</div> : null}
     {alwaysShowTimingDiagnostics || diagnostics?.attemptId === report.attemptId || report.errorKind ? <WorkspaceRuntimeStages
-      report={report} t={t} messageTimings={messageTimings} alwaysShow={alwaysShowTimingDiagnostics} forceVisible expanded={diagnostics?.attemptId === report.attemptId} expandRequest={diagnostics?.request} onExport={onExportStage} disabled={stageDisabled} /> : null}
+      report={report} t={t} messageTimings={messageTimings} alwaysShow={alwaysShowTimingDiagnostics} forceVisible expanded={diagnostics?.attemptId === report.attemptId} expandRequest={diagnostics?.request} onExport={onExportStage} disabled={stageDisabled} /> : null}</>}
   </Fragment>);
   const renderedCompactions = new Set<string>();
   const renderCompactions = (boundary: number) => compactions.filter(row => row.historyStart >= historyOffset && row.historyStart <= boundary && !renderedCompactions.has(row.id)).map(row => {
@@ -207,7 +220,8 @@ export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en
       if (detailed || settled.length || item.results.some(({ result }) => result.isError)) previous = undefined;
       // Settled approval cards stay visible in brief mode (do not hide inside ops disclosure).
       const settledCards = settled.map(row => <div className="wsd-message-group" key={`settled-${row.key}`}><SettledApprovalCard state={row.state} name={row.name} agentId={row.agentId} t={t} locale={locale} onOpenAgent={onOpenAgent} /></div>);
-      if (!detailed && !item.results.some(({ result }) => result.isError)) {
+      const shownInTrace = traceCoverage.some(({ start, end }) => item.index + historyOffset > start && item.index + historyOffset < end);
+      if (!detailed && (shownInTrace || !item.results.some(({ result }) => result.isError))) {
         return settledCards.length ? <div key={`settled-batch-${item.index}`}>{settledCards}</div> : null;
       }
       return <div className="wsd-message-group" key={`execution-${item.index}`}>
@@ -223,9 +237,11 @@ export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en
     previous = message;
     if (message.createdAt && Number.isFinite(Date.parse(message.createdAt))) previousMessageAt = message.createdAt;
     const text = message.role === "user" ? userVisibleText(message.content) : message.text;
-    const metadata = message.role === "assistant" ? assistantReports.get(index)?.map(chip) : undefined;
+    const reports = message.role === "assistant" ? assistantReports.get(index) : undefined;
+    const metadata = reports?.filter(report => !compactTraces.has(report.attemptId)).map(chip);
     return <Fragment key={`${message.role}-${index}`}>
       {separator ? <div className="hd-time-separator"><time dateTime={message.createdAt}>{messageTimeLabel(message.createdAt!, locale)}</time></div> : null}
+      {reports?.filter(report => compactTraces.has(report.attemptId)).map(summary)}
       <WorkspaceMessage text={text} user={message.role === "user"} continuation={continuation} showAuthor={showAuthor} agent={agent} locale={locale} metadata={metadata} t={t}>
         {message.role === "user" ? text : <Md text={text} media={media} locale={locale} mediaUnavailableLabel={t("ws.media.unavailable")} revealMediaLabel={t("ws.media.reveal")}
           copyCodeLabel={t("copyCode")} copiedLabel={t("taskCopied")} copyFailedLabel={t("copyFailed")} />}
@@ -349,6 +365,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
     "--hd-user": legacyChatColors.deep, "--mine": legacyChatColors.deep, "--mine-ink": "#ffffff", "--chat-mine-ink": "#ffffff",
   } as CSSProperties : undefined;
   const stageReports = useMemo(() => model.runtimeStageReports(), [model, workspace]);
+  const liveTraceSupported = model.supportsLiveTrace?.() === true;
   const followPreview = useCallback(() => { if (nearBottom.current) end.current?.scrollIntoView({ block: "end", behavior: "auto" }); }, []);
   const exportStageReport = useCallback((report: RuntimeStageReport) => model.exportRuntimeDiagnostic(report), [model]);
   const listBotModels = useCallback((runtimeId: string) => model.listRuntimeModels(runtimeId), [model]);
@@ -773,9 +790,11 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
               <strong>{t("ws.permissions.risks")}</strong><ul>{workspace.conversation.nativeRisks.map(event => <li key={event.id}>{t(event.kind === "external-publish" ? "ws.permissions.publish" : "ws.permissions.delete")} · {t("ws.permissions.observed")}</li>)}</ul>
             </aside> : null}
             <Transcript media={model} locale={locale} onOpenAgent={id => { if (agents.some(row => row.agentId === id && row.state === "active")) void openAgent(id); }} history={workspace.conversation.history.slice(view.localHistoryStart)} agent={agent} t={t} detailed={theme.settings?.executionDetails === "detailed" && theme.settings?.collapseDetails === false}
-              conversation={workspace.conversation} compactions={workspace.conversation.contextCompactions} messageTimings={workspace.conversation.messageTimings} alwaysShowTimingDiagnostics={theme.settings?.alwaysShowTimingDiagnostics === true} stages={stageReports} historyOffset={view.localHistoryStart} onExportStage={exportStageReport} stageDisabled={Boolean(disconnected) || view.loading} />
+              conversation={workspace.conversation} compactions={workspace.conversation.contextCompactions} messageTimings={workspace.conversation.messageTimings} alwaysShowTimingDiagnostics={theme.settings?.alwaysShowTimingDiagnostics === true} stages={stageReports} traceEnabled={liveTraceSupported} historyOffset={view.localHistoryStart} onExportStage={exportStageReport} stageDisabled={Boolean(disconnected) || view.loading} />
             <WorkspaceOptimisticMessage model={model} t={t} />
-            {!disconnected ? <AssistantDraft model={model} t={t} follow={followPreview} /> : null}
+            {!disconnected && !liveTraceSupported ? <AssistantDraft model={model} t={t} follow={followPreview} /> : null}
+            {!disconnected && liveTraceSupported ? <WorkspaceLiveSteps key={`${scope}:${workspace.conversation.sessionId}`}
+              model={model} t={t} enabled={theme.appearance.showLiveTrace !== false} follow={followPreview} /> : null}
             {pendingSchedule?.scope === scope && pendingSchedule.agentId === agent?.agentId ? <section className="vg-chat-schedule-card" aria-label={t("ws.scheduleDraft.title")}>
               <header><strong>{t("ws.scheduleDraft.title")}</strong><small>{t("ws.scheduleDraft.colleague")} · {agent.identity.displayName}</small></header>
               <label>{t("ws.scheduleDraft.name")}<input maxLength={60} value={pendingSchedule.draft.name} disabled={scheduleBusy} onChange={(event) => setPendingSchedule({ ...pendingSchedule, draft: { ...pendingSchedule.draft, name: event.target.value } })} /></label>
@@ -815,6 +834,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
             {question ? <WorkspaceUserQuestion key={`${scope}:${question.id}`} conversation={workspace.conversation} t={t}
               disabled={Boolean(disconnected) || view.sending || view.pendingUnknown} supported={model.supportsUserQuestions?.() === true}
               onTypeAnswer={() => input.current?.focus()} onAnswer={(questionId, answer) => void model.answer(questionId, answer)} onPause={questionId => void model.pauseQuestion(questionId)} onRepair={() => { setSettingsPage("connections"); setSettings(true); }} /> : null}
+            {!disconnected && liveTraceSupported ? <AssistantDraft model={model} t={t} follow={followPreview} /> : null}
             <WorkspaceWaiting key={`${scope}:${workspace.conversation.sessionId}`} model={model} t={t} name={agent?.identity.displayName ?? "Hara"} mascot={!agent || agent.kind === "main"} runtime={agent?.runtime.label ?? "Hara"} disabled={Boolean(disconnected) || view.runtimeChanging}
               onSettings={() => openSettingsPage("runtimes")} /><div ref={end} />
           </div>}
