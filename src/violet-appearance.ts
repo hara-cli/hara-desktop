@@ -4,6 +4,7 @@ export interface VioletAppearance {
   darkTheme: "violet-glass" | "obsidian";
   transparency: "system" | "off" | "standard" | "enhanced";
   motion: "system" | "off" | "reduced" | "standard";
+  showLiveTrace?: boolean;
 }
 export interface SystemVisualPreferences {
   reduceTransparency: boolean | null; increaseContrast: boolean | null;
@@ -15,6 +16,7 @@ export function parseAppearance(value: unknown): VioletAppearance {
   const input = value && typeof value === "object" ? value as Record<string, unknown> : {};
   return { darkTheme: input.darkTheme === "obsidian" ? "obsidian" : "violet-glass",
     transparency: typeof input.transparency === "string" && ["off", "standard", "enhanced"].includes(input.transparency) ? input.transparency as VioletAppearance["transparency"] : "system",
+    ...(input.showLiveTrace === false ? { showLiveTrace: false } : {}),
     motion: typeof input.motion === "string" && ["off", "reduced", "standard"].includes(input.motion) ? input.motion as VioletAppearance["motion"] : "system" };
 }
 export function parseSystemVisuals(value: unknown): SystemVisualPreferences {

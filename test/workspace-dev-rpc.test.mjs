@@ -64,7 +64,7 @@ test("late socket events after disconnect cannot revive scoped notifications or 
 });
 test("authentication token is sent only in initialize, not business mutations", async () => {
   const f = await setup(); assert.equal(f.socket.url, "ws://127.0.0.1:12345");
-  assert.deepEqual(f.socket.sent[0].params.clientCapabilities, ["workspace.extensions.manager.v1", "workspace.extensions.owner-review.v1", "workspace.assistant-preview.v1", "workspace.folder-access.read.v1"]);
+  assert.deepEqual(f.socket.sent[0].params.clientCapabilities, ["workspace.extensions.manager.v1", "workspace.extensions.owner-review.v1", "workspace.assistant-preview.v1", "workspace.folder-access.read.v1", "workspace.live-trace.v1"]);
   const request = f.client.request("workspace.list", {}); const sent = f.socket.sent.at(-1);
   assert.equal(JSON.stringify(sent).includes(info().token), false); f.socket.reply(sent.id, { revision: 0 }); assert.deepEqual(await request, { revision: 0 });
 });
@@ -201,5 +201,22 @@ test("only authenticated credential add/edit use a 35-second deadline; never res
       t.mock.timers.reset();
       client.close();
     }
+  }
+});
+
+test("only negotiated live trace notifications reach the scoped state", async () => {
+  for (const trace of [false, true]) {
+    const client = new WorkspaceDevConnectionClient(info(), () => {});
+    const socket = Socket.instances.at(-1), events = [];
+    client.setLiveTraceListener(value => events.push(value));
+    const ready = client.initialize(info().token);
+    socket.open(); await tick();
+    socket.message({ method: "workspace.live-trace", params: { marker: "before" } });
+    socket.reply(socket.sent[0].id, { capabilities: ["workspace.local-dev.v2", ...(trace ? ["workspace.live-trace.v1"] : [])], syntheticOnly: true });
+    await ready;
+    socket.message({ method: "workspace.live-trace", params: { marker: "during" } });
+    socket.close();
+    socket.message({ method: "workspace.live-trace", params: { marker: "after" } });
+    assert.deepEqual(events, trace ? [{ marker: "during" }, null] : [null]);
   }
 });

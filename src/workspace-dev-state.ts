@@ -8,6 +8,7 @@ import { parseWorkspaceAssistantPreview, type WorkspaceAssistantPreview } from "
 import { FOLDER_ACCESS_CAPABILITY, FOLDER_DECISIONS, FOLDER_GRANTS_CAPABILITY, folderDecisionResult, folderGrantView,
   parseFolderAccessRequest, validFolderPath, type FolderAccessScope, type FolderDecision, type FolderDecisionResult,
   type FolderGrantChange, type FolderGrantScope, type FolderGrantView } from "./workspace-folder-grants.ts";
+import { LIVE_TRACE_CAPABILITY, matchesLiveTrace, parseWorkspaceLiveTrace, type WorkspaceLiveTrace } from "./workspace-live-trace.ts";
 import type { MessageTimingInput } from "./message-timing.ts";
 import { parseMessageTimingReport, type MessageTimingReport } from "./message-timing.ts";
 import { mcpReviewList, mcpReviewDetail, type McpReviewList, type McpReviewDetail } from "./workspace-mcp-review.ts";
@@ -23,7 +24,7 @@ import { connectionRecoveryReason, workspaceRecoveryIdentity } from "./workspace
 import type { UpdatePreferences } from "./workspace-updater-state";
 import type { AgentRuntimeId, AgentRuntimeOption } from "./client";
 import { agentAccent, agentAvatarStyle, type AgentAccent, type AgentAvatarStyle } from "./agent-visual.ts";
-export interface WorkspaceDevRpc { request<T>(method: string, params: Record<string, unknown>): Promise<T>; supportsCapability?(capability: string): boolean; setAssistantPreviewListener?(listener: (value: WorkspaceAssistantPreview | null) => void): void; timingNow?(): MessageTimingInput | null; runtimePlatform?(): WorkspaceRuntimePlatform }
+export interface WorkspaceDevRpc { request<T>(method: string, params: Record<string, unknown>): Promise<T>; supportsCapability?(capability: string): boolean; setAssistantPreviewListener?(listener: (value: WorkspaceAssistantPreview | null) => void): void; setLiveTraceListener?(listener: (value: unknown) => void): void; timingNow?(): MessageTimingInput | null; runtimePlatform?(): WorkspaceRuntimePlatform }
 export interface WorkspaceTaskRecord { taskId: string; objective: string; status: string; colleague: string }
 export interface WorkspaceInheritanceView { state: "not_needed" | "pending" | "verified" | "rolled_back"; handoff: boolean }
 export interface WorkspaceDevDirectory { revision: number; activeWorkspaceId: string | null;
@@ -97,6 +98,7 @@ export interface WorkspaceDevSnapshot { workspaceId: string; resourceGeneration:
     pendingInteractions?: WorkspaceDevInteraction[];
     folderAccessRequest?: unknown;
     runtimeStages?: RuntimeStageReport[];
+    liveTrace?: unknown;
     messageTimings?: MessageTimingReport[];
     contextCompactions?: ContextCompactionView[];
     permissionTier?: RuntimePermissionTier;
@@ -164,6 +166,50 @@ export class WorkspaceDevModel {
     if (this.preview === value) return; this.preview = value;
     for (const listener of this.previewListeners) listener();
   }
+  private liveTraceOwner?: { key: string; epoch: number; requestId: string; runId?: string };
+  private liveTraceFrame: WorkspaceLiveTrace | null = null;
+  private readonly liveTraceListeners = new Set<() => void>();
+  supportsLiveTrace(): boolean { return this.rpc.supportsCapability?.(LIVE_TRACE_CAPABILITY) === true; }
+  getLiveTraceSnapshot = (): WorkspaceLiveTrace | null => {
+    const workspace = this.view.workspace;
+    const frame = this.liveTraceFrame;
+    const owner = this.liveTraceOwner;
+    return frame && workspace && !this.view.loading && owner?.epoch === this.epoch
+      && owner.runId === frame.report.runId && ["running", "draining"].includes(workspace.conversation.state)
+      && matchesLiveTrace(frame, { ...workspace.conversation, workspaceId: workspace.workspaceId,
+        resourceGeneration: workspace.resourceGeneration, agentId: workspace.selectedAgentId }) ? frame : null;
+  };
+  subscribeLiveTrace = (listener: () => void) => {
+    this.liveTraceListeners.add(listener);
+    return () => { this.liveTraceListeners.delete(listener); };
+  };
+  private setLiveTrace(frame: WorkspaceLiveTrace | null): void {
+    if (this.liveTraceFrame === frame) return;
+    this.liveTraceFrame = frame;
+    for (const listener of this.liveTraceListeners) listener();
+  }
+  private acceptLiveTrace(value: unknown): void {
+    if (value === null) { this.clearLiveTrace(); return; }
+    const workspace = this.view.workspace, owner = this.liveTraceOwner;
+    if (!this.supportsLiveTrace() || !workspace || this.view.loading || !owner || owner.key !== this.key()
+      || owner.epoch !== this.epoch || !owner.runId || !["running", "draining"].includes(workspace.conversation.state)) return;
+    const frame = parseWorkspaceLiveTrace(value);
+    if (!frame || frame.report.runId !== owner.runId
+      || !matchesLiveTrace(frame, { ...workspace.conversation, workspaceId: workspace.workspaceId,
+        resourceGeneration: workspace.resourceGeneration, agentId: workspace.selectedAgentId })) return;
+    const before = this.liveTraceFrame;
+    if (before && (before.report.attemptId !== frame.report.attemptId
+      || before.report.state !== "running" || frame.elapsedMs < before.elapsedMs
+      || (frame.report.events[frame.report.events.length - 1]?.seq ?? 0) < (before.report.events[before.report.events.length - 1]?.seq ?? 0))) return;
+    this.setLiveTrace(frame);
+  }
+  private clearLiveTrace(): void { this.liveTraceOwner = undefined; this.setLiveTrace(null); }
+  private recordLiveTraceRun(requestId: unknown, runId: string | null | undefined): void {
+    const owner = this.liveTraceOwner;
+    if (owner && owner.requestId === requestId && owner.epoch === this.epoch && owner.key === this.key() && runId) {
+      owner.runId = runId;
+    }
+  }
   private clearPreview(): void { this.previewRequest = undefined; this.setPreview(null); }
   assistantPreview(value: unknown): void {
     if (value === null) { this.clearPreview(); return; }
@@ -221,7 +267,10 @@ export class WorkspaceDevModel {
   constructor(rpc: WorkspaceDevRpc, nonce: () => string = () => crypto.randomUUID(), syntheticOnly = true, executionMode = syntheticOnly ? "synthetic" : "ark-real-key", settingsOnly = false, waitNow?: () => number) {
     this.waitClock = new LocalWaitClock(waitNow);
     this.rpc = rpc; this.nonce = nonce; this.syntheticOnly = syntheticOnly; this.executionMode = executionMode; this.settingsOnly = settingsOnly;
-    if (!settingsOnly) rpc.setAssistantPreviewListener?.(value => this.assistantPreview(value));
+    if (!settingsOnly) {
+      rpc.setAssistantPreviewListener?.(value => this.assistantPreview(value));
+      rpc.setLiveTraceListener?.(value => this.acceptLiveTrace(value));
+    }
   }
   getSnapshot = (): WorkspaceDevView => this.view;
   supportsRuntimePermissions(): boolean { return this.rpc.supportsCapability?.("workspace.runtime-permissions.v1") === true; }
@@ -358,10 +407,14 @@ export class WorkspaceDevModel {
     }
   }
   private apply(snapshot: WorkspaceDevSnapshot): void {
-    if (this.view.workspace && this.view.workspace.resourceGeneration !== snapshot.resourceGeneration) { this.epoch++; this.clearPreview(); }
+    if (this.view.workspace && this.view.workspace.resourceGeneration !== snapshot.resourceGeneration) { this.epoch++; this.clearPreview(); this.clearLiveTrace(); }
     if (this.preview && (snapshot.conversation.sessionId !== this.preview.sessionId
       || snapshot.conversation.runId === this.preview.runId && (!(["running", "draining"].includes(snapshot.conversation.state))
         || snapshot.conversation.history.slice(this.preview.historyStart).some(message => message.role === "assistant" && message.text)))) this.clearPreview();
+    const { liveTrace, ...conversation } = snapshot.conversation;
+    snapshot = { ...snapshot, conversation };
+    if (this.liveTraceFrame && (conversation.runId !== this.liveTraceFrame.report.runId
+      || !["running", "draining"].includes(conversation.state))) this.setLiveTrace(null);
     const key = this.key(snapshot), pending = this.pending.get(key);
     const identity = workspaceRecoveryIdentity(snapshot.conversation);
     const reset = this.nativeResets.get(key), resetVerified = Boolean(reset && snapshot.conversation.nativeSession?.lastResetRequestId === reset.requestId);
@@ -380,6 +433,7 @@ export class WorkspaceDevModel {
       syncNotice: snapshot.inheritance?.state === "pending" ? "ws.notice.inheritancePending"
         : snapshot.inheritance?.state === "rolled_back" ? "ws.notice.inheritanceRolledBack"
         : resetVerified ? "ws.native.newReady" : reset?.state === "unknown" ? "ws.native.resetUnknown" : "" });
+    if (liveTrace !== undefined) this.acceptLiveTrace(liveTrace);
   }
   async loadDirectory(): Promise<void> {
     const epoch = this.epoch; const directory = await this.rpc.request<WorkspaceDevDirectory>("workspace.list", {});
@@ -387,7 +441,7 @@ export class WorkspaceDevModel {
     if (epoch === this.epoch) this.update({ directory });
   }
   async selectWorkspace(workspaceId: string): Promise<void> {
-    const epoch = ++this.epoch; this.clearPreview();
+    const epoch = ++this.epoch; this.clearPreview(); this.clearLiveTrace();
     this.update({ workspaceId, agentId: null, roster: [], workspace: null, draft: "", loading: true, sending: false, pendingUnknown: false, error: "", syncNotice: "" });
     try {
       const directory = await this.rpc.request<WorkspaceDevDirectory>("workspace.list", {});
@@ -401,7 +455,7 @@ export class WorkspaceDevModel {
   }
   async selectAgent(agentId: string): Promise<void> {
     const workspace = this.view.workspace; if (!workspace || !workspace.agents.some(agent => agent.agentId === agentId)) return;
-    const epoch = ++this.epoch; this.clearPreview();
+    const epoch = ++this.epoch; this.clearPreview(); this.clearLiveTrace();
     this.update({ agentId, workspace: null, draft: "", loading: true, sending: false, pendingUnknown: false, error: "", syncNotice: "" });
     try {
       const snapshot = await this.rpc.request<WorkspaceDevSnapshot>("workspace.agent.select", { workspaceId: workspace.workspaceId,
@@ -1152,11 +1206,16 @@ export class WorkspaceDevModel {
     this.waitClock.begin(timingScope, requestId, [...(workspace.conversation.runtimeStages ?? []).map(row => row.attemptId), ...(workspace.conversation.messageTimings ?? []).map(row => row.attemptId)]);
     this.optimisticMessage = !resume && !answer ? { scope: timingScope, requestId, historyStart: workspace.conversation.history.length, text: message } : null;
     this.previewRequest = { key, epoch: this.epoch, requestId, painted: false }; this.setPreview(null);
+    if (this.supportsLiveTrace()) {
+      this.liveTraceOwner = { key, epoch: this.epoch, requestId };
+      this.setLiveTrace(null);
+    }
     this.pending.set(key, pending); this.update({ sending: true, pendingUnknown: false, error: "",
       dismissedRecoveryIdentity: (!resume && !answer && !fresh) ? (workspaceRecoveryIdentity(workspace.conversation) ?? this.view.dismissedRecoveryIdentity) : this.view.dismissedRecoveryIdentity });
     try {
       const accepted = await this.rpc.request<{ runId?: string }>(pending.method, pending.payload);
       this.waitClock.accept(timingScope, requestId, accepted?.runId); this.notifyWait();
+      this.recordLiveTraceRun(requestId, accepted?.runId);
       if (this.previewRequest?.requestId === pending.payload.requestId && accepted?.runId) {
         if (this.previewRequest.runId && this.previewRequest.runId !== accepted.runId) this.clearPreview();
         else this.previewRequest.runId = accepted.runId;
@@ -1199,6 +1258,7 @@ export class WorkspaceDevModel {
         if (this.key() === key) this.update({ syncNotice: "ws.notice.receiptPending" }); return;
       }
       this.pending.delete(key);
+      if (receipt.state === "accepted") this.recordLiveTraceRun(requestId, receipt.runId);
       const freshAccepted = receipt.state === "accepted" ? this.acceptFreshTask(key, pending) : {};
       const w = this.view.workspace;
       if (w && this.key() === key) { const scope = waitScope(w); if (receipt.state === "accepted") this.waitClock.accept(scope, String(requestId), receipt.runId!); else this.waitClock.refuse(scope, String(requestId)); this.notifyWait(); }

@@ -166,7 +166,7 @@ export function SettingsContent({ model, initialPage, root, production, theme, u
             {/* Options come from the registry; only `stable` languages are offered (Jeff decision Q7).
                 zh-Hant is beta for this release: the translations ship in the locale JSON and the
                 contract test still checks them, but the picker must not offer them yet. */}
-            {selectableLanguages().map(language => <option key={language.tag} value={language.tag}>{language.nativeName}</option>)}</select></label><WorkspaceAppearanceAdvanced theme={theme} locale={locale} /></div> : page === "updates" ? <WorkspaceSoftwareUpdate controller={updater} info={versionInfo} availability={updateAvailability} onRetry={retryUpdateVersion} />
+            {selectableLanguages().map(language => <option key={language.tag} value={language.tag}>{language.nativeName}</option>)}</select></label><WorkspaceAppearanceAdvanced theme={theme} locale={locale} liveTrace={model.supportsLiveTrace?.() === true} /></div> : page === "updates" ? <WorkspaceSoftwareUpdate controller={updater} info={versionInfo} availability={updateAvailability} onRetry={retryUpdateVersion} />
         : page === "overview" ? null : !workspace ? <p role="status">{t(view.loading ? "ws.settings.loading" : "ws.settings.createFirst")}</p>
           // General has nothing to edit; it sits outside the read-only fieldset so every member can still copy the path.
           : page === "general" ? <General key={key} workspace={workspace} root={root} role={selected?.role ?? "owner"} kind={selected?.kind ?? "personal"} /> : <fieldset className="wss-content" key={key} disabled={Boolean(readonly)}>

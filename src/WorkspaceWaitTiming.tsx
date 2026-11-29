@@ -10,6 +10,7 @@ import type { WorkspaceDevModel } from "./workspace-dev-state";
 import { currentWaitReport, deriveWaitingView, failureActions, formatWaitElapsed, timingFor, timingSummary,
   type LocalWaitTiming, type TimingAction, type WaitConversation } from "./wait-timing";
 import "./wait-timing.css";
+import { WorkspaceTraceStatus, useWorkspaceLiveTrace } from "./WorkspaceLiveTrace";
 import { HaraMascot } from "./HaraMascot";
 import { mascotStateForWaitPhase } from "./hara-mascot";
 type T = ReturnType<typeof makeT>;
@@ -43,11 +44,12 @@ function useWaiting(model: WorkspaceDevModel) {
   return { local, preview, view, w, report, timing, derived, folderWaiting };
 }
 export function WorkspaceDraftTiming({ model, t }: { model: WorkspaceDevModel; t: T }) {
+  const trace = useWorkspaceLiveTrace(model);
   const { local, derived, report, view, w, folderWaiting } = useWaiting(model);
   const canStop = Boolean(w && !view.loading && w.conversation.state === "running"
     && (!local || local.runId === w.conversation.runId));
   const phase = derived?.phase === "finalizing" ? "finalizing" : ["tool", "question", "approval", "queued", "thinking"].includes(derived?.phase ?? "") ? derived!.phase : "output";
-  return derived ? <span className="wsd-draft-timing" data-wait-phase={derived.phase}>{folderWaiting ? t("ws.folderAccess.waiting") : t(`ws.wait.${phase}` as Parameters<T>[0], { name: friendlyTool(derived.activity?.toolName ?? null, t), runtime: report?.runtime.id ?? "Hara" })}{!folderWaiting && phase === "tool" && derived.activity?.targetLabel ? <> · <bdi>{derived.activity.targetLabel}</bdi></> : null}
+  return derived && !trace ? <span className="wsd-draft-timing" data-wait-phase={derived.phase}>{folderWaiting ? t("ws.folderAccess.waiting") : t(`ws.wait.${phase}` as Parameters<T>[0], { name: friendlyTool(derived.activity?.toolName ?? null, t), runtime: report?.runtime.id ?? "Hara" })}{!folderWaiting && phase === "tool" && derived.activity?.targetLabel ? <> · <bdi>{derived.activity.targetLabel}</bdi></> : null}
     {local && derived.showSeconds ? <> · <WaitElapsed local={local} now={model.waitClock.now} frozen={derived.phase === "finalizing" ? local.repliedElapsedMs : null} label={t("ws.wait.elapsed")} /></> : null}
     <button type="button" className="hs-btn sec wsd-wait-stop" disabled={!canStop} onClick={() => { if (canStop) void model.cancel(); }}>{t("ws.wait.action.stop")}</button></span> : null;
 }
@@ -61,6 +63,7 @@ export function compactFailureHandled(c: WaitConversation, report?: RuntimeStage
 }
 export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings, mascot = false }: { model: WorkspaceDevModel; t: T; name: string; runtime: string; disabled: boolean; onSettings(action: TimingAction): void; /** Main Hara only: show the 24px mascot face as the status mark. */ mascot?: boolean }) {
   const { local, preview, view, w, report, derived, folderWaiting } = useWaiting(model);
+  const trace = useWorkspaceLiveTrace(model);
   const [newSession, setNewSession] = useState(false), dialog = useRef<HTMLDialogElement>(null);
   const [cooldownNow, setCooldownNow] = useState(Date.now);
   const diagnostic = w ? runtimeTurnFailure(w.conversation.blockReason, runtime)?.diagnostic : undefined;
@@ -74,6 +77,8 @@ export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings
   const act = (action: TimingAction) => { if (disabled) return; if (action === "stop") { if (canStop) void model.cancel(); }
     else if (action === "verify") void model.verifyPending(); else if (action === "retry") { if (!cooldown) void model.send(true); }
     else if (action === "new-session") setNewSession(true); else onSettings(action); };
+  if (trace && !disabled && busy) return <WorkspaceTraceStatus key={trace.report.attemptId}
+    trace={trace} runtime={runtime} t={t} waitingForFolder={folderWaiting} canStop={canStop && trace.phase !== "settled"} stop={() => act("stop")} />;
   const failure = compactFailureHandled(w.conversation, report);
   const actions = failureActions(report?.errorKind ?? null, { unknown: derived.phase === "unknown", canRetry: !busy && !view.pendingUnknown && !view.runtimeBlocked && w.conversation.resumeAdmission?.allowed === true, canNewSession: canNew, contextFull: w.conversation.nativeSession?.status === "new_session_required" });
   const phaseText = folderWaiting ? t("ws.folderAccess.waiting") : t(`ws.wait.${derived.phase}` as Parameters<T>[0], { runtime, name: friendlyTool(derived.activity?.toolName ?? null, t) });
