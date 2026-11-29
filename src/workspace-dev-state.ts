@@ -5,6 +5,9 @@ import type { WorkspaceMedia, WorkspaceMediaDescription } from "./workspace-medi
 import { LocalWaitClock, waitScope } from "./wait-timing.ts";
 import { parseContextCompactions, type ContextCompactionView } from "./context-compaction.ts";
 import { parseWorkspaceAssistantPreview, type WorkspaceAssistantPreview } from "./assistant-preview.ts";
+import { FOLDER_ACCESS_CAPABILITY, FOLDER_DECISIONS, FOLDER_GRANTS_CAPABILITY, folderDecisionResult, folderGrantView,
+  parseFolderAccessRequest, validFolderPath, type FolderAccessScope, type FolderDecision, type FolderDecisionResult,
+  type FolderGrantChange, type FolderGrantScope, type FolderGrantView } from "./workspace-folder-grants.ts";
 import type { MessageTimingInput } from "./message-timing.ts";
 import { parseMessageTimingReport, type MessageTimingReport } from "./message-timing.ts";
 import { mcpReviewList, mcpReviewDetail, type McpReviewList, type McpReviewDetail } from "./workspace-mcp-review.ts";
@@ -92,6 +95,7 @@ export interface WorkspaceDevSnapshot { workspaceId: string; resourceGeneration:
     usage: { modelCalls: number; inputTokens: number; outputTokens: number }; runUsage: { modelCalls: number; inputTokens: number; outputTokens: number };
     completion: { state: string; evidence?: string[] } | null; blockReason?: string | null; pendingQuestion?: WorkspaceDevQuestion | null; recoveryQuestion?: WorkspaceRecoveryQuestion | null;
     pendingInteractions?: WorkspaceDevInteraction[];
+    folderAccessRequest?: unknown;
     runtimeStages?: RuntimeStageReport[];
     messageTimings?: MessageTimingReport[];
     contextCompactions?: ContextCompactionView[];
@@ -456,6 +460,57 @@ export class WorkspaceDevModel {
     if (epoch !== this.epoch) throw new WorkspaceViewError("ws.notice.scopeChanged");
     return value;
   }
+  folderGrantScope(agentId: string): FolderGrantScope | null {
+    const workspace = this.view.workspace;
+    if (this.view.loading || this.rpc.supportsCapability?.(FOLDER_GRANTS_CAPABILITY) !== true || workspace?.selectedAgentId !== agentId) return null;
+    const agent = workspace.agents.find(row => row.agentId === agentId);
+    if (agent?.kind !== "colleague" || !agent.agentEpoch) return null;
+    return { viewEpoch: this.epoch, workspaceId: workspace.workspaceId, resourceGeneration: workspace.resourceGeneration, agentId, agentEpoch: agent.agentEpoch };
+  }
+
+  async folderGrants(scope: FolderGrantScope, change?: FolderGrantChange): Promise<FolderGrantView> {
+    const current = this.folderGrantScope(scope.agentId);
+    const agent = this.view.workspace?.agents.find(row => row.agentId === scope.agentId);
+    if (!current || current.workspaceId !== scope.workspaceId || current.resourceGeneration !== scope.resourceGeneration
+      || current.agentEpoch !== scope.agentEpoch || current.viewEpoch !== scope.viewEpoch
+      || (change?.kind === "register" && (agent?.state !== "active" || agent.runtime.id !== "pi" || !validFolderPath(change.path)))) {
+      throw new WorkspaceViewError("ws.notice.scopeChanged");
+    }
+    const args = { agentId: scope.agentId, agentEpoch: scope.agentEpoch };
+    const method = change?.kind ?? "list";
+    const params = change ? { ...args, expectedRevision: change.revision, confirmed: true,
+      ...(change.kind === "register" ? { path: change.path } : { grantId: change.grantId }) } : args;
+    const result = await this.workspaceRequest<unknown>(`workspace.folder-grants.${method}`, params);
+    if (this.folderGrantScope(scope.agentId)?.agentEpoch !== scope.agentEpoch) throw new WorkspaceViewError("ws.notice.scopeChanged");
+    return folderGrantView(result);
+  }
+
+  folderAccessScope(): FolderAccessScope | null {
+    const workspace = this.view.workspace;
+    if (!workspace || this.view.loading || this.settingsOnly || this.rpc.supportsCapability?.(FOLDER_ACCESS_CAPABILITY) !== true) return null;
+    const { conversation } = workspace;
+    const agent = workspace.agents.find(row => row.agentId === workspace.selectedAgentId);
+    if (!conversation.runId || !["running", "awaiting_user"].includes(conversation.state)
+      || agent?.kind !== "colleague" || agent.state !== "active" || agent.runtime.id !== "pi") return null;
+    const request = parseFolderAccessRequest(conversation.folderAccessRequest);
+    return request ? { viewEpoch: this.epoch, workspaceId: workspace.workspaceId, resourceGeneration: workspace.resourceGeneration,
+      agentId: workspace.selectedAgentId, sessionId: conversation.sessionId, runId: conversation.runId, request } : null;
+  }
+
+  async respondFolderAccess(scope: FolderAccessScope, decision: FolderDecision, path?: string): Promise<FolderDecisionResult> {
+    const current = this.folderAccessScope();
+    if (!current || current.viewEpoch !== scope.viewEpoch || current.workspaceId !== scope.workspaceId
+      || current.resourceGeneration !== scope.resourceGeneration || current.agentId !== scope.agentId
+      || current.sessionId !== scope.sessionId || current.runId !== scope.runId || current.request.id !== scope.request.id
+      || current.request.path !== scope.request.path || !FOLDER_DECISIONS.includes(decision)
+      || (decision === "change_folder" ? !validFolderPath(path) : path !== undefined)) {
+      throw new WorkspaceViewError("ws.notice.scopeChanged");
+    }
+    const result = await this.workspaceRequest<unknown>("workspace.folder-access.respond", { agentId: scope.agentId,
+      runId: scope.runId, requestId: scope.request.id, decision, ...(decision === "change_folder" ? { path } : {}) });
+    return folderDecisionResult(result);
+  }
+
   async readOverview(snapshot: WorkspaceDevSnapshot, { reuseUnchanged = false } = {}): Promise<{ snapshots: WorkspaceDevSnapshot[]; incomplete: boolean }> {
     if (snapshot !== this.view.workspace) throw new Error("Overview view changed");
     const epoch = this.epoch;

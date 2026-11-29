@@ -1,4 +1,5 @@
 import { redesignText } from "./desktop-redesign-copy";
+import { WorkspaceFolderGrants } from "./WorkspaceFolderGrants";
 import { makeT } from "./i18n";
 import { copyTextToClipboard } from "./clipboard";
 import { WorkspaceExtensions } from "./WorkspaceExtensions";
@@ -17,7 +18,7 @@ import { ColleagueWorkScopeCard } from "./ColleagueWorkScopeCard";
 
 type Schedule = WorkspaceFeatureView["schedules"][number];
 
-export default function WorkspaceColleagueInspector({ agent, workspace, features, locale, error, inert, supported, extensionsModel, settingsRequest, openProfileOnSettingsRequest = false, onSettingsRequestConsumed, onClose, onRefresh, onToggle, onSave, onDelete, listModels, listConnectionModels, connectionModelSupported, onApplyRuntime, permissionSupported = false, onApplyPermissionTier, onApplyModel, onApplyConnectionModel, onRescan, onRegisterRuntime, onRuntimeDirectory, onConnections, onSaveProfile }: {
+export default function WorkspaceColleagueInspector({ agent, workspace, features, locale, error, inert, supported, extensionsModel, disconnected = false, settingsRequest, openProfileOnSettingsRequest = false, onSettingsRequestConsumed, onClose, onRefresh, onToggle, onSave, onDelete, listModels, listConnectionModels, connectionModelSupported, onApplyRuntime, permissionSupported = false, onApplyPermissionTier, onApplyModel, onApplyConnectionModel, onRescan, onRegisterRuntime, onRuntimeDirectory, onConnections, onSaveProfile }: {
   agent: WorkspaceDevAgent;
   workspace: WorkspaceDevSnapshot;
   features: WorkspaceFeatureView | null;
@@ -26,6 +27,7 @@ export default function WorkspaceColleagueInspector({ agent, workspace, features
   inert: boolean;
   supported: boolean;
   extensionsModel?: WorkspaceDevModel;
+  disconnected?: boolean;
   openProfileOnSettingsRequest?: boolean;
   settingsRequest?: number;
   onSettingsRequestConsumed?(serial: number): void;
@@ -55,6 +57,9 @@ export default function WorkspaceColleagueInspector({ agent, workspace, features
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [copied, setCopied] = useState<"copied" | "copyFailed" | null>(null);
   const scopedFeatures = scopedInspectorFeatures(workspace, features);
+  const folderScope = extensionsModel?.folderGrantScope?.(agent.agentId);
+  const folderRequest = extensionsModel?.folderAccessScope?.()?.request;
+  const folderRefreshKey = JSON.stringify([workspace.conversation?.runId, workspace.conversation?.state, folderRequest?.id]);
   const schedules = scopedFeatures?.schedules.filter((row) => row.agentId === agent.agentId) ?? [];
   const [editing, setEditing] = useState<string | null>(null);
   const [values, setValues] = useState({ name: "", cron: "", tz: "", task: "" });
@@ -94,7 +99,10 @@ export default function WorkspaceColleagueInspector({ agent, workspace, features
       activate(next); document.getElementById(`${tabId}-${next}`)?.focus();
     }}>{(["activity", "resources", "settings"] as const).map(value => <button type="button" role="tab" key={value} id={`${tabId}-${value}`} aria-controls={`${tabId}-${value}-panel`} aria-selected={tab === value} tabIndex={tab === value ? 0 : -1} onClick={() => activate(value)}>{r(value === "activity" ? "inspectorActivity" : value === "resources" ? "inspectorResources" : "inspectorSettings")}</button>)}</div>
     <div className="hd-inspector-panel" role="tabpanel" id={`${tabId}-activity-panel`} aria-labelledby={`${tabId}-activity`} hidden={tab !== "activity"} inert={tab !== "activity"} tabIndex={0}>{tab === "activity" ? <WorkspaceInspectorActivity agent={agent} workspace={workspace} features={features} supported={supported} error={error} locale={locale} onRefresh={onRefresh} onSchedules={() => { jumpToSchedule.current = true; activate("settings"); document.getElementById(`${tabId}-settings`)?.focus(); }} /> : null}</div>
-    <div className="hd-inspector-panel" role="tabpanel" id={`${tabId}-resources-panel`} aria-labelledby={`${tabId}-resources`} hidden={tab !== "resources"} inert={tab !== "resources"} tabIndex={0}>{tab === "resources" ? <><ColleagueWorkScopeCard model={extensionsModel} agent={agent} workspace={workspace} locale={locale} /><WorkspaceInspectorResources agent={agent} workspace={workspace} features={features} supported={supported} error={error} locale={locale} onRefresh={onRefresh} /></> : null}</div>
+    <div className="hd-inspector-panel" role="tabpanel" id={`${tabId}-resources-panel`} aria-labelledby={`${tabId}-resources`} hidden={tab !== "resources"} inert={tab !== "resources"} tabIndex={0}>{tab === "resources" ? <><ColleagueWorkScopeCard model={extensionsModel} agent={agent} workspace={workspace} locale={locale} /><WorkspaceInspectorResources folderGrants={folderScope && extensionsModel
+        ? <WorkspaceFolderGrants key={JSON.stringify(folderScope)} model={extensionsModel} scope={folderScope} locale={locale}
+          canAdd={agent.state === "active" && agent.runtime.id === "pi"} disabled={disconnected} refreshKey={folderRefreshKey} />
+        : undefined} agent={agent} workspace={workspace} features={features} supported={supported} error={error} locale={locale} onRefresh={onRefresh} /></> : null}</div>
     <div className="hd-inspector-panel" role="tabpanel" id={`${tabId}-settings-panel`} aria-labelledby={`${tabId}-settings`} hidden={tab !== "settings"} inert={tab !== "settings"} tabIndex={0}>{settingsMounted ? <>
     {extensionsModel?.supportsRuntimeForm?.() ? <ColleagueRuntimeForm agent={agent} workspace={workspace} model={extensionsModel} locale={locale} visible={tab === "settings" && !inert} permissionSupported={permissionSupported} onApplyPermissionTier={onApplyPermissionTier} onRuntimeDirectory={onRuntimeDirectory} onConnections={onConnections} />
       : <WorkspaceRuntimeAccess agent={agent} workspace={workspace} locale={locale} listModels={listModels} listConnectionModels={listConnectionModels} connectionModelSupported={connectionModelSupported} onApplyRuntime={onApplyRuntime} permissionSupported={permissionSupported} onApplyPermissionTier={onApplyPermissionTier} onApplyModel={onApplyModel} onApplyConnectionModel={onApplyConnectionModel} onRescan={onRescan} onRegisterRuntime={onRegisterRuntime} onRuntimeDirectory={onRuntimeDirectory} platform={extensionsModel?.runtimePlatform?.()} />}

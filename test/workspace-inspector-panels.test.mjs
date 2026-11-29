@@ -40,10 +40,12 @@ test("unknown, failed and mismatched schedule metadata never masquerades as know
   assert.match(empty, /No schedules for Dora/); assert.match(empty, /<small>0<\/small>/);
   const failed = render(panels.WorkspaceInspectorActivity, { workspace: { ...workspace, conversation: { ...workspace.conversation, taskState: "failed" } } }); assert.match(failed, /Failed/);
 });
-test("Resources distinguishes workspace skills from colleague paths and unavailable contents", () => {
+test("Resources retains skills and puts internal paths under Advanced without a file-listing placeholder", () => {
   const html = render(panels.WorkspaceInspectorResources);
-  for (const text of ["/synthetic/dora", "Workspace skills", "workspace-review", "Reviewed workspace skill", "Disabled", "File listing is unavailable", "Memory contents cannot be viewed"]) assert.ok(html.includes(text), text);
-  assert.doesNotMatch(html, /role="button"|<button|Assigned to Dora|Other colleague private job/);
+  for (const text of ["/synthetic/dora", "Workspace skills", "workspace-review", "Reviewed workspace skill", "Disabled", "Memory contents cannot be viewed"]) assert.ok(html.includes(text), text);
+  assert.match(html, /<details[^>]*hd-internal-folder-locations[\s\S]*?<summary>Advanced<\/summary>/);
+  assert.match(html, /Show in Finder|Copy path/);
+  assert.doesNotMatch(html, /File listing is unavailable|Remove access|Add folder|Assigned to Dora|Other colleague private job/);
   for (const patch of [{ workspace: { ...workspace, selectedAgentId: "other" } }, { agent: { ...agent, kind: "main" } }]) assert.doesNotMatch(render(panels.WorkspaceInspectorResources, patch), /\/synthetic\/dora|\/synthetic\/legacy-dora/);
 });
 test("three locales retain unavailable versus known-empty distinctions", () => {

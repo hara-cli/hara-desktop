@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { makeT } from "./i18n";
 import { useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -68,13 +69,14 @@ function InternalFolderLocations({ home, t }: {
   </details>;
 }
 
-export function WorkspaceInspectorResources({ agent, workspace, features: input, locale, supported, error, onRefresh }: Props) {
+export function WorkspaceInspectorResources({ agent, workspace, features: input, locale, supported, error, onRefresh, folderGrants }: Props & { folderGrants?: ReactNode }) {
   const t = makeT(locale), r = (key: Parameters<typeof redesignText>[1]) => redesignText(locale, key);
   const home = agent.kind === "colleague" && workspace.selectedAgentId === agent.agentId ? workspace.colleagueHome : undefined;
   const features = scopedInspectorFeatures(workspace, input);
   return <>
+    {folderGrants}
     {home ? <section className="hd-inspector-section" aria-label={t("ws.localFolders.title")}>
-      <h3>{t("ws.localFolders.title")}</h3>
+      {!folderGrants ? <h3>{t("ws.localFolders.title")}</h3> : null}
       {home.created && !home.available ? <p role="alert">{r("folderUnavailable")}</p> : null}
       <InternalFolderLocations home={home} t={t} />
     </section> : null}

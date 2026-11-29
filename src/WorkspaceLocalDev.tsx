@@ -57,6 +57,7 @@ import "./workspace-theme.css";
 import "./workspace-states.css";
 import "./workspace-shell-layout.css";
 import WorkspaceInspector, { WorkspaceOverview } from "./WorkspaceInspector";
+import { WorkspaceFolderAccessCard } from "./WorkspaceFolderAccessCard";
 import WorkspaceColleagueInspector from "./WorkspaceColleagueInspector";
 import { WorkspaceRosterMenu } from "./WorkspaceRosterMenu";
 import WorkspaceGroupInspector from "./WorkspaceGroupInspector";
@@ -452,6 +453,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
 
   useEffect(() => { setBrowser(false); }, [scope]);
   const connect = () => production ? (setSettingsPage("connections"), setSettings(true)) : realKey ? model.addApprovedConnection() : model.addSynthetic();
+  const folderAccess = route.section === "chat" ? model.folderAccessScope?.() : null;
   const retainedQuestion = model.supportsChatRecovery?.() ? workspace?.conversation.recoveryQuestion : null;
   const recoveryAnswerId = !view.freshTask && recoveryReply?.scope === scope && retainedQuestion?.id === recoveryReply?.questionId
     ? retainedQuestion?.id : undefined;
@@ -812,6 +814,9 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
                   input.current?.focus();
                 } else model.dismissRecovery();
               }} /> : null}
+            {folderAccess ? <WorkspaceFolderAccessCard key={`${folderAccess.viewEpoch}:${folderAccess.runId}:${folderAccess.request.id}`}
+              model={model} scope={folderAccess} name={agent?.identity.displayName ?? "Hara"} t={t} locale={locale}
+              disabled={Boolean(disconnected) || view.sending || view.runtimeChanging || view.pendingUnknown} /> : null}
             {question ? <WorkspaceUserQuestion key={`${scope}:${question.id}`} conversation={workspace.conversation} t={t}
               disabled={Boolean(disconnected) || view.sending || view.pendingUnknown} supported={model.supportsUserQuestions?.() === true}
               onTypeAnswer={() => input.current?.focus()} onAnswer={(questionId, answer) => void model.answer(questionId, answer)} onPause={questionId => void model.pauseQuestion(questionId)} onRepair={() => { setSettingsPage("connections"); setSettings(true); }} /> : null}
@@ -842,7 +847,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
         {view.runtimeBlocked && !question && !busy ? <p role="status">{t("ws.runtimeAccess.runBlocked")} <button type="button" className="hs-btn sec" onClick={() => { if (view.agentId) { setInspectorSettingsRequest({ scope, agentId: view.agentId, serial: ++inspectorRequestSerial.current }); setInspector(true); } }}>{t("ws.runtimeAccess.openInspector")}</button></p> : null}
         {view.draft.trim() ? <p className="hs-hint"><span>{t("ws.composer.hint.keys")}</span></p> : null}</footer> : null}
     </main>
-    {showColleagueInspector && agent && workspace ? <WorkspaceColleagueInspector key={`${workspace.workspaceId}:${workspace.resourceGeneration}:${agent.agentId}`} extensionsModel={model} settingsRequest={currentInspectorRequest?.serial} openProfileOnSettingsRequest={currentInspectorRequest?.openProfile} onSettingsRequestConsumed={consumeInspectorSettingsRequest} agent={agent} workspace={workspace} features={features} supported={scheduleSupported} locale={locale} error={featuresError} inert={Boolean(modalOpen)} onClose={() => { setInspector(false); manageButton.current?.focus(); }} onRefresh={() => void refreshFeatures()}
+    {showColleagueInspector && agent && workspace ? <WorkspaceColleagueInspector key={`${workspace.workspaceId}:${workspace.resourceGeneration}:${agent.agentId}`} extensionsModel={model} disconnected={Boolean(disconnected)} settingsRequest={currentInspectorRequest?.serial} openProfileOnSettingsRequest={currentInspectorRequest?.openProfile} onSettingsRequestConsumed={consumeInspectorSettingsRequest} agent={agent} workspace={workspace} features={features} supported={scheduleSupported} locale={locale} error={featuresError} inert={Boolean(modalOpen)} onClose={() => { setInspector(false); manageButton.current?.focus(); }} onRefresh={() => void refreshFeatures()}
       listModels={listBotModels} listConnectionModels={listConnectionModels} connectionModelSupported={model.supportsConnectionModels?.() === true} permissionSupported={model.supportsRuntimePermissions?.() === true} onApplyPermissionTier={tier => model.setAgentPermissionTier(agent, tier)} onApplyRuntime={(runtimeId, sessionRestart) => model.setAgentRuntime(agent, runtimeId, sessionRestart)}
       onApplyModel={(runtimeId, modelId, revision, effort) => model.selectRuntimeModel(runtimeId, modelId, revision, effort)}
       onApplyConnectionModel={(connectionId, modelId, revision, effort) => model.selectConnectionModel(connectionId, modelId, revision, effort)}
