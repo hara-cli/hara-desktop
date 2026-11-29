@@ -45,6 +45,9 @@ async function start(runtime, kind, root, home, { previousInstance, direct = fal
         HARA_WORKSPACE_HOST_HOME: home, HARA_WORKSPACE_DISCOVERY_HOME: home, HARA_WORKSPACE_LEGACY_SOURCE_HOME: home,
         HARA_CLIENT_LOCALE: "en", HARA_UPDATE_CHECK: "0" }
     : { ...process.env, HOME: home, USERPROFILE: home, WEBVIEW2_USER_DATA_FOLDER: join(home, "webview") };
+  const lifecycleId = !direct && onCoreLifecycle ? randomBytes(16).toString("hex") : null;
+  delete env.HARA_WINDOWS_SMOKE_LIFECYCLE_ID;
+  if (lifecycleId) env.HARA_WINDOWS_SMOKE_LIFECYCLE_ID = lifecycleId;
   const args = direct ? ["workspace", "serve", "--root", workspaceRoot, "--port", "0"] : [];
   let child, launchError = false, owner, ownedCore, unseenCore, firstUnseenCore, latestDiscovery;
   const reportCoreExit = (sample, record) => {
@@ -57,10 +60,14 @@ async function start(runtime, kind, root, home, { previousInstance, direct = fal
   const running = () => child?.pid && child.exitCode === null && child.signalCode === null;
   const stop = async () => {
     if (!child?.pid) return;
-    if (onCoreLifecycle) {
+    if (lifecycleId) {
       try {
-        const discoveryPid = sameCoreDiscovery(latestDiscovery, readDiscovery(discovery)) ? latestDiscovery.pid : undefined;
-        onCoreLifecycle(observeNativeCoreLifecycle(home, child.pid, discoveryPid));
+        const unchanged = latestDiscovery && sameCoreDiscovery(latestDiscovery, readDiscovery(discovery));
+        onCoreLifecycle(observeNativeCoreLifecycle(home, child.pid, {
+          launchId: lifecycleId,
+          discoveryPid: unchanged ? latestDiscovery.pid : undefined,
+          discoveryChanged: !!latestDiscovery && !unchanged,
+        }));
       }
       catch { /* Observation cannot affect cleanup or readiness. */ }
     }

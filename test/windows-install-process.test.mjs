@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { fileURLToPath } from "node:url";
@@ -273,38 +274,69 @@ test("installer Core missing-CIM diagnostic uses signal zero and only fixed clas
     { pidPresence: "present", desktopEarlyExit: "not_seen", coreCliStartupError: "not_seen" });
 });
 
-test("native lifecycle correlates the same Desktop and discovered child without publishing either PID", () => {
-  const observe = (pid, lines) => observeNativeCoreLifecycle("fixture-home", 55, pid, { readLog: () => lines });
-  const spawn = { stage: "spawn", elapsedMs: 0, exitCode: null };
+const launchId = "ab".repeat(16);
+const previousLaunchId = "cd".repeat(16);
+const lifecycleRow = (id, child, stage, ms, status) => `v2 ${id} 55 ${child} ${stage} ${ms} ${status}`;
+const firstChildRows = [
+  lifecycleRow(launchId, 62, "spawn", 0, "-"),
+  lifecycleRow(launchId, 62, "discovery_matched", 719, "-"),
+  lifecycleRow(launchId, 62, "exit_after_discovery", 733, 3221225477),
+];
+
+test("native lifecycle binds the launch and child without publishing private identifiers", () => {
+  const observe = (pid, lines) => observeNativeCoreLifecycle("fixture-home", 55, { launchId, discoveryPid: pid }, {
+    readLog(path) {
+      assert(path.endsWith(`workspace-core-lifecycle-${launchId}.log`));
+      return lines;
+    },
+  });
+  const other = [lifecycleRow(launchId, 61, "spawn", 0, "-"), lifecycleRow(launchId, 61, "exit_before_discovery", 10, 37)];
   const events = [
-    "v1 25 62 spawn 0 -", "v1 25 62 exit_before_discovery 5 9",
-    "v1 55 61 spawn 0 -", "v1 55 61 exit_before_discovery 10 37",
-    "v1 55 62 spawn 0 -", "v1 55 62 discovery_matched 719 -",
-    "v1 55 62 exit_after_discovery 710 42",
-    "v1 55 62 exit_after_discovery 733 4294967296",
-    "v1 55 62 exit_after_discovery 733 3221225477",
-    "v1 55 62 exit_after_discovery 733 0 extra PRIVATE TOKEN",
+    { stage: "spawn", elapsedMs: 0, exitCode: null },
+    { stage: "discovery_matched", elapsedMs: 719, exitCode: null },
+    { stage: "exit_after_discovery", elapsedMs: 733, exitCode: 3221225477 },
   ];
-  assert.deepEqual(observe(62, events), {
-    correlation: "discovery_pid",
-    events: [spawn, { stage: "discovery_matched", elapsedMs: 719, exitCode: null },
-      { stage: "exit_after_discovery", elapsedMs: 733, exitCode: 3221225477 }],
-  });
-  assert.deepEqual(observe(61, events), {
-    correlation: "discovery_pid", events: [spawn, { stage: "exit_before_discovery", elapsedMs: 10, exitCode: 37 }],
-  });
-  assert.deepEqual(observe(undefined, events), { correlation: "ambiguous", events: [] });
-  assert.deepEqual(observe(86, events), { correlation: "no_match", events: [] });
-  assert.deepEqual(observe(undefined, events.slice(0, 4)), {
-    correlation: "single_native_spawn", events: [spawn, { stage: "exit_before_discovery", elapsedMs: 10, exitCode: 37 }],
-  });
-  assert.deepEqual(observeNativeCoreLifecycle("fixture-home", 55, 62, {
-    readLog() { throw Object.assign(new Error("PRIVATE PATH"), { code: "ENOENT" }); },
-  }), { correlation: "log_missing", events: [] });
+  const result = observe(62, [...other, ...firstChildRows]);
+  assert.deepEqual(result, { correlation: "discovery_pid", events });
+  assert.equal(JSON.stringify(result).includes(launchId), false);
+  assert.deepEqual(observe(undefined, [...other, ...firstChildRows]), { correlation: "ambiguous", events: [] });
+  assert.deepEqual(observe(86, firstChildRows), { correlation: "no_match", events: [] });
+  assert.deepEqual(observe(undefined, firstChildRows), { correlation: "single_native_spawn", events });
+  for (const discoveryPid of [undefined, 62]) {
+    const duplicate = [lifecycleRow(launchId, 62, "spawn", 0, "-"), lifecycleRow(launchId, 62, "exit_before_discovery", 10, 37)];
+    assert.deepEqual(observe(discoveryPid, [...firstChildRows, ...duplicate]), { correlation: "ambiguous", events: [] });
+  }
+  for (const lines of [
+    [lifecycleRow(previousLaunchId, 62, "spawn", 0, "-"), ...firstChildRows],
+    firstChildRows.slice(1),
+    [...firstChildRows.slice(0, 2), lifecycleRow(launchId, 62, "exit_after_discovery", 710, 42)],
+    [...firstChildRows.slice(0, 2), lifecycleRow(launchId, 62, "exit_after_discovery", 733, 4294967296)],
+  ]) assert.deepEqual(observe(62, lines), { correlation: "log_incomplete", events: [] });
 });
 
-for (const changed of [false, true]) {
-  test("installer observes a missing Core before cleanup and marks " + (changed ? "different generations" : "the same generation"), async () => {
+test("the lifecycle reader never substitutes old logs or accepts a truncated or rotated launch", t => {
+  const home = mkdtempSync(join(tmpdir(), "hara-windows-lifecycle-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const data = join(home, ".hara");
+  mkdirSync(data);
+  const oldFile = join(data, `workspace-core-lifecycle-${previousLaunchId}.log`);
+  writeFileSync(oldFile, firstChildRows.join("\n").replaceAll(launchId, previousLaunchId) + "\n");
+  const observe = () => observeNativeCoreLifecycle(home, 55, { launchId });
+  assert.deepEqual(observe(), { correlation: "log_missing", events: [] });
+  const current = join(data, `workspace-core-lifecycle-${launchId}.log`);
+  writeFileSync(current, firstChildRows.join("\n"));
+  assert.deepEqual(observe(), { correlation: "log_incomplete", events: [] });
+  writeFileSync(current, firstChildRows.join("\r\n") + "\r\n");
+  assert.equal(observe().events.at(-1).exitCode, 3221225477);
+  writeFileSync(current, (`${firstChildRows[0]}\n`).repeat(500));
+  assert.deepEqual(observe(), { correlation: "log_incomplete", events: [] });
+});
+
+for (const scenario of ["stable", "new generation observed while waiting", "generation changed before cleanup", "stale previous discovery only"]) {
+  test(`installer lifecycle correlation before cleanup: ${scenario}`, async () => {
+    const changed = scenario === "new generation observed while waiting";
+    const lateChange = scenario === "generation changed before cleanup";
+    const stale = scenario === "stale previous discovery only";
     const source = readFileSync(new URL("../scripts/windows-install-smoke.mjs", import.meta.url), "utf8");
     const startSource = source.match(/^async function start\([\s\S]*?^\}/mu)?.[0];
     assert(startSource);
@@ -314,21 +346,39 @@ for (const changed of [false, true]) {
     const child = { pid: row.ParentProcessId, exitCode: null, signalCode: null, on() {}, unref() {} };
     const actions = [], lines = [];
     const start = runInNewContext(startSource + "\nstart", {
-      performance: { now: () => now }, process: { env: {}, stdout: { fd: 1 } },
+      performance: { now: () => now }, process: { env: { HARA_WINDOWS_SMOKE_LIFECYCLE_ID: previousLaunchId }, stdout: { fd: 1 } },
       join: (...parts) => parts[1] === "hara-desktop.exe" ? otherExecutable : join(...parts),
-      spawn: () => child, SmokeError, SmokeProcessError, check, observeCoreIdentity, sameCoreDiscovery, verifyIdentity,
+      randomBytes(size) { assert.equal(size, 16); return Buffer.from(launchId, "hex"); },
+      spawn(_file, _args, { env }) {
+        assert.equal(env.HARA_WINDOWS_SMOKE_LIFECYCLE_ID, launchId);
+        return child;
+      },
+      SmokeError, SmokeProcessError, check, observeCoreIdentity, sameCoreDiscovery, verifyIdentity,
       readDiscovery: () => current,
-      observeNativeCoreLifecycle(home, desktopPid, corePid) {
-        assert.deepEqual([home, desktopPid, corePid], ["fixture-home", child.pid, changed ? next.pid : record.pid]);
+      observeNativeCoreLifecycle(home, desktopPid, observed) {
+        assert.deepEqual([home, desktopPid, observed.launchId, observed.discoveryPid, observed.discoveryChanged],
+          ["fixture-home", child.pid, launchId, lateChange || stale ? undefined : (changed ? next.pid : record.pid), lateChange]);
         actions.push("native-lifecycle");
-        return { correlation: "discovery_pid", events: [] };
+        return observeNativeCoreLifecycle(home, desktopPid, observed, {
+          readLog(path) {
+            if (stale) {
+              assert(path.endsWith(`workspace-core-lifecycle-${launchId}.log`));
+              throw Object.assign(new Error("missing"), { code: "ENOENT" });
+            }
+            assert(!lateChange, "a changed discovery must not fall back to a single launch");
+            return [];
+          },
+        });
       },
       writeSync: (_fd, line) => lines.push(JSON.parse(line)),
       wait: async () => {
         if (changed && current === record) {
           current = next;
           now = 400;
-        } else now = 180_001;
+        } else {
+          if (lateChange) current = next;
+          now = 180_001;
+        }
       },
       identify: async (_runtime, _kind, pid) => pid === child.pid
         ? { ProcessId: child.pid, ExecutablePath: otherExecutable, Started: "100" } : null,
@@ -346,15 +396,22 @@ for (const changed of [false, true]) {
       return { exitCode: 0 };
     };
     await assert.rejects(start(runtime, "nsis", "fixture-app", "fixture-home", {
+      previousInstance: stale ? record.instanceId : undefined,
       onCoreLifecycle(observation) {
-        assert.deepEqual(observation, { correlation: "discovery_pid", events: [] });
+        assert.deepEqual(observation, {
+          correlation: lateChange ? "discovery_changed" : stale ? "log_missing" : "no_match", events: [],
+        });
         actions.push("receipt");
       },
     }), { message: "timeout" });
-    assert.deepEqual(actions, [record.pid, changed ? next.pid : record.pid, "native-lifecycle", "receipt", "stop-desktop"]);
+    const exitProbes = stale ? [] : lateChange ? [record.pid] : [record.pid, changed ? next.pid : record.pid];
+    assert.deepEqual(actions, [...exitProbes, "native-lifecycle", "receipt", "stop-desktop"]);
     const probes = lines.filter(line => line.stage === "core.exit_probe");
     assert.deepEqual(probes.map(line => [line.sample, line.sameGenerationAsFirstUnseen, line.pidPresence]),
-      [["first_unseen", true, "present"], ["before_cleanup", !changed, changed ? "absent" : "present"]]);
+      stale ? [] : [
+        ["first_unseen", true, "present"],
+        ...(lateChange ? [] : [["before_cleanup", !changed, changed ? "absent" : "present"]]),
+      ]);
     assert(probes.every(line => Object.keys(line).sort().join(",") ===
       "coreCliStartupError,desktopEarlyExit,installerKind,pidPresence,sameGenerationAsFirstUnseen,sample,stage"));
     assert.equal(runtime.canInstallOrRemove(), false);

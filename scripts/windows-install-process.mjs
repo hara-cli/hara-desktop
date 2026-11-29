@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { appendFileSync, closeSync, fstatSync, openSync, readSync, realpathSync, writeSync } from "node:fs";
+import { appendFileSync, closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { SmokeError, check } from "./windows-install-workspace.mjs";
 
@@ -72,52 +72,58 @@ export function observeCoreExit(home, pid, { probe = process.kill, readLog = rea
   };
 }
 
-function readLifecycleTail(file) {
+function readLifecycleLog(file) {
   const fd = openSync(file, "r");
   try {
-    const fileStats = fstatSync(fd);
-    const { size } = fileStats;
-    if (!fileStats.isFile()) throw new Error("invalid lifecycle log");
-    const bytes = Buffer.alloc(Math.min(size, 16 * 1024));
-    const offset = size - bytes.length;
-    const text = bytes.toString("utf8", 0, readSync(fd, bytes, 0, bytes.length, offset));
-    const lines = text.split("\n");
-    if (offset > 0) lines.shift();
-    lines.pop(); // An incomplete append is not a receipt.
-    return lines;
+    const initial = fstatSync(fd);
+    if (!initial.isFile() || initial.size > 16 * 1024) return null;
+    const bytes = Buffer.alloc(initial.size);
+    if (readSync(fd, bytes, 0, bytes.length, 0) !== initial.size) return null;
+    const final = fstatSync(fd), named = lstatSync(file);
+    const fields = ["dev", "ino", "size", "mtimeMs", "ctimeMs"];
+    if (!named.isFile() || !fields.every(key => final[key] === initial[key] && named[key] === initial[key])) return null;
+    const text = bytes.toString("utf8");
+    return text.endsWith("\n") ? text.slice(0, -1).split("\n") : null;
   } finally { closeSync(fd); }
 }
 
-export function observeNativeCoreLifecycle(home, desktopPid, discoveryPid, { readLog = readLifecycleTail } = {}) {
+export function observeNativeCoreLifecycle(home, desktopPid, { launchId, discoveryPid, discoveryChanged = false },
+  { readLog = readLifecycleLog } = {}) {
+  if (discoveryChanged) return { correlation: "discovery_changed", events: [] };
+  if (typeof launchId !== "string" || !/^[a-f0-9]{32}$/u.test(launchId)) {
+    return { correlation: "no_match", events: [] };
+  }
   let lines;
-  try { lines = readLog(join(home, ".hara", "workspace-core-lifecycle.log")); }
+  try { lines = readLog(join(home, ".hara", `workspace-core-lifecycle-${launchId}.log`)); }
   catch (error) { return { correlation: error?.code === "ENOENT" ? "log_missing" : "log_unreadable", events: [] }; }
-  const launches = new Map();
+  const incomplete = { correlation: "log_incomplete", events: [] };
+  if (!lines) return incomplete;
+  const launches = [];
+  const active = new Map();
   for (const line of lines) {
-    const row = /^v1 (\d{1,10}) (\d{1,10}) (spawn|discovery_matched|exit_before_discovery|exit_after_discovery|wait_failed) (\d{1,15}) (-|\d{1,10})\r?$/u.exec(line);
-    if (!row || Number(row[1]) !== desktopPid) continue;
-    const [, , child, stage, ms, status] = row;
+    const row = /^v2 ([a-f0-9]{32}) (\d{1,10}) (\d{1,10}) (spawn|discovery_matched|exit_before_discovery|exit_after_discovery|wait_failed) (\d{1,15}) (-|\d{1,10})\r?$/u.exec(line);
+    if (!row || row[1] !== launchId || Number(row[2]) !== desktopPid) return incomplete;
+    const [, , , child, stage, ms, status] = row;
     const pid = Number(child), elapsedMs = Number(ms), exitCode = status === "-" ? null : Number(status);
-    if (pid <= 1 || pid > 0xffffffff || (exitCode !== null && exitCode > 0xffffffff)) continue;
+    if (pid <= 1 || pid > 0xffffffff || (exitCode !== null && exitCode > 0xffffffff)) return incomplete;
     const event = { stage, elapsedMs, exitCode };
     if (stage === "spawn" && elapsedMs === 0 && exitCode === null) {
-      launches.set(pid, [event]);
+      const events = [event];
+      launches.push({ pid, events });
+      active.set(pid, events);
       continue;
     }
-    const events = launches.get(pid);
-    const last = events?.at(-1);
-    if (!last || elapsedMs < last.elapsedMs) continue;
-    if (last.stage === "spawn" && ((stage === "discovery_matched" && exitCode === null) || stage === "exit_before_discovery")
-      || last.stage === "discovery_matched" && (stage === "exit_after_discovery" || (stage === "wait_failed" && exitCode === null))) {
+    const events = active.get(pid), last = events?.at(-1);
+    if (!last || elapsedMs < last.elapsedMs) return incomplete;
+    if ((last.stage === "spawn" && ((stage === "discovery_matched" && exitCode === null) || stage === "exit_before_discovery"))
+      || (last.stage === "discovery_matched" && (stage === "exit_after_discovery" || (stage === "wait_failed" && exitCode === null)))) {
       events.push(event);
-    }
+    } else return incomplete;
   }
-  if (discoveryPid !== undefined) {
-    const events = launches.get(discoveryPid);
-    return events ? { correlation: "discovery_pid", events } : { correlation: "no_match", events: [] };
-  }
-  if (launches.size === 1) return { correlation: "single_native_spawn", events: launches.values().next().value };
-  return { correlation: launches.size > 1 ? "ambiguous" : "no_match", events: [] };
+  const candidates = discoveryPid === undefined ? launches : launches.filter(launch => launch.pid === discoveryPid);
+  if (candidates.length > 1) return { correlation: "ambiguous", events: [] };
+  if (!candidates.length) return { correlation: "no_match", events: [] };
+  return { correlation: discoveryPid === undefined ? "single_native_spawn" : "discovery_pid", events: candidates[0].events };
 }
 
 export class SmokeProcessError extends SmokeError {

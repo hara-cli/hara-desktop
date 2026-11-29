@@ -1434,13 +1434,49 @@ enum WorkspaceCoreLifecycle {
 }
 
 #[cfg(windows)]
+struct WindowsWorkspaceLifecycleLog {
+    id: String,
+    file: fs::File,
+}
+
+#[cfg(windows)]
+impl WindowsWorkspaceLifecycleLog {
+    fn create(data: &Path, id: String) -> Option<Self> {
+        if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+            return None;
+        }
+        let path = data.join(format!("workspace-core-lifecycle-{id}.log"));
+        let file = fs::OpenOptions::new().append(true).create_new(true).open(path).ok()?;
+        Some(Self { id, file })
+    }
+}
+
+#[cfg(windows)]
 impl OwnedWorkspaceStartup {
     fn record_lifecycle(&self, event: WorkspaceCoreLifecycle) {
+        // The smoke assigns a fresh ID for each Desktop launch. Retain the file handle
+        // across every owned Child so later PID reuse cannot replace earlier evidence.
+        static LOG: std::sync::OnceLock<Option<std::sync::Mutex<WindowsWorkspaceLifecycleLog>>> =
+            std::sync::OnceLock::new();
+        let Some(log) = LOG.get_or_init(|| {
+            let data = self.root.parent()?;
+            let id = std::env::var("HARA_WINDOWS_SMOKE_LIFECYCLE_ID").ok()?;
+            WindowsWorkspaceLifecycleLog::create(data, id).map(std::sync::Mutex::new)
+        }) else {
+            return;
+        };
+        if let Ok(mut log) = log.lock() {
+            self.write_lifecycle_event(&mut log, event);
+        }
+    }
+
+    fn write_lifecycle_event(&self, log: &mut WindowsWorkspaceLifecycleLog, event: WorkspaceCoreLifecycle) {
+        const MAX_BYTES: u64 = 16 * 1024;
+        // An overflowing log is unreadable to the smoke, never silently rotated or re-used.
+        if !log.file.metadata().is_ok_and(|metadata| metadata.len() <= MAX_BYTES) {
+            return;
+        }
         let elapsed = self.launched_at.elapsed().as_millis();
-        let Some(data) = self.root.parent() else { return };
-        let path = data.join("workspace-core-lifecycle.log");
-        let rotate = fs::metadata(&path).is_ok_and(|metadata| metadata.len() > MAX_WORKSPACE_STARTUP_LOG_BYTES);
-        let Some(mut file) = private_log_file(&path, rotate) else { return };
         let (label, elapsed, code) = match event {
             WorkspaceCoreLifecycle::Spawn => ("spawn", 0, None),
             WorkspaceCoreLifecycle::DiscoveryMatched => ("discovery_matched", elapsed, None),
@@ -1448,10 +1484,15 @@ impl OwnedWorkspaceStartup {
             WorkspaceCoreLifecycle::ExitAfterDiscovery(status) => ("exit_after_discovery", elapsed, status.code()),
             WorkspaceCoreLifecycle::WaitFailed => ("wait_failed", elapsed, None),
         };
-        // Keep both PIDs private for correlation. Preserve all 32 bits of a Windows exit code.
+        // IDs stay in the private smoke file; retain all 32 bits of a Windows exit code.
         let status = code.map_or_else(|| "-".to_owned(), |value| (value as u32).to_string());
-        let row = format!("v1 {} {} {label} {elapsed} {status}\n", std::process::id(), self.child.id());
-        let _ = file.write_all(row.as_bytes());
+        let row = format!(
+            "v2 {} {} {} {label} {elapsed} {status}\n",
+            log.id, std::process::id(), self.child.id(),
+        );
+        if log.file.write_all(row.as_bytes()).is_err() {
+            let _ = log.file.set_len(MAX_BYTES + 1);
+        }
     }
 }
 
@@ -1667,24 +1708,29 @@ mod windows_workspace_root_tests {
         let mut owned = OwnedWorkspaceStartup { root: base.join("workspaces-v1"), child,
             launched_at: std::time::Instant::now() };
         let pid = owned.child.id();
-        owned.record_lifecycle(WorkspaceCoreLifecycle::Spawn);
-        owned.record_lifecycle(WorkspaceCoreLifecycle::DiscoveryMatched);
+        let id = "a".repeat(32);
+        let mut log = WindowsWorkspaceLifecycleLog::create(&base, id.clone()).unwrap();
+        assert!(WindowsWorkspaceLifecycleLog::create(&base, id.clone()).is_none());
+        assert!(WindowsWorkspaceLifecycleLog::create(&base, "../other".into()).is_none());
+        owned.write_lifecycle_event(&mut log, WorkspaceCoreLifecycle::Spawn);
+        owned.write_lifecycle_event(&mut log, WorkspaceCoreLifecycle::DiscoveryMatched);
         let status = owned.child.wait().unwrap();
-        owned.record_lifecycle(WorkspaceCoreLifecycle::ExitAfterDiscovery(status));
-        let log = fs::read_to_string(base.join("workspace-core-lifecycle.log")).unwrap();
+        owned.write_lifecycle_event(&mut log, WorkspaceCoreLifecycle::ExitAfterDiscovery(status));
+        drop(log);
+        let log = fs::read_to_string(base.join(format!("workspace-core-lifecycle-{id}.log"))).unwrap();
         let rows: Vec<_> = log.lines().map(|line| line.split_whitespace().collect::<Vec<_>>()).collect();
         let parent = std::process::id().to_string();
         let child_pid = pid.to_string();
         assert_eq!(rows.len(), 3);
         for row in &rows {
-            assert_eq!(row.len(), 6);
-            assert_eq!(&row[..3], &["v1", parent.as_str(), child_pid.as_str()]);
+            assert_eq!(row.len(), 7);
+            assert_eq!(&row[..4], &["v2", id.as_str(), parent.as_str(), child_pid.as_str()]);
         }
-        assert_eq!(&rows[0][3..], &["spawn", "0", "-"]);
-        assert_eq!(rows[1][3], "discovery_matched");
-        assert_eq!(rows[2][3], "exit_after_discovery");
-        assert!(rows[2][4].parse::<u128>().unwrap() >= rows[1][4].parse::<u128>().unwrap());
-        assert_eq!(rows[2][5], "37");
+        assert_eq!(&rows[0][4..], &["spawn", "0", "-"]);
+        assert_eq!(rows[1][4], "discovery_matched");
+        assert_eq!(rows[2][4], "exit_after_discovery");
+        assert!(rows[2][5].parse::<u128>().unwrap() >= rows[1][5].parse::<u128>().unwrap());
+        assert_eq!(rows[2][6], "37");
         fs::remove_dir_all(base).unwrap();
     }
 
