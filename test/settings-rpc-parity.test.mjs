@@ -18,6 +18,7 @@ const ADDED = {
   supportsDefaultRuntime: "S1b/G1: the per-workspace default engine is shown only when Core advertises workspace.default-runtime.v1",
   defaultRuntime: "S1b/G1: read the per-workspace default engine (Core contract 2026-11-13)",
   saveDefaultRuntime: "S1b/G1: save it with the optimistic lock (value.revision)",
+  supportsConnectionProbe: "G1: show the manual saved-connection test only when Core advertises workspace.connection-probe.v1.",
   supportsConnectionModels: "#98: Pi can be checked only when Core lists connection models",
   supportsLiveTrace: "The Appearance page reads the negotiated workspace.live-trace.v1 capability locally to show the Live Trace preference.",
   listRuntimeModels: "#98 (DESIGN 2.1.2 §11.4): the user-pressed «Check» on an enabled engine",

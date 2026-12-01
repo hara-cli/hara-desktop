@@ -94,18 +94,21 @@ export function currentWaitReport(conversation: WaitConversation, reports: reado
 const PROVIDER_FAILURES = ["subscription", "billing", "auth", "rate_limited", "timeout", "network", "invalid_request", "server", "unknown"] as const;
 type ProviderFailureKind = typeof PROVIDER_FAILURES[number];
 
+export function parseProviderOutcome(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const { kind, httpStatus, retryable, retryAfterMs } = value as Record<string, unknown>;
+  if (!PROVIDER_FAILURES.some(value => kind === value) || typeof retryable !== "boolean"
+    || !(httpStatus === null || typeof httpStatus === "number" && Number.isInteger(httpStatus) && httpStatus >= 400 && httpStatus <= 599)
+    || !(retryAfterMs === undefined || retryable && typeof httpStatus === "number" && [429, 503, 529].includes(httpStatus)
+      && typeof retryAfterMs === "number" && Number.isInteger(retryAfterMs) && retryAfterMs >= 0 && retryAfterMs <= 86_400_000)) return null;
+  return { kind: kind as ProviderFailureKind, httpStatus, retryable,
+    ...(typeof retryAfterMs === "number" ? { retryAfterMs } : {}) };
+}
+
 export function currentProviderFailure(conversation: WaitConversation, supported: boolean, requestPending: boolean) {
   if (requestPending || !["error", "blocked", "needs_recovery"].includes(conversation.state)) return null;
-  const value = conversation.providerOutcome;
-  if (supported && value && typeof value === "object" && !Array.isArray(value)) {
-    const row = value as Record<string, unknown>;
-    const { kind, httpStatus, retryable, retryAfterMs } = row;
-    if (PROVIDER_FAILURES.some(value => kind === value) && typeof retryable === "boolean"
-      && (httpStatus === null || typeof httpStatus === "number" && Number.isInteger(httpStatus) && httpStatus >= 400 && httpStatus <= 599)
-      && (retryAfterMs === undefined || retryable && [429, 503, 529].includes(httpStatus as number)
-        && typeof retryAfterMs === "number" && Number.isInteger(retryAfterMs) && retryAfterMs >= 0 && retryAfterMs <= 86_400_000))
-      return { kind: kind as ProviderFailureKind, httpStatus: httpStatus as number | null, retryable };
-  }
+  const outcome = supported ? parseProviderOutcome(conversation.providerOutcome) : null;
+  if (outcome) return outcome;
   const legacy = conversation.providerRequestRejection;
   if (legacy && typeof legacy === "object" && !Array.isArray(legacy)) {
     const row = legacy as Record<string, unknown>;

@@ -39,6 +39,17 @@ test("connection settings render safe metadata and editable blank-key semantics,
  const form=render("WorkspaceConnectionForm",{model:{},existing:snapshot("A").connections.connections[0]});
  assert.match(form,/留空不修改/);assert.match(form,/type="password"[^>]*value=""/);assert.doesNotMatch(form,/type="password"[^>]*required/);
 });
+test("saved-connection testing appears only with the capability and a testable saved row", () => {
+ const workspace = snapshot("A");
+ const connection = workspace.connections.connections[0];
+ Object.assign(connection, { revision: 1, credentialGeneration: "gen_fixture" });
+ const model = { supportsConnectionProbe: () => true };
+ assert.match(render("WorkspaceConnections", { model, workspace }), /測試連接/);
+ assert.doesNotMatch(render("WorkspaceConnections", { model: {}, workspace }), /測試連接/);
+ assert.doesNotMatch(render("WorkspaceConnections", { model, workspace: {...workspace, connections:{...workspace.connections, readOnly:true}} }), /測試連接/);
+ connection.keySaved = false;
+ assert.doesNotMatch(render("WorkspaceConnections", { model, workspace }), /測試連接/);
+});
 test("pending connection migration is read-only without losing the space or displaying a damaged-data claim",()=>{
  const workspace=snapshot("A");workspace.connections={revision:0,defaultConnectionId:null,connections:[],readOnly:true,migrationPending:true,recovered:false};
  const html=render("WorkspaceConnections",{model:{},workspace});assert.match(html,/連線升級待確認/);assert.match(html,/歷史記錄與其他空間功能可繼續使用/);

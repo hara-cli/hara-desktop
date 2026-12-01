@@ -5,6 +5,8 @@ import { ToggleSwitch } from "./ToggleSwitch";
 import { WorkspaceConnectionForm } from "./WorkspaceRuntimeSettings";
 import type { LegacyConnectionPreview, WorkspaceDevModel, WorkspaceDevSnapshot, WorkspaceFeatureView, WorkspaceModelConnection, WorkspacePreferenceView } from "./workspace-dev-state";
 import { bindThemePreference, loadThemePreference, saveThemePreference, type ThemePreference } from "./theme";
+import { connectionProbeKey, connectionProbeScope } from "./workspace-connection-probe";
+import { WorkspaceConnectionProbe } from "./WorkspaceConnectionProbe";
 import { useWorkspaceLocale } from "./workspace-shell-hooks";
 import { settingsTranslator } from "./settings-device-copy";
 import { settingsStateText } from "./workspace-settings-copy";
@@ -84,7 +86,7 @@ export function WorkspaceAppearanceAdvanced({ theme, locale, liveTrace = false }
   </SettingsAdvanced>;
 }
 export function WorkspaceConnections({ model, workspace, onDirty }: { model: WorkspaceDevModel; workspace: WorkspaceDevSnapshot; onDirty?: (value: boolean) => void }) {
-  const { t: baseT } = useWorkspaceLocale(); const t = settingsTranslator(baseT);
+  const { locale, t: baseT } = useWorkspaceLocale(); const t = settingsTranslator(baseT);
   const [editing, setEditing] = useState<WorkspaceModelConnection | null>(null), [adding, setAdding] = useState(false);
   const [legacy, setLegacy] = useState<LegacyConnectionPreview[]>([]), [confirmImport, setConfirmImport] = useState<LegacyConnectionPreview | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<WorkspaceModelConnection | null>(null), [notice, setNotice] = useState<"" | Key>("");
@@ -129,6 +131,7 @@ export function WorkspaceConnections({ model, workspace, onDirty }: { model: Wor
     <SettingsActionResult text={result} error={notice === "ws.connections.unknown"} neutral={keySavedNotice} />
     {active.map(connection => {
       const keyIssue = connectionKeyIssue(connection);
+      const probe = model.supportsConnectionProbe?.() ? connectionProbeScope(workspace, connection.id) : null;
       return <div className="wsd-connection wsd-connection-row" key={connection.id}>
         <div className="wsd-connection-main">
           <strong>{connection.label}{connection.id === currentId ? <span className="wsd-pill">{t(migrationPending || keyIssue === "missing" ? "ws.connections.originalPending" : "ws.connections.current")}</span> : null}</strong>
@@ -139,6 +142,7 @@ export function WorkspaceConnections({ model, workspace, onDirty }: { model: Wor
           {keyIssue === "missing" && connection.id !== currentId && !migrationPending
             ? <button disabled={pending || readOnly} onClick={() => edit(connection)}>{t("ws.connections.addKey")}</button> : null}
           <button disabled={pending || readOnly || connection.id === workspace.connections.defaultConnectionId} onClick={() => void perform(() => model.changeConnection(connection.id))}>{t("ws.connections.setCurrent")}</button>
+          {probe ? <WorkspaceConnectionProbe key={connectionProbeKey(probe)} model={model} scope={probe} label={connection.label} locale={locale} disabled={pending} /> : null}
           <SettingsRowMenu label={connection.label} disabled={pending || readOnly} items={[{ id: "edit", label: t("ws.connections.edit"), onSelect: () => edit(connection) },
             { id: "delete", label: t("ws.connections.deleteMenu"), danger: true, onSelect: () => { setNotice(""); setConfirmDelete(connection); } }]} />
         </div>

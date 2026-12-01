@@ -1,5 +1,7 @@
 import { workspaceQuestionDetails, type WorkspaceQuestionDecision } from "./workspace-question-details.ts";
 import { DEFAULT_RUNTIME_PLATFORM, type WorkspaceRuntimePlatform } from "./runtime-platform.ts";
+import { CONNECTION_PROBE_CAPABILITY, connectionProbeScope, connectionProbeKey, readConnectionProbe,
+  type ConnectionProbeScope, type ConnectionProbeResult } from "./workspace-connection-probe.ts";
 import { workspaceErrorState } from "./core-i18n.ts";
 import { workspaceMediaMimeAllowed } from "./workspace-media.ts";
 import type { WorkspaceMedia, WorkspaceMediaDescription } from "./workspace-media";
@@ -134,7 +136,7 @@ export interface RuntimeApprovalCard { id: string; runtimeId: string; label: str
 export interface WorkspaceRuntimeModels { source?: "live" | "documented"; sourceURL?: string; sourceUrl?: string; runtimeId: string; revision: number; selectedModelId: string | null; selectedEffort?: string | null;
   models: { id: string; label: string; description?: string; recommended?: boolean; supportedReasoningEfforts?: string[]; defaultReasoningEffort?: string }[] }
 export interface WorkspaceConnectionModels extends Omit<WorkspaceRuntimeModels, "runtimeId"> { connectionId: string; source: "live" | "documented" }
-export interface WorkspaceModelConnection { id: string; label: string; status: string; defaultModel: string; defaultReasoning?: string | null; provider?: "openai" | "anthropic"; baseURL?: string; keySaved?: boolean; keyState?: "saved" | "invalid" | "pending"; credentialRequired?: boolean; cleanupPending?: boolean }
+export interface WorkspaceModelConnection { id: string; label: string; status: string; defaultModel: string; defaultReasoning?: string | null; provider?: "openai" | "anthropic"; baseURL?: string; keySaved?: boolean; keyState?: "saved" | "invalid" | "pending"; credentialRequired?: boolean; cleanupPending?: boolean; revision?: number; credentialGeneration?: string }
 export interface LegacyConnectionPreview { id: string; label: string; provider: "openai" | "anthropic"; baseURL: string; defaultModel: string; keySaved: boolean; source: string }
 /** Per-workspace G1 record (`workspace.defaultRuntime.get/set`, Core reply 2026-11-13). Read-only is decided by the Host. */
 export interface WorkspaceDefaultRuntimeView { schemaVersion: 1; workspaceId: string; defaultRuntimeId: string | null; revision: number; readOnly: boolean; recovered: boolean }
@@ -250,6 +252,7 @@ export class WorkspaceDevModel {
   /** Per-agent suppress of the Soft Dark resume card after clear / new chat / explicit dismiss. */
   private readonly dismissedRecovery = new Map<string, string>();
   private readonly pending = new Map<string, PendingMessage>();
+  private readonly probingConnections = new Set<string>();
   private readonly nativeResets = new Map<string, { requestId: string; state: "sending" | "unknown" }>();
   private readonly questionPauses = new Set<string>();
   private readonly asyncAnswers = new Set<string>();
@@ -633,6 +636,32 @@ export class WorkspaceDevModel {
     await this.workspaceRequest(remove ? "workspace.connection.delete" : "workspace.connection.select", {
       connectionId, expectedRevision: this.view.workspace!.connections.revision, ...(remove ? { approved: true } : {}) });
     await this.refresh();
+  }
+  supportsConnectionProbe(): boolean { return this.rpc.supportsCapability?.(CONNECTION_PROBE_CAPABILITY) === true; }
+  async probeConnection(scope: ConnectionProbeScope): Promise<ConnectionProbeResult> {
+    const { view } = this;
+    const probeKey = connectionProbeKey(scope);
+    const isCurrent = () => {
+      const current = connectionProbeScope(this.view.workspace, scope.connectionId);
+      return current !== null && connectionProbeKey(current) === probeKey;
+    };
+    const runningKey = JSON.stringify([scope.workspaceId, scope.connectionId]);
+    if (!this.supportsConnectionProbe() || view.loading || !isCurrent() || this.probingConnections.has(runningKey))
+      throw new WorkspaceViewError("ws.notice.invalidView");
+    this.probingConnections.add(runningKey);
+    try {
+      const value = await this.workspaceRequest<unknown>("workspace.connection.probe", {
+        connectionId: scope.connectionId, expectedRevision: scope.revision, expectedConnectionRevision: scope.connectionRevision,
+        expectedCredentialGeneration: scope.credentialGeneration, approved: true,
+      });
+      if (!this.supportsConnectionProbe() || this.view.loading || !isCurrent())
+        throw new WorkspaceViewError("ws.notice.scopeChanged");
+      const receipt = readConnectionProbe(value, scope);
+      if (!receipt) throw new WorkspaceViewError("ws.notice.invalidView");
+      return receipt;
+    } finally {
+      this.probingConnections.delete(runningKey);
+    }
   }
   async listConnectionModels(agentId: string, connectionId: string): Promise<WorkspaceConnectionModels> {
     if (!this.supportsConnectionModels()) throw new WorkspaceViewError("ws.connectionModels.upgrade");
