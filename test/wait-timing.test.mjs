@@ -67,11 +67,11 @@ test("Desk parser accepts optional closed additions but rejects paths, secrets a
 });
 function modelFixture(){
  let snapshot={workspaceId:ids.workspaceId,resourceGeneration:ids.resourceGeneration,selectedAgentId:ids.agentId,label:"Fixture",syntheticOnly:true,agents:[{agentId:ids.agentId,kind:"main",state:"active",identity:{displayName:"Hara"},runtime:{id:"pi",label:"Pi",available:true}}],connections:{revision:1,defaultConnectionId:"fixture",connections:[]},approvals:[],conversation:c({state:"idle",runId:null,history:[]})};
- const calls=[];let snapshotGate=null;
+ const calls=[];let snapshotGate=null;let sendError=null;
  const rpc={supportsCapability:()=>true,async request(method,params){calls.push({method,params});if(method==="workspace.list")return{revision:1,syntheticOnly:true,activeWorkspaceId:ids.workspaceId,workspaces:[{workspaceId:ids.workspaceId,label:"Fixture",active:true,role:"OWNER"}]};
- if(method==="workspace.session.send"){snapshot={...snapshot,conversation:c({runtimeStages:[report()],messageTimings:[timing()]})};return{runId:ids.runId};}
+ if(method==="workspace.session.send"){if(sendError)throw sendError;snapshot={...snapshot,conversation:c({runtimeStages:[report()],messageTimings:[timing()]})};return{runId:ids.runId};}
  if(method==="workspace.snapshot"&&snapshotGate)return snapshotGate();return structuredClone(snapshot);}};
- const model=new WorkspaceDevModel(rpc,()=>uuid(9));return{model,calls,set:value=>{snapshot=value;},get:()=>snapshot,gate:value=>{snapshotGate=value;},ready:()=>model.selectWorkspace(ids.workspaceId)};
+ const model=new WorkspaceDevModel(rpc,()=>uuid(9));return{model,calls,set:value=>{snapshot=value;},get:()=>snapshot,gate:value=>{snapshotGate=value;},failSend:error=>{sendError=error;},ready:()=>model.selectWorkspace(ids.workspaceId)};
 }
 test("local send observes an accepted scope without creating clock-driven RPC or replay",async()=>{
  const f=modelFixture();await f.ready();f.model.setDraft("fixture");await f.model.send();const before=f.calls.length;
@@ -262,4 +262,35 @@ test("current scheduled runs remain cancellable and show their own failure with 
  await f.model.refresh();
  assert.equal(f.model.getWaitTimingSnapshot().attemptId, ids.attemptId);
  assert.match(render(), /data-wait-failure="billing"/, "stage reports are optional even for a known attempt");
+});
+
+test("an unknown send leaves one Stop for a confirmed scheduled run and a separate receipt check", async t => {
+ t.mock.method(React, "useSyncExternalStore", (_subscribe, getSnapshot) => getSnapshot());
+ const f = modelFixture();
+ const labels = makeT("en");
+ const render = () => renderToStaticMarkup(React.createElement(module.exports.WorkspaceWaiting, {
+  model: f.model, t: labels, name: "Colleague", runtime: "Pi", disabled: false, onSettings() {},
+ }));
+ await f.ready();
+ f.model.setDraft("fixture");
+ f.failSend(new Error("Fixture acknowledgement lost"));
+ await f.model.send();
+ assert.equal(f.model.getSnapshot().pendingUnknown, true);
+ assert.doesNotMatch(render(), /wsd-wait-stop/);
+
+ const scheduled = uuid(87);
+ f.set({...f.get(), conversation: c({runId: scheduled, revision: 5, runtimeStages: []})});
+ await f.model.refresh();
+ assert.equal(f.model.getSnapshot().pendingUnknown, true);
+ const html = render();
+ assert.match(html, /data-wait-phase="unknown"/);
+ assert.ok(html.includes(labels("ws.wait.action.verify")));
+ assert.equal((html.match(/wsd-wait-stop/g) ?? []).length, 1);
+ assert.doesNotMatch(html, /wsd-wait-stop"[^>]*disabled=""/);
+ await f.model.cancel();
+ assert.deepEqual(f.calls.filter(call => call.method === "workspace.session.cancel").map(call => call.params), [{
+  workspaceId: ids.workspaceId, expectedGeneration: ids.resourceGeneration, agentId: ids.agentId, runId: scheduled,
+ }]);
+ assert.equal(f.calls.filter(call => call.method === "workspace.session.send").length, 1);
+ assert.equal(f.model.getSnapshot().pendingUnknown, true);
 });

@@ -67,7 +67,7 @@ export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings
   useEffect(() => { if (newSession) dialog.current?.showModal(); else dialog.current?.close(); }, [newSession]);
   if (!w || !derived) return null;
   const busy = ["running", "draining"].includes(w.conversation.state);
-  const canStop = !disabled && !view.loading && !view.pendingUnknown && w.conversation.state === "running"
+  const canStop = !disabled && !view.loading && w.conversation.state === "running"
     && Boolean(w.conversation.runId);
   const canNew = model.supportsNativeSessions() && Boolean(w.conversation.nativeSession);
   const act = (action: TimingAction) => { if (disabled) return; if (action === "stop") { if (canStop) void model.cancel(); }
@@ -97,8 +97,8 @@ export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings
     </div> : derived.visible || busy ? <div className="wsd-wait" data-wait-phase={derived.phase}>
       <div className="wsd-wait-line">{mascot ? <HaraMascot state={mascotStateForWaitPhase(derived.phase)} variant="face" size={24} decorative /> : <span className="wsd-wait-dot" aria-hidden="true" />}<span role="status">{name} · {phaseText}</span>
         {local && derived.showSeconds ? <WaitElapsed local={local} now={model.waitClock.now} frozen={derived.phase === "finalizing" ? local.repliedElapsedMs : null} label={t("ws.wait.elapsed")} /> : null}
-        {derived.phase === "unknown" ? <button type="button" className="hs-btn sec" disabled={disabled} onClick={() => act("verify")}>{t("ws.wait.action.verify")}</button>
-          : busy ? <button type="button" className={"hs-btn sec wsd-wait-stop" + (["silent", "no_first"].includes(derived.hint ?? "") ? " is-emphasized" : "")} onClick={() => act("stop")} disabled={!canStop}>{t("ws.wait.action.stop")}</button> : null}
+        {derived.phase === "unknown" ? <button type="button" className="hs-btn sec" disabled={disabled} onClick={() => act("verify")}>{t("ws.wait.action.verify")}</button> : null}
+        {busy ? <button type="button" className={"hs-btn sec wsd-wait-stop" + (["silent", "no_first"].includes(derived.hint ?? "") ? " is-emphasized" : "")} onClick={() => act("stop")} disabled={!canStop}>{t("ws.wait.action.stop")}</button> : null}
       </div>
       {derived.activity && !folderWaiting ? <div className={"wsd-wait-tool" + (derived.activity.endRecorded ? " is-finished" : "")} key={`${report?.attemptId}:${derived.activity.seq}`}>
         {derived.activity.endRecorded ? t("ws.wait.tool.done", { name: friendlyTool(derived.activity.toolName, t) }) : friendlyTool(derived.activity.toolName, t)}{derived.activity.targetLabel ? <> · <bdi>{derived.activity.targetLabel}</bdi></> : null} · {t("ws.wait.tool.call", { n: derived.activity.call ?? derived.toolCount })}</div> : null}
