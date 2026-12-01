@@ -46,14 +46,23 @@ test("pending connection migration is read-only without losing the space or disp
  assert.match(html,/我已確認系統憑據儲存，重試升級/);assert.match(html,/<button disabled="">新增連接<\/button>/);assert.doesNotMatch(html,/type="password"|資料損壞|設定為唯讀（較新版本/);
  const source=read("src/WorkspaceSettingsPanels.tsx");assert.match(source,/model\.workspaceRequest\("workspace\.connection\.migration\.retry", \{ expectedRevision: workspace\.connections\.revision, approved: true \}\)/);
 });
-test("invalid and pending credential statuses use the same fixed-length mask without key fragments",()=>{
- for(const keyState of ["invalid","pending"]){const workspace=snapshot("A");workspace.connections.connections[0].keyState=keyState;workspace.connections.connections[0].keySaved=keyState!=="pending";
-  const html=render("WorkspaceConnections",{model:{},workspace});assert.equal(html.includes("••••••••••••"),true);assert.equal(html.includes(keyState==="invalid"?"Key 已失效，請更新":"待授權"),true);assert.equal(/last.?4|尾号|prefix/i.test(html),false);}
+test("invalid credentials stay masked while missing keys show that none was added",()=>{
+ for(const keyState of ["invalid","pending"]){
+  const workspace=snapshot("A"),connection=workspace.connections.connections[0];
+  connection.keyState=keyState;connection.keySaved=keyState!=="pending";
+  const html=render("WorkspaceConnections",{model:{},workspace});
+  if(keyState==="invalid"){
+   assert.match(html,/••••••••••••/);assert.match(html,/Key 已失效，請更新/);
+  }else{
+   assert.doesNotMatch(html,/••••••••••••/);assert.match(html,/尚未新增 Key/);
+  }
+  assert.doesNotMatch(html,/last.?4|尾号|prefix/i);
+ }
 });
 test("a keyless legacy preview is editable but cannot pretend a saved credential or keep a blank key",()=>{
  const workspace=snapshot("A"),connection=workspace.connections.connections[0];connection.keySaved=false;connection.credentialRequired=true;connection.keyState="pending";
  workspace.connections.activeConnectionId=connection.id;workspace.connections.defaultConnectionId=null;
- const html=render("WorkspaceConnections",{model:{},workspace});assert.match(html,/原預設 · 待授權/);assert.match(html,/請編輯新增 Key/);assert.doesNotMatch(html,/已存入鑰匙圈|連線升級待確認/);
+ const html=render("WorkspaceConnections",{model:{},workspace});assert.match(html,/原預設 · 待授權/);assert.match(html,/尚未新增 Key/);assert.doesNotMatch(html,/已存入鑰匙圈|連線升級待確認|••••••••••••/);
  const form=render("WorkspaceConnectionForm",{model:{},existing:connection});assert.match(form,/type="password"[^>]*required/);assert.doesNotMatch(form,/API Key（留空不修改）/);
 });
 test("unavailable connections and backup-only recovery retain distinct non-destructive notices",()=>{
