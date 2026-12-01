@@ -17,13 +17,19 @@ const member = <T extends string>(values: readonly T[], value: unknown): value i
 
 function explanation(value: unknown): string | undefined {
   if (typeof value !== "string" || !value.trim() || value.length > 1200
-    || /[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]|(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-)\S{8,}|(?:token|api.?key|password|secret)\s*[:=]|bearer\s+\S{8,}|https?:\/\/\S*\?/iu.test(value)) return undefined;
+    || /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]|\p{Default_Ignorable_Code_Point}|(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-)\S{8,}|(?:token|api.?key|password|secret)\s*[:=]|bearer\s+\S{8,}|https?:\/\/\S*\?/iu.test(value)
+    // Reject POSIX, drive, UNC, home-relative and file-URI paths in the explanatory copy.
+    || /(?:^|[^\w./\\:-])(?:[a-z]:[\\/]|~[\w.-]*\/|[\\/]+)(?=[^\s/\\])|:(?:\/(?!\/)|\\)(?=\S)|\bfile:[\\/]/iu.test(value)) return undefined;
   return value.trim();
 }
 
 export function workspaceQuestionDetails(raw: unknown) {
   const value = row(raw);
   const rawFailures = Array.isArray(value?.failures) ? value.failures : [];
+  const outcomeUnknown = rawFailures.some(rawFailure => {
+    const failure = row(rawFailure);
+    return failure?.outcome === "unknown" || failure?.cause === "unknown_outcome";
+  });
   const failures = rawFailures.slice(0, 2).flatMap(rawFailure => {
     const item = row(rawFailure);
     const action = item?.action;
@@ -39,14 +45,13 @@ export function workspaceQuestionDetails(raw: unknown) {
   const rawChoices = value?.choices;
   const choices: { action: ToolRecoveryAction; recommended: boolean }[] = [];
   if (failures.length && rawFailures.length === failures.length && Array.isArray(rawChoices) && rawChoices.length <= TOOL_RECOVERY_ACTIONS.length) {
-    const unknown = failures.some(failure => failure.outcome === "unknown");
     const retryable = failures.every(failure => failure.retryable && failure.attempts !== null && failure.attempts < 3);
     for (const candidate of rawChoices) {
       const choice = row(candidate);
       const action = choice?.action;
       if (!member(TOOL_RECOVERY_ACTIONS, action) || choices.some(existing => existing.action === action)
-        || unknown && !["check_outcome", "skip_step", "stop"].includes(action)
-        || !unknown && action === "check_outcome"
+        || outcomeUnknown && !["check_outcome", "skip_step", "stop"].includes(action)
+        || !outcomeUnknown && action === "check_outcome"
         || action === "retry" && (!retryable || failures.length !== 1)
         || action === "retry_all" && (!retryable || failures.length < 2)) continue;
       choices.push({ action, recommended: choice?.recommended === true });
@@ -60,6 +65,6 @@ export function workspaceQuestionDetails(raw: unknown) {
   // A heading may only repeat a target from the admitted audit rows.
   const auditLabel = failures.length === 1 ? failures[0].target ?? failures[0].tool : undefined;
   const headingTarget = auditLabel === value?.headingTarget ? auditLabel : undefined;
-  return { failures, choices, checked, headingTarget, why: explanation(value?.why), missing: explanation(value?.missing),
+  return { failures, choices, checked, headingTarget, outcomeUnknown, why: explanation(value?.why), missing: explanation(value?.missing),
     canContinueWithAssumption: value?.canContinueWithAssumption === true && (value.reason === "explicit" || value.reason === "lookup_ambiguous") };
 }

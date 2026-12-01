@@ -170,6 +170,31 @@ test("connection repair cards also expose start-new-chat dismiss without auto-re
   assert.equal(html.includes(t("ws.resume.action")), false);
 });
 
+test("unknown tool results hide generic continue while preserving explicit recovery actions", () => {
+  const conversation = { state: "blocked", taskState: "interrupted", runId: "run-1", history: [{ role: "user", content: "Start the task" }] };
+  const failure = { action: "exec", outcome: "unknown", cause: "unknown_outcome" };
+  const recoveryQuestion = { id: "question-1", reason: "tool_problem", canContinue: true };
+  for (const locale of ["en", "zh-Hans", "zh-Hant"]) {
+    const t = makeT(locale);
+    const props = { t, disabled: false, onContinue() {}, onRepair() {}, onAnswerRecovery() {}, onDismiss() {} };
+    const renderRecovery = (details, actions = {}) => render(h(WorkspaceTaskRecovery, { ...props, ...actions,
+      conversation: { ...conversation, recoveryQuestion: { ...recoveryQuestion, ...details } } }));
+    for (const rawFailures of [[failure], [{ outcome: "unknown" }]]) {
+      const html = renderRecovery({ failures: rawFailures });
+      assert.ok(html.includes(t("ws.question.outcome.unknown")));
+      assert.ok(html.includes(t("ws.resume.answerQuestion")));
+      assert.ok(html.includes(t("ws.resume.dismiss")));
+      assert.ok(!html.includes(t("ws.resume.action")));
+    }
+    const html = renderRecovery({ failures: [failure], choices: [{ action: "retry" }, { action: "check_outcome" }, { action: "skip_step" }, { action: "stop" }] }, { onDecide() {} });
+    for (const action of ["check_outcome", "skip_step", "stop"]) assert.ok(html.includes(t("ws.question.recover." + action)));
+    assert.ok(!html.includes(t("ws.question.recover.retry")));
+    assert.ok(!html.includes(t("ws.resume.action")));
+    const known = renderRecovery({ failures: [{ action: "read", outcome: "failed", cause: "transient" }] });
+    assert.ok(known.includes(t("ws.resume.action")));
+  }
+});
+
 test("native turn failures expose localized causes, explicit Retry and only relevant secondary actions", () => {
   for (const locale of ["en", "zh-Hans", "zh-Hant"]) for (const kind of ["project_not_trusted", "runtime_auth_required", "command_failed", "spawn_failed", "timeout", "runtime_unavailable"]) {
     const t = makeT(locale), code = kind === "runtime_unavailable" ? "command_not_found" : kind;

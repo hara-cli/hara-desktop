@@ -71,17 +71,19 @@ export function WorkspaceTaskRecovery({ conversation, t, disabled, continueDisab
   if (!workspaceRecoveryPromptVisible(conversation, dismissedIdentity)) return null;
   const retainedQuestion = conversation.recoveryQuestion;
   const retainedDetails = workspaceQuestionDetails(retainedQuestion);
-  if (retainedQuestion && (retainedQuestion.canContinue !== true || retainedDetails.failures.length > 0)) {
-    const structured = retainedQuestion.reason === "tool_problem" && retainedDetails.failures.length > 0;
+  const toolFailure = retainedDetails.failures.length > 0 || retainedDetails.outcomeUnknown;
+  if (retainedQuestion && (retainedQuestion.canContinue !== true || toolFailure)) {
+    const structured = retainedQuestion.reason === "tool_problem" && toolFailure;
     return <section className="wsd-resume" aria-labelledby="workspace-recovery-title" data-recovery="question" data-pill-target={structured ? "blocked" : "question"}>
       <strong id="workspace-recovery-title">{structured ? t(retainedDetails.headingTarget ? "ws.question.failureFor" : "ws.question.failureHeading", { name: retainedDetails.headingTarget ?? "" }) : t("ws.resume.questionTitle")}</strong>
       <p>{t(`ws.question.template.${retainedQuestion.reason}`)}</p>
       {structured ? <WorkspaceToolFailureDetails details={retainedDetails} t={t} /> : null}
+      {retainedDetails.outcomeUnknown && !retainedDetails.failures.length ? <p role="status">{t("ws.question.outcome.unknown")}</p> : null}
       {structured && onDecide && retainedDetails.choices.length > 0 ? <WorkspaceToolRecoveryOptions details={retainedDetails} t={t}
         disabled={disabled || continueDisabled || conversation.resumeAdmission?.allowed === false || Boolean(connectionRecoveryReason(conversation))}
         choose={action => onDecide(retainedQuestion.id, { kind: "tool_problem", action })} /> : null}
       <div className="wsd-resume-actions">
-        {structured && retainedQuestion.canContinue && !retainedDetails.choices.length ? <button type="button" className="hs-btn sec"
+        {structured && retainedQuestion.canContinue && !retainedDetails.outcomeUnknown && !retainedDetails.choices.length ? <button type="button" className="hs-btn sec"
           disabled={disabled || continueDisabled || conversation.resumeAdmission?.allowed === false || Boolean(connectionRecoveryReason(conversation))}
           onClick={onContinue}>{t("ws.resume.action")}</button> : null}
         {retainedQuestion.reason === "tool_problem" && onAnswerRecovery ? <button type="button" className="hs-btn pri"

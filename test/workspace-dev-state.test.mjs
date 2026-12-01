@@ -680,6 +680,22 @@ test("noncontinuable recovery never silently continues and a deliberate answer u
   assert.equal(f.calls.find(row => row.method === "workspace.session.answer")?.params.questionId, "retained-question");
 });
 
+test("an unknown retained result blocks the Continue action and command without losing the draft", async () => {
+  const f = fixture(false, [chatRecoveryCapability, "workspace.user-interaction.v1"]);
+  f.handlers["workspace.snapshot"] = () => ({ ...snapshot(), conversation: { ...retainedProblem,
+    recoveryQuestion: { ...retainedProblem.recoveryQuestion, canContinue: true,
+      failures: [{ action: "exec", cause: "unknown_outcome", outcome: "unknown" }] } } });
+  await f.ready();
+  await f.model.refresh();
+  f.model.setDraft("/continue");
+  await f.model.send(true);
+  await f.model.send();
+  assert.ok(!f.calls.some(row => row.method.startsWith("workspace.session.")));
+  assert.equal(f.model.getSnapshot().draft, "/continue");
+  await f.model.answer("retained-question", "Verify whether the change took effect.");
+  assert.equal(f.calls.find(row => row.method === "workspace.session.answer")?.params.questionId, "retained-question");
+});
+
 test("old Core never receives the fresh-task payload flag", async () => {
   const f = fixture();
   await f.ready();

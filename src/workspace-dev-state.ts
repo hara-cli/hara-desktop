@@ -1208,7 +1208,7 @@ export class WorkspaceDevModel {
     const message = answer ? answer.message.trim() : resume ? "/continue" : this.view.draft.trim(); if (!message) return;
     if (answer && message === "/continue") { this.update({ error: "ws.question.answerRequired" }); return; }
     resume ||= (!fresh && message === "/continue") || Boolean(answer);
-    if (resume && !answer && recovery?.canContinue === false) {
+    if (resume && !answer && recovery && (recovery.canContinue === false || workspaceQuestionDetails(recovery).outcomeUnknown)) {
       this.update({ error: "ws.question.answerRequired" }); return;
     }
     if (resume && connectionRecoveryReason(workspace.conversation)) {

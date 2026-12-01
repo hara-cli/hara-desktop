@@ -101,8 +101,9 @@ export function WorkspaceUserQuestion({ conversation, t, disabled, supported, on
   const connection = connectionRecoveryReason(conversation);
   const blocked = disabled || !supported || finishing || Boolean(connection) || conversation.resumeAdmission?.allowed === false;
   const titleId = `question-${question.id}`;
-  const hasChoices = answerChoices(question.options).length > 0;
   const details = workspaceQuestionDetails(question);
+  const legacyOptions = question.reason === "tool_problem" && details.outcomeUnknown ? [] : question.options;
+  const hasChoices = answerChoices(legacyOptions).length > 0;
   const toolFailure = question.reason === "tool_problem" && details.failures.length > 0;
   const typedChoices = toolFailure && details.choices.length > 0 && onDecide;
   const assumption = assumptionDraft?.trim() ?? "";
@@ -118,7 +119,7 @@ export function WorkspaceUserQuestion({ conversation, t, disabled, supported, on
     {connection ? <><p role="alert">{t(`ws.resume.${connection}`)}</p><button type="button" className="hs-btn sec" onClick={onRepair} disabled={disabled}>{t("ws.resume.repairAction")}</button></> : null}
     {typedChoices
       ? <WorkspaceToolRecoveryOptions details={details} t={t} disabled={blocked} choose={action => typedChoices(question.id, { kind: "tool_problem", action })} />
-      : <WorkspaceQuestionOptions id={question.id} options={question.options} reason={question.reason} t={t} disabled={blocked} onAnswer={onAnswer} onTypeAnswer={onTypeAnswer} />}
+      : <WorkspaceQuestionOptions id={question.id} options={legacyOptions} reason={question.reason} t={t} disabled={blocked} onAnswer={onAnswer} onTypeAnswer={onTypeAnswer} />}
     {details.canContinueWithAssumption && onDecide ? <div className="wsd-ask-options">
       <button type="button" className="hs-btn sec" disabled={blocked || !assumption || assumption.length > 500 || assumption === "/continue"}
         onClick={() => onDecide(question.id, { kind: "continue_with_assumption", assumption })}>{t("ws.question.assume")}</button>

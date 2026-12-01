@@ -74,6 +74,39 @@ test("ordinary clarification shows why, missing and verified sources in the curr
   assert.doesNotMatch(html, /<input|<textarea/u);
 });
 
+test("question explanations drop local paths and invisible characters on each field independently", () => {
+  const safe = "Two options: Staging/Production. See https://example.org/guide.";
+  for (const unsafe of [
+    "Open /Users/PRIVATE_FILE", "查看/Volumes/PRIVATE_FILE", "Location:/tmp/PRIVATE_FILE",
+    "Use C:\\PRIVATE_FILE", "Use \\\\server\\PRIVATE_FILE", "Use ~/PRIVATE_FILE",
+    "Near file:///PRIVATE_FILE", "Hidden\u200btext", "Hidden\u2060text", "Hidden\u034ftext",
+  ]) {
+    const withWhy = workspaceQuestionDetails({ why: unsafe, missing: safe });
+    const withMissing = workspaceQuestionDetails({ why: safe, missing: unsafe });
+    assert.equal(withWhy.why, undefined, JSON.stringify(unsafe));
+    assert.equal(withWhy.missing, safe);
+    assert.equal(withMissing.why, safe);
+    assert.equal(withMissing.missing, undefined, JSON.stringify(unsafe));
+  }
+  const html = renderToStaticMarkup(h(WorkspaceUserQuestion, {
+    t, conversation: { ...conversation, pendingQuestion: { ...question, reason: "explicit",
+      why: "Open /Users/PRIVATE_FILE", missing: "A target environment" } }, disabled: false, supported: true,
+    onAnswer() {}, onRepair() {},
+  }));
+  assert.doesNotMatch(html, /PRIVATE_FILE/u);
+  assert.match(html, /A target environment/u);
+});
+
+test("pending unknown tool outcomes do not show untyped continuation choices", () => {
+  const pendingQuestion = { ...question, options: ["Continue"], choices: [],
+    failures: [{ action: "exec", outcome: "unknown", cause: "unknown_outcome" }] };
+  const html = renderToStaticMarkup(h(WorkspaceUserQuestion, {
+    t, conversation: { ...conversation, pendingQuestion }, disabled: false, supported: true, onAnswer() {}, onRepair() {}, onPause() {},
+  }));
+  assert.doesNotMatch(html, /<button[^>]*>Continue<\/button>/u);
+  assert.match(html, /data-question-action="pause"/u);
+});
+
 function rpcFixture({ supported = true, unknown = false, pendingQuestion = question } = {}) {
   const calls = [];
   let requestId = 0;
