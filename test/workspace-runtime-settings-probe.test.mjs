@@ -16,9 +16,10 @@ const settingsChrome = { exports: {} };
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const source = readFileSync(new URL("../src/WorkspaceRuntimeSettings.tsx", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } });
-function mount(locale, initialState, foundPath = false) {
+function mount(locale, initialState, foundPath = false, connectionForm) {
   const slots = [], effects = [], calls = []; let cursor = 0, dirty = false, tree;
   const hooks = {
+    useId() { return `fixture-${cursor++}`; },
     useRef(value) { const index = cursor++; return slots[index] ??= { current: value }; },
     useState(initial) {
       const index = cursor++; if (!(index in slots)) slots[index] = typeof initial === "function" ? initial() : initial;
@@ -33,7 +34,7 @@ function mount(locale, initialState, foundPath = false) {
     },
   };
   const exports = {}, t = makeT(locale);
-  new Function("require", "exports", outputText)(name => ["./SettingsActionDialog", "./SettingsConnectionModelField", "./settings-device-copy"].includes(name) ? sharedSettingsUi(name) : name === "react" ? { ...React, ...hooks }
+  new Function("require", "exports", outputText)(name => ["./SettingsActionDialog", "./SettingsConnectionModelField", "./WorkspaceConnectionProbe", "./settings-device-copy", "./workspace-connection-probe"].includes(name) ? sharedSettingsUi(name) : name === "react" ? { ...React, ...hooks }
     : name === "./SettingsChrome" ? settingsChrome.exports
     : name === "./runtime-expansion" ? expansion : name === "./WorkspaceRuntimeProxy" ? { WorkspaceRuntimeProxy: () => null }
     : name === "./workspace-shell-hooks" ? { useWorkspaceLocale: () => ({ t, locale }) }
@@ -45,11 +46,12 @@ function mount(locale, initialState, foundPath = false) {
   let workspace = { workspaceId: "fixture", resourceGeneration: "generation-one", runtimes: { options: [row(initialState)], operations: [] } };
   function render(state) {
     if (state) workspace = { ...workspace, runtimes: { ...workspace.runtimes, options: [row(state)] } };
-    cursor = 0; dirty = false; tree = exports.default({ model, workspace });
+    cursor = 0; dirty = false;
+    tree = connectionForm ? exports.WorkspaceConnectionForm(connectionForm) : exports.default({ model, workspace });
     effects.splice(0).forEach(effect => effect()); return renderToStaticMarkup(tree);
   }
   async function flush() { for (let i = 0; i < 3; i++) { await tick(); if (dirty) render(); } return renderToStaticMarkup(tree); }
-  render(); return { render, flush, calls, t, dispose() { slots.forEach(value => value?.cleanup?.()); } };
+  render(); return { render, flush, calls, t, element: () => tree, dispose() { slots.forEach(value => value?.cleanup?.()); } };
 }
 
 for (const locale of ["en", "zh-Hans", "zh-Hant"]) {
@@ -96,4 +98,48 @@ test("a known binary with a contradictory missing state stays visible as an inco
     assert.doesNotMatch(html, /wsd-runtime-missing/);
     assert.equal(html.includes(f.t("ws.runtimeExpansion.manualInstall")), false);
   } finally { f.dispose(); }
+});
+
+function formElements(node, type) {
+  if (!React.isValidElement(node)) return [];
+  const children = React.Children.toArray(node.props.children).flatMap(child => formElements(child, type));
+  return node.type === type ? [node, ...children] : children;
+}
+
+test("ordinary Enter saves without probing; only Save and check sends a probe", async () => {
+  for (const intent of ["default Enter", "no submitter", "explicit check"]) {
+    const calls = [];
+    const existing = { id: "fixture-connection", label: "Original", status: "active", provider: "openai",
+      baseURL: "https://example.invalid/v1", defaultModel: "fixture-model", keySaved: true, revision: 2, credentialGeneration: "fixture-generation" };
+    const workspace = { workspaceId: "fixture", resourceGeneration: "generation-one", selectedAgentId: "agent", agents: [],
+      connections: { revision: 3, defaultConnectionId: existing.id, connections: [existing] } };
+    const scope = { workspaceId: workspace.workspaceId, resourceGeneration: workspace.resourceGeneration,
+      selectedAgentId: workspace.selectedAgentId, connectionId: existing.id, revision: 3, connectionRevision: 2,
+      credentialGeneration: existing.credentialGeneration };
+    const model = {
+      supportsConnectionProbe: () => true,
+      async editConnection(id, input) { calls.push(["edit",id,input.label]); return true; },
+      async saveConnectionForProbe(input, id) { calls.push(["save for probe",id,input.label]); return { probeScope: scope }; },
+      async probeConnection(target) { calls.push(["probe",target]); return { checkedAt: "2026-12-02T00:00:00Z", outcome: { kind: "available" } }; },
+    };
+    const fixture = mount("en", "detected", false, { model, existing, settingsModels: workspace });
+    try {
+      formElements(fixture.element(), "input")[0].props.onChange({ target: { value: "Edited" } });
+      await fixture.flush();
+      const form = fixture.element();
+      const buttons = formElements(form, "button").filter(button => button.props.type === "submit");
+      assert.deepEqual(buttons.map(button => [button.props.value, Boolean(button.props.disabled)]), [[undefined, false], ["check", false]]);
+      // A text field's implicit submit uses the form's first submit button.
+      const submitter = intent === "no submitter" ? null : {
+        getAttribute: name => name === "value" ? buttons[intent === "explicit check" ? 1 : 0].props.value ?? null : null,
+      };
+      let prevented = false;
+      form.props.onSubmit({ nativeEvent: { submitter }, preventDefault() { prevented = true; } });
+      await fixture.flush();
+      assert.equal(prevented, true);
+      assert.deepEqual(calls, intent === "explicit check"
+        ? [["save for probe", existing.id, "Edited"], ["probe", scope]]
+        : [["edit", existing.id, "Edited"]], intent);
+    } finally { fixture.dispose(); }
+  }
 });
