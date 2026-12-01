@@ -88,7 +88,7 @@ test("question explanations drop local paths and invisible characters on each fi
     "查閱／Users／PRIVATE_FILE", "Near Ｃ：＼PRIVATE_FILE", "Under $HOME/PRIVATE_FILE", "Under ${HOME}/PRIVATE_FILE",
     "Open vscode://file/PRIVATE_FILE", "Open vscode-remote://server/PRIVATE_FILE", "Open smb://server/PRIVATE_FILE",
     "Open %2fUsers%2FPRIVATE_FILE", "Open %255CPRIVATE_FILE", "Check ../PRIVATE_FILE", "Check ..\\PRIVATE_FILE",
-    "Use C:PRIVATE_FILE",
+    "Use C:/PRIVATE_FILE", "Hidden\uFE0Ftext", "Open 50%/50% and C:/PRIVATE_FILE ❤️",
   ]) {
     const withWhy = workspaceQuestionDetails({ why: unsafe, missing: safe });
     const withMissing = workspaceQuestionDetails({ why: safe, missing: unsafe });
@@ -104,6 +104,17 @@ test("question explanations drop local paths and invisible characters on each fi
   }));
   assert.doesNotMatch(html, /PRIVATE_FILE/u);
   assert.match(html, /A target environment/u);
+});
+
+test("question cards keep ordinary labels, percentages and emoji visible", () => {
+  for (const text of ["選項 A：本地，選項 B：云端", "Plan B:deploy", "50%/50%", "❤️"]) {
+    const pendingQuestion = { ...question, reason: "explicit", why: text, missing: text };
+    const html = renderToStaticMarkup(h(WorkspaceUserQuestion, {
+      t, conversation: { ...conversation, pendingQuestion }, disabled: false, supported: true,
+      onAnswer() {}, onRepair() {},
+    }));
+    assert.equal(html.split("<dd>" + text + "</dd>").length - 1, 2, text);
+  }
 });
 
 test("pending unknown tool outcomes do not show untyped continuation choices", () => {

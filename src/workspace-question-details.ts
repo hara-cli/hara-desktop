@@ -17,9 +17,10 @@ const member = <T extends string>(values: readonly T[], value: unknown): value i
 
 function hasLocalPath(value: string): boolean {
   // Normalize for detection only. Unicode word boundaries keep plain text like 测试/正式环境.
-  const normalized = value.normalize("NFKC");
+  const normalized = value.normalize("NFKC")
+    .replace(/(\d+%)\/(?=\d+%(?![\p{L}\p{N}_./\\%]))/gu, "$1 ");
   const encodedSeparator = /%(?:25)*(?:2f|5c)/i;
-  const rootedPath = /(?:^|[^\p{L}\p{N}_./\\:-])(?:[a-z]:[\\/]*|~[\w.-]*[\\/]|[\\/]+)(?=[^\s/\\])|:(?:\/(?!\/)|\\)(?=\S)/iu;
+  const rootedPath = /(?:^|[^\p{L}\p{N}_./\\:-])(?:[a-z]:[\\/]+|~[\w.-]*[\\/]|[\\/]+)(?=[^\s/\\])|:(?:\/(?!\/)|\\)(?=\S)/iu;
   const localReference = /\b(?:file|smb|vscode(?:-remote)?):[\\/]|\$(?:HOME\b|\{HOME\})|(?:^|[^\p{L}\p{N}_.])\.\.[\\/]/iu;
   const attachedPosixPath = /\p{Script=Han}\/(?:Users|Volumes|private|tmp|home|etc|var|opt|mnt|srv|root)\//iu;
   return encodedSeparator.test(normalized) || rootedPath.test(normalized)
@@ -27,9 +28,11 @@ function hasLocalPath(value: string): boolean {
 }
 
 function explanation(value: unknown): string | undefined {
-  if (typeof value !== "string" || !value.trim() || value.length > 1200
-    || /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]|\p{Default_Ignorable_Code_Point}|(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-)\S{8,}|(?:token|api.?key|password|secret)\s*[:=]|bearer\s+\S{8,}|https?:\/\/\S*\?/iu.test(value)
-    || hasLocalPath(value)) return undefined;
+  if (typeof value !== "string" || !value.trim() || value.length > 1200) return undefined;
+  // An emoji presentation selector is allowed only after an emoji base. Check the rest as before.
+  const inspected = value.replace(/(\p{Emoji})\uFE0F/gu, "$1");
+  if (/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]|\p{Default_Ignorable_Code_Point}|(?:sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-)\S{8,}|(?:token|api.?key|password|secret)\s*[:=]|bearer\s+\S{8,}|https?:\/\/\S*\?/iu.test(inspected)
+    || hasLocalPath(inspected)) return undefined;
   return value.trim();
 }
 
