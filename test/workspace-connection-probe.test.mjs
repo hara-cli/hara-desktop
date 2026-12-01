@@ -19,12 +19,14 @@ const snapshot = workspaceId => ({
 
 async function fixture(capability = true) {
   const calls = [];
+  const writes = {};
   const states = { A: snapshot("A"), B: snapshot("B") };
   let finish;
   const model = new WorkspaceDevModel({
     supportsCapability: name => capability && name === CONNECTION_PROBE_CAPABILITY,
     async request(method, params) {
       calls.push({method, params});
+      if (writes[method]) return writes[method](params);
       if (method === "workspace.list") return { revision: 1, activeWorkspaceId: "A", syntheticOnly: false, executionMode: "workspace",
         workspaces: ["A", "B"].map(workspaceId => ({ workspaceId, active: true })) };
       if (method === "workspace.connection.probe") return await new Promise(resolve => { finish = resolve; });
@@ -33,7 +35,7 @@ async function fixture(capability = true) {
   }, () => "fixture", false, "workspace");
   await model.selectWorkspace("A");
   calls.length = 0;
-  return { model, calls, states, scope: connectionProbeScope(model.getSnapshot().workspace, id), reply: value => finish(value) };
+  return { model, calls, states, writes, scope: connectionProbeScope(model.getSnapshot().workspace, id), reply: value => finish(value) };
 }
 
 test("manual probe binds the saved row and sends one approved RPC without selecting a connection", async () => {
@@ -107,4 +109,94 @@ test("only a matching receipt with a valid time and closed outcome reaches the r
     { kind: "timeout", httpStatus: null, retryable: true },
     { kind: "rate_limited", httpStatus: 429, retryable: true, retryAfterMs: 500 },
   ]) assert.deepEqual(readConnectionProbe({ ...available, outcome: {...outcome, detail: "private"} }, scope), { checkedAt, outcome });
+});
+
+const draft = { label: "Fixture", provider: "openai", baseURL: "https://example.invalid/v1", defaultModel: "model", apiKey: "synthetic-only" };
+const newId = "mc_00000000-0000-4000-8000-000000000008";
+const newGeneration = "gen_00000000-0000-4000-8000-000000000009";
+
+test("save and check uses the returned new ID even with identical labels and a different current row", async () => {
+  const { model, states, writes, calls, reply } = await fixture();
+  states.A.connections.defaultConnectionId = id;
+  writes["workspace.connection.add"] = () => {
+    states.A.connections.revision++;
+    states.A.connections.connections.push({ ...states.A.connections.connections[0], id: newId, revision: 1,
+      credentialGeneration: newGeneration });
+    return { configured: true, connectionId: newId };
+  };
+  const saved = await model.saveConnectionForProbe(draft);
+  assert.ok(saved?.probeScope);
+  assert.deepEqual(calls.map(call => call.method), ["workspace.connection.add", "workspace.snapshot"]);
+  const pending = model.probeConnection(saved.probeScope);
+  assert.deepEqual(calls.at(-1).params, { workspaceId: "A", expectedGeneration: "generation-A", connectionId: newId,
+    expectedRevision: 4, expectedConnectionRevision: 1, expectedCredentialGeneration: newGeneration, approved: true });
+  reply({ ...available, connectionId: newId, revision: 4, connectionRevision: 1, credentialGeneration: newGeneration,
+    outcome: { kind: "auth", httpStatus: 403, retryable: false } });
+  assert.equal((await pending).outcome.kind, "auth");
+  assert.equal(model.getSnapshot().workspace.connections.defaultConnectionId, id);
+  assert.ok(model.getSnapshot().workspace.connections.connections.some(row => row.id === newId));
+  assert.deepEqual(calls.map(call => call.method), ["workspace.connection.add", "workspace.snapshot", "workspace.connection.probe"]);
+});
+
+test("an ambiguous, missing or concurrently edited add receipt never creates a probe scope", async () => {
+  for (const [ack, revision, expected] of [[{ configured: true }, 1, {probeScope: null}],
+    [{ configured: false, connectionId: newId }, 1, null],
+    [{ configured: true, connectionId: id }, 1, {probeScope: null}],
+    [{ configured: true, connectionId: newId }, 2, {probeScope: null}]]) {
+    const { model, states, writes, calls } = await fixture();
+    writes["workspace.connection.add"] = () => {
+      states.A.connections.revision++;
+      states.A.connections.connections.push({ ...states.A.connections.connections[0], id: newId, revision,
+        credentialGeneration: newGeneration });
+      return ack;
+    };
+    assert.deepEqual(await model.saveConnectionForProbe(draft), expected);
+    assert.equal(calls.filter(call => call.method === "workspace.connection.probe").length, 0);
+  }
+});
+
+test("edit must read back the new row revision and credential generation", async () => {
+  for (const [changeKeyGeneration, apiKey, expected] of [[false, draft.apiKey, null], [true, draft.apiKey, newGeneration], [false, "", generation]]) {
+    const { model, states, writes, calls } = await fixture();
+    writes["workspace.connection.edit"] = () => {
+      const row = states.A.connections.connections[0];
+      states.A.connections.revision++;
+      row.revision++;
+      if (changeKeyGeneration) row.credentialGeneration = newGeneration;
+      return { edited: true };
+    };
+    const saved = await model.saveConnectionForProbe({...draft, apiKey}, id);
+    assert.equal(saved?.probeScope?.credentialGeneration ?? null, expected);
+    assert.deepEqual(calls.map(call => call.method), ["workspace.connection.edit", "workspace.snapshot"]);
+  }
+});
+
+test("ordinary saves and lost acknowledgements never start a check", async () => {
+  const { model, writes, calls } = await fixture();
+  writes["workspace.connection.add"] = () => ({ configured: true, connectionId: newId });
+  assert.equal(await model.configureConnection(draft), true);
+  writes["workspace.connection.add"] = () => { throw new Error("fixture acknowledgement lost"); };
+  assert.equal(await model.saveConnectionForProbe(draft), null);
+  assert.equal(calls.filter(call => call.method === "workspace.connection.probe").length, 0);
+  assert.equal(calls.filter(call => call.method === "workspace.connection.add").length, 2);
+});
+
+test("save and check reads a new snapshot after an earlier refresh completes", async () => {
+  const { model, states, writes, calls } = await fixture();
+  const stale = structuredClone(states.A);
+  let release;
+  writes["workspace.snapshot"] = () => new Promise(resolve => { release = () => resolve(stale); });
+  const earlier = model.refresh();
+  writes["workspace.connection.add"] = () => {
+    states.A.connections.revision++;
+    states.A.connections.connections.push({ ...states.A.connections.connections[0], id: newId, revision: 1,
+      credentialGeneration: newGeneration });
+    return { configured: true, connectionId: newId };
+  };
+  const pending = model.saveConnectionForProbe(draft);
+  delete writes["workspace.snapshot"];
+  release();
+  await earlier;
+  assert.equal((await pending)?.probeScope?.connectionId, newId);
+  assert.deepEqual(calls.map(call => call.method), ["workspace.snapshot", "workspace.connection.add", "workspace.snapshot"]);
 });

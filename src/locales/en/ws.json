@@ -294,6 +294,8 @@
   "ws.connections.probe.unchecked": "Not checked",
   "ws.connections.probe.auth": "Not authorized",
   "ws.connections.probe.forbidden": "The provider denied access. Check this account’s permissions.",
+  "ws.connections.saveAndCheck": "Save and test",
+  "ws.connections.savedBeforeCheck": "Saved {name}.",
   "ws.connections.retryMigration": "Credential storage confirmed; retry upgrade",
   "ws.connections.save": "Save workspace connection",
   "ws.connections.saveUnchanged": "No changes to save.",

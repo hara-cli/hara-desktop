@@ -137,6 +137,7 @@ export interface WorkspaceRuntimeModels { source?: "live" | "documented"; source
   models: { id: string; label: string; description?: string; recommended?: boolean; supportedReasoningEfforts?: string[]; defaultReasoningEffort?: string }[] }
 export interface WorkspaceConnectionModels extends Omit<WorkspaceRuntimeModels, "runtimeId"> { connectionId: string; source: "live" | "documented" }
 export interface WorkspaceModelConnection { id: string; label: string; status: string; defaultModel: string; defaultReasoning?: string | null; provider?: "openai" | "anthropic"; baseURL?: string; keySaved?: boolean; keyState?: "saved" | "invalid" | "pending"; credentialRequired?: boolean; cleanupPending?: boolean; revision?: number; credentialGeneration?: string }
+interface WorkspaceConnectionInput { label: string; provider: "openai" | "anthropic"; baseURL: string; defaultModel: string; apiKey: string }
 export interface LegacyConnectionPreview { id: string; label: string; provider: "openai" | "anthropic"; baseURL: string; defaultModel: string; keySaved: boolean; source: string }
 /** Per-workspace G1 record (`workspace.defaultRuntime.get/set`, Core reply 2026-11-13). Read-only is decided by the Host. */
 export interface WorkspaceDefaultRuntimeView { schemaVersion: 1; workspaceId: string; defaultRuntimeId: string | null; revision: number; readOnly: boolean; recovered: boolean }
@@ -508,13 +509,41 @@ export class WorkspaceDevModel {
   async addApprovedConnection(): Promise<void> {
     return this.addConnection("workspace.connection.approved");
   }
-  async configureConnection(input: { label: string; provider: "openai" | "anthropic"; baseURL: string; defaultModel: string; apiKey: string }): Promise<boolean> {
-    const workspace = this.view.workspace; if (!workspace || this.executionMode !== "workspace") return false;
+  async configureConnection(input: WorkspaceConnectionInput): Promise<boolean> {
+    return Boolean(await this.saveConnection(input));
+  }
+  private async saveConnection(input: WorkspaceConnectionInput | Record<string, unknown>, connectionId?: string, forProbe = false):
+    Promise<{ probeScope: ConnectionProbeScope | null } | null> {
+    const workspace = this.view.workspace;
+    if (!workspace || (!connectionId && this.executionMode !== "workspace")) return null;
     const epoch = this.epoch;
-    try { await this.rpc.request("workspace.connection.add", { workspaceId: workspace.workspaceId, expectedGeneration: workspace.resourceGeneration,
-      expectedRevision: workspace.connections.revision, input });
-      if (epoch !== this.epoch) return false; await this.refresh(); return true;
-    } catch { if (epoch === this.epoch) this.update({ error: "ws.connections.saveUnknown" }); return false; }
+    try {
+      const receipt = await this.workspaceRequest<{ configured?: boolean; edited?: boolean; connectionId?: string } | null>(
+        connectionId ? "workspace.connection.edit" : "workspace.connection.add",
+        { expectedRevision: workspace.connections.revision, input, ...(connectionId ? { connectionId } : {}) },
+      );
+      if (forProbe && (connectionId ? receipt?.edited !== true : receipt?.configured !== true)) return null;
+      // A refresh begun before the ACK may still carry the old catalog.
+      if (forProbe && this.refreshEpoch === epoch) await this.refreshWait;
+      if (epoch === this.epoch) await this.refresh();
+      if (!forProbe || epoch !== this.epoch || this.view.error) return { probeScope: null };
+      const savedId = connectionId ?? receipt?.connectionId;
+      if (typeof savedId !== "string" || !savedId) return { probeScope: null };
+      const previous = workspace.connections.connections.find(row => row.id === savedId);
+      const expectedRowRevision = connectionId ? (previous?.revision ?? 0) + 1 : 1;
+      const scope = connectionProbeScope(this.view.workspace, savedId);
+      const replacingKey = typeof input.apiKey === "string" && input.apiKey.trim() !== "";
+      const fresh = scope && scope.revision > workspace.connections.revision && scope.connectionRevision === expectedRowRevision
+        && (connectionId ? previous?.revision !== undefined && (!replacingKey || previous.credentialGeneration !== scope.credentialGeneration) : !previous);
+      return { probeScope: fresh ? scope : null };
+    } catch {
+      if (epoch === this.epoch) this.update({ error: connectionId ? "ws.connections.editUnknown" : "ws.connections.saveUnknown" });
+      return null;
+    }
+  }
+  async saveConnectionForProbe(input: WorkspaceConnectionInput, connectionId?: string): Promise<{ probeScope: ConnectionProbeScope | null } | null> {
+    if (!this.supportsConnectionProbe() || this.view.loading) return null;
+    return this.saveConnection(input, connectionId, true);
   }
   async workspaceRequest<T>(method: string, extra: Record<string, unknown> = {}): Promise<T> {
     const workspace = this.view.workspace, epoch = this.epoch;
@@ -628,9 +657,7 @@ export class WorkspaceDevModel {
     for (const agent of this.view.workspace?.agents ?? []) this.overviewDirty.set(agent.agentId, (this.overviewDirty.get(agent.agentId) ?? 0) + 1);
   }
   async editConnection(connectionId: string, input: Record<string, unknown>): Promise<boolean> {
-    const epoch = this.epoch;
-    try { await this.workspaceRequest("workspace.connection.edit", { connectionId, input, expectedRevision: this.view.workspace!.connections.revision }); await this.refresh(); return true; }
-    catch { if (epoch === this.epoch) this.update({ error: "ws.connections.editUnknown" }); return false; }
+    return Boolean(await this.saveConnection(input, connectionId));
   }
   async changeConnection(connectionId: string, remove = false): Promise<void> {
     await this.workspaceRequest(remove ? "workspace.connection.delete" : "workspace.connection.select", {

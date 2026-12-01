@@ -20,11 +20,12 @@ function probeMessage(receipt: ConnectionProbeResult, t: ReturnType<typeof makeT
   }
 }
 
-export function WorkspaceConnectionProbe({ model, scope, label, locale, disabled, onChangeKey }: {
-  model: WorkspaceDevModel; scope: ConnectionProbeScope; label: string; locale: Locale; disabled: boolean; onChangeKey(): void;
+export function WorkspaceConnectionProbe({ model, scope, label, locale, disabled, onChangeKey, initialState = null }: {
+  model: WorkspaceDevModel; scope: ConnectionProbeScope; label: string; locale: Locale; disabled: boolean; onChangeKey?(): void;
+  initialState?: ConnectionProbeResult | "failed" | null;
 }) {
   const t = makeT(locale);
-  const [state, setState] = useState<ConnectionProbeResult | "pending" | "failed" | null>(null);
+  const [state, setState] = useState<ConnectionProbeResult | "pending" | "failed" | null>(initialState);
   const request = useRef<symbol | null>(null);
   useEffect(() => () => { request.current = null; }, [model]);
   const test = async () => {
@@ -43,7 +44,7 @@ export function WorkspaceConnectionProbe({ model, scope, label, locale, disabled
   };
   const receipt = typeof state === "object" ? state : null;
   const outcome = receipt?.outcome;
-  const changeKey = outcome?.kind === "auth" && outcome.httpStatus === 401;
+  const changeKey = onChangeKey && outcome?.kind === "auth" && outcome.httpStatus === 401;
   const detail = outcome?.kind === "auth" && outcome.httpStatus === 403 ? t("ws.connections.probe.forbidden")
     : outcome?.kind === "timeout" ? t("ws.connections.probe.timeoutNote")
     : outcome?.kind === "unknown" ? t("ws.connections.probe.thinkingNote") : null;

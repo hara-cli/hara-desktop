@@ -152,9 +152,10 @@ export function WorkspaceConnections({ model, workspace, onDirty }: { model: Wor
       </div>;
     })}
     <button disabled={pending || readOnly} onClick={() => { setNotice(""); setAdding(current => !current); setEditing(null); }}>{t("ws.connections.add")}</button>
-    {!readOnly && (adding || editing) ? <SettingsActionDialog closeLabel={t("ws.close")} key={editing?.id ?? "new"} label={t(editing ? "ws.connections.edit" : "ws.connections.add")} pending={pending} initialFocus="field" onClose={() => { if (!pending && !fence.current) { setEditing(null); setAdding(false); } }}>
+    {!readOnly && (adding || editing) ? <SettingsActionDialog closeLabel={t("ws.close")} key={editing ? `${editing.id}:${editing.revision ?? 0}` : "new"} label={t(editing ? "ws.connections.edit" : "ws.connections.add")} pending={pending} initialFocus="field" onClose={() => { if (!pending && !fence.current) { setEditing(null); setAdding(false); } }}>
       <h3>{t(editing ? "ws.connections.edit" : "ws.connections.add")}</h3>
       <WorkspaceConnectionForm model={model} existing={editing ?? undefined} settingsModels={workspace} keyNote={t(!editing && !workspace.connections.connections.some(connection => connection.keySaved) ? "ws.connections.keyNoteFirst" : "ws.connections.keyNoteShort")} firstKey={!workspace.connections.connections.some(connection => connection.keySaved)} onDirty={onDirty} onPending={value => { fence.current = value; setPending(value); }}
+        onEditSaved={id => { const row = active.find(connection => connection.id === id); if (row) edit(row); }}
         onCancel={() => { fence.current = false; setEditing(null); setAdding(false); setPending(false); }} onSaved={({ keySaved, label }) => {
           fence.current = false; setEditing(null); setAdding(false); setPending(false);
           setSavedKeyLabel(keySaved ? label : "");

@@ -294,6 +294,8 @@
   "ws.connections.probe.unchecked": "沒檢查過",
   "ws.connections.probe.auth": "驗證沒通過",
   "ws.connections.probe.forbidden": "供應商拒絕存取，請檢查該帳號的權限。",
+  "ws.connections.saveAndCheck": "保存並檢查",
+  "ws.connections.savedBeforeCheck": "已保存 {name}。",
   "ws.connections.retryMigration": "我已確認系統憑據儲存，重試升級",
   "ws.connections.save": "儲存本空間連接",
   "ws.connections.saveUnchanged": "沒有需要儲存的變更。",

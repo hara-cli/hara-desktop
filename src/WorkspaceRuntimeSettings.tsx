@@ -6,6 +6,8 @@ import { runtimeOperationText } from "./workspace-settings-copy";
 import { SettingsAdvanced, SettingsRowMenu } from "./SettingsChrome";
 import { SettingsActionResult } from "./SettingsActionDialog";
 import { settingsDevicePlatform, settingsTranslator } from "./settings-device-copy";
+import { WorkspaceConnectionProbe } from "./WorkspaceConnectionProbe";
+import { connectionProbeKey, connectionProbeScope, type ConnectionProbeResult, type ConnectionProbeScope } from "./workspace-connection-probe";
 import { SettingsConnectionModelField } from "./SettingsConnectionModelField";
 import { type Key } from "./i18n";
 import type { RuntimeApprovalCard, RuntimeLoginSource, WorkspaceDevModel, WorkspaceDevSnapshot, WorkspaceModelConnection } from "./workspace-dev-state";
@@ -109,17 +111,19 @@ function IsolatedLoginChoice({ runtimeId, loginSource, children }: { runtimeId: 
 }
 
 /** `firstKey`: no connection in this workspace has saved a key yet, so macOS may show a Keychain prompt on save (review of #76, L3). */
-export function WorkspaceConnectionForm({ model, existing, firstKey = false, settingsModels, keyNote, onSaved, onCancel, onDirty, onPending }: { model: WorkspaceDevModel; existing?: WorkspaceModelConnection; firstKey?: boolean; settingsModels?: WorkspaceDevSnapshot; keyNote?: string; onSaved?: (receipt: { label: string; keySaved: boolean }) => void; onCancel?: () => void; onDirty?: (value: boolean) => void; onPending?: (value: boolean) => void }) {
-  const { t } = useWorkspaceLocale();
+export function WorkspaceConnectionForm({ model, existing, firstKey = false, settingsModels, keyNote, onSaved, onCancel, onDirty, onPending, onEditSaved }: { model: WorkspaceDevModel; existing?: WorkspaceModelConnection; firstKey?: boolean; settingsModels?: WorkspaceDevSnapshot; keyNote?: string; onSaved?: (receipt: { label: string; keySaved: boolean }) => void; onCancel?: () => void; onDirty?: (value: boolean) => void; onPending?: (value: boolean) => void; onEditSaved?: (id: string) => void }) {
+  const { t, locale } = useWorkspaceLocale();
   const [label, setLabel] = useState(existing?.label ?? ""), [provider, setProvider] = useState<"openai" | "anthropic">(existing?.provider ?? "openai");
   const [baseURL, setBaseURL] = useState(existing?.baseURL ?? ""), [defaultModel, setDefaultModel] = useState(existing?.defaultModel ?? ""), [apiKey, setKey] = useState("");
   const [saving, setSaving] = useState(false), [unknown, setUnknown] = useState(false), [reloadFailed, setReloadFailed] = useState(false);
+  const [savedCheck, setSavedCheck] = useState<{ scope: ConnectionProbeScope | null; state: ConnectionProbeResult | "pending" | "failed" } | null>(null);
+  const canSaveAndCheck = Boolean(settingsModels && model.supportsConnectionProbe?.());
   const saveFence = useRef(false), mounted = useRef(false);
   const saveReasonId = useId();
   const keyRequired = !existing || existing.credentialRequired || existing.keySaved === false;
   const missingField = Boolean(settingsModels) && (!label.trim() || !baseURL.trim() || !defaultModel.trim() || keyRequired && !apiKey.trim());
-  const dirty = label !== (existing?.label ?? "") || provider !== (existing?.provider ?? "openai")
-    || baseURL !== (existing?.baseURL ?? "") || defaultModel !== (existing?.defaultModel ?? "") || apiKey !== "";
+  const dirty = !savedCheck && (label !== (existing?.label ?? "") || provider !== (existing?.provider ?? "openai")
+    || baseURL !== (existing?.baseURL ?? "") || defaultModel !== (existing?.defaultModel ?? "") || apiKey !== "");
   const saveReason = missingField ? "ws.connections.saveRequired" : existing && !dirty ? "ws.connections.saveUnchanged" : null;
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => { onDirty?.(dirty); return () => onDirty?.(false); }, [dirty, onDirty]);
@@ -134,15 +138,56 @@ export function WorkspaceConnectionForm({ model, existing, firstKey = false, set
     } catch { if (mounted.current) setReloadFailed(true); }
     finally { if (mounted.current) { saveFence.current = false; setSaving(false); onPending?.(false); } }
   };
-  return <form className="wsd-connection-form" aria-busy={saving} onSubmit={event => { event.preventDefault(); if (saveFence.current || unknown || saveReason) return; saveFence.current = true;
+  const submit = async (check: boolean) => {
+    if (saveFence.current || unknown || saveReason) return;
+    saveFence.current = true;
     const input = { label, provider, baseURL, defaultModel, apiKey };
-    setSaving(true); onPending?.(true); void (existing ? model.editConnection(existing.id, input) : model.configureConnection(input)).then(saved => {
+    setSaving(true); onPending?.(true);
+    try {
+      if (!check) {
+        const saved = await (existing ? model.editConnection(existing.id, input) : model.configureConnection(input));
+        if (!mounted.current) return;
+        if (saved) { setKey(""); onDirty?.(false); onSaved?.({ label: label.trim(), keySaved: apiKey.trim() !== "" }); }
+        else setUnknown(true);
+        return;
+      }
+      const saved = await model.saveConnectionForProbe(input, existing?.id);
       if (!mounted.current) return;
-      if (saved) { setKey(""); onDirty?.(false); onSaved?.({ label: label.trim(), keySaved: apiKey.trim() !== "" }); }
-      else setUnknown(true);
-    }).catch(() => { if (mounted.current) setUnknown(true); }).finally(() => {
-      if (mounted.current) { saveFence.current = false; setSaving(false); onPending?.(false); }
-    }); }}>
+      if (!saved) { setUnknown(true); return; }
+      input.apiKey = "";
+      setKey(""); onDirty?.(false);
+      const scope = saved.probeScope;
+      setSavedCheck({ scope, state: scope ? "pending" : "failed" });
+      if (!scope) return;
+      try {
+        const receipt = await model.probeConnection(scope);
+        if (mounted.current) setSavedCheck({ scope, state: receipt });
+      } catch {
+        if (mounted.current) setSavedCheck({ scope, state: "failed" });
+      }
+    } catch { if (mounted.current) setUnknown(true); }
+    finally { if (mounted.current) { saveFence.current = false; setSaving(false); onPending?.(false); } }
+  };
+  if (savedCheck) {
+    const { scope, state } = savedCheck;
+    const current = scope && connectionProbeScope(settingsModels ?? null, scope.connectionId);
+    const currentKey = current && connectionProbeKey(current);
+    const close = () => { if (!saveFence.current) onCancel?.(); };
+    return <div aria-busy={saving}>
+      <p>{t("ws.connections.savedBeforeCheck", { name: label.trim() })}</p>
+      {state === "pending" ? <small role="status">{t("ws.connections.probe.pending")}</small>
+        : scope && currentKey === connectionProbeKey(scope)
+          ? <WorkspaceConnectionProbe key={currentKey} model={model} scope={scope} label={label.trim()} locale={locale} disabled={saving}
+            initialState={state} onChangeKey={onEditSaved ? () => onEditSaved(scope.connectionId) : undefined} />
+          : <small role="status">{t("ws.connections.probe.failed")}</small>}
+      <div className="wsd-card-actions"><button type="button" className="wsd-primary" disabled={saving} onClick={close}>{t("ws.close")}</button></div>
+    </div>;
+  }
+  return <form className="wsd-connection-form" aria-busy={saving} onSubmit={event => {
+    event.preventDefault();
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    void submit(canSaveAndCheck && submitter?.getAttribute("value") === "check");
+  }}>
     <label>{t("ws.connections.name")}<input value={label} disabled={saving || unknown} onChange={event => setLabel(event.target.value)} maxLength={80} required /></label>
     <label>{t("ws.connections.protocol")}<span className="wsd-connection-protocol"><select value={provider} disabled={saving || unknown} onChange={event => setProvider(event.target.value as "openai" | "anthropic")}><option value="openai">{t("ws.connections.openai")}</option><option value="anthropic">{t("ws.connections.anthropic")}</option></select></span></label>
     <label>{t("ws.connections.baseURL")}<input type="url" value={baseURL} disabled={saving || unknown} onChange={event => setBaseURL(event.target.value)} placeholder="https://…" autoComplete="off" required /></label>
@@ -155,7 +200,9 @@ export function WorkspaceConnectionForm({ model, existing, firstKey = false, set
       {!saving && !unknown && saveReason ? <small className="wss-save-reason" id={saveReasonId}>{t(saveReason)}</small> : null}
       {onCancel ? <button type="button" data-settings-cancel disabled={saving} onClick={() => { if (saveFence.current) return; setKey(""); onDirty?.(false); onCancel(); }}>{t("ws.cancel")}</button> : null}
       {unknown ? <button type="button" disabled={saving} onClick={() => void reload()}>{t("ws.connections.reloadAfterUnknown")}</button>
-        : <button className="wsd-primary" disabled={saving || Boolean(saveReason)} aria-describedby={!saving && saveReason ? saveReasonId : undefined}>{t(saving ? "ws.connections.saving" : "ws.connections.save")}</button>}</div>
+        : <><button type="submit" className={canSaveAndCheck ? undefined : "wsd-primary"} disabled={saving || Boolean(saveReason)} aria-describedby={!saving && saveReason ? saveReasonId : undefined}>{t(saving ? "ws.connections.saving" : "ws.connections.save")}</button>
+          {canSaveAndCheck ? <button type="submit" value="check" className="wsd-primary" disabled={saving || Boolean(saveReason)}
+            aria-describedby={!saving && saveReason ? saveReasonId : undefined}>{t("ws.connections.saveAndCheck")}</button> : null}</>}</div>
   </form>;
 }
 

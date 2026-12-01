@@ -294,6 +294,8 @@
   "ws.connections.probe.unchecked": "没检查过",
   "ws.connections.probe.auth": "没通过验证",
   "ws.connections.probe.forbidden": "供应商拒绝访问，请检查该账号的权限。",
+  "ws.connections.saveAndCheck": "保存并检查",
+  "ws.connections.savedBeforeCheck": "已保存 {name}。",
   "ws.connections.retryMigration": "我已确认系统凭据存储，重试升级",
   "ws.connections.save": "保存本空间连接",
   "ws.connections.saveUnchanged": "没有需要保存的更改。",

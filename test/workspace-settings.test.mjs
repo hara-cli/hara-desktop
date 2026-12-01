@@ -50,6 +50,14 @@ test("saved-connection testing appears only with the capability and a testable s
  connection.keySaved = false;
  assert.doesNotMatch(render("WorkspaceConnections", { model, workspace }), /測試連接/);
 });
+test("only capable settings forms offer a separate Save and check action", () => {
+ const workspace = snapshot("A");
+ const settings = { existing: workspace.connections.connections[0], settingsModels: workspace };
+ assert.doesNotMatch(render("WorkspaceConnectionForm", {model: {}, ...settings}), /保存並檢查/);
+ const html = render("WorkspaceConnectionForm", {model: {supportsConnectionProbe: () => true}, ...settings});
+ assert.match(html, /<button type="submit"[^>]*>儲存本空間連接<\/button>/);
+ assert.match(html, /<button type="submit" value="check"[^>]*>保存並檢查<\/button>/);
+});
 test("the connection list identifies only exact official plan addresses and labels the source", () => {
  const workspace = snapshot("A");
  const connection = workspace.connections.connections[0];
