@@ -168,7 +168,8 @@ function mountedPanel(initial = {}) {
     useEffect(fn, deps) { const index = cursor++, old = slots[index]; if (!old || deps.some((dep,n) => !Object.is(dep,old.deps[n]))) effects.push(() => { old?.cleanup?.(); slots[index] = { deps, cleanup: fn() }; }); },
   };
   const exports = {}; new Function("require", "exports", compiled)(name => name === "react" ? { ...React, ...hooks }
-    : name === "./runtime-stage-events" ? stages : name === "./runtime-failure" ? runtimeFailure : name.endsWith(".css") ? {} : require(name), exports);
+    : name === "./i18n" ? { detectLocale } : name === "./runtime-stage-events" ? stages
+      : name === "./runtime-failure" ? runtimeFailure : name.endsWith(".css") ? {} : require(name), exports);
   function render(next = {}) { props = { ...props, ...next }; cursor = 0; dirty = false; tree = exports.WorkspaceRuntimeStages(props); effects.splice(0).forEach(fn => fn()); }
   function all(value = tree, nodes = []) { if (Array.isArray(value)) value.forEach(item => all(item,nodes)); else if (value && typeof value === "object") { nodes.push(value); all(value.props?.children,nodes); } return nodes; }
   function text(value = tree) { if (Array.isArray(value)) return value.map(item => text(item)).join(""); return typeof value === "string" || typeof value === "number" ? String(value) : value?.props ? text(value.props.children) : ""; }

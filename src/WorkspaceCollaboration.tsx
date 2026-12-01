@@ -146,9 +146,11 @@ export function WorkspaceCollaborationView({ view, model, locale, onClose, onSig
         {view.pending ? <article className="workspace-collaboration-message is-own is-pending"><span>{copy("你", "You")}</span><div>{view.pending.body}</div>
           {mentionReferences(view.pending.mentions)}
           <p role="status">{view.pending.state === "sending" ? copy("發送中…", "Sending…") : errors[view.pending.code ?? "OUTCOME_UNKNOWN"][zh ? 0 : 1]}</p>
-          {view.pending.state !== "sending" ? <button type="button" onClick={() => void model.send(true)}>{copy("以同一編號重試", "Retry same request")}</button> : null}
-          {view.pending.state === "failed" && view.pending.code === "MENTION_TARGET_UNAVAILABLE" && !view.pending.outcomeUncertain
-            ? <button type="button" onClick={() => model.returnMentionToDraft()}>{copy("返回草稿檢查對象", "Return to draft to check targets")}</button> : null}</article> : null}
+          {view.pending.state !== "sending" ? <footer className="workspace-collaboration-message-actions">
+            <button type="button" onClick={() => void model.send(true)}>{copy("以同一編號重試", "Retry same request")}</button>
+            {view.pending.state === "failed" && view.pending.code === "MENTION_TARGET_UNAVAILABLE" && !view.pending.outcomeUncertain
+              ? <button type="button" onClick={() => model.returnMentionToDraft()}>{copy("返回草稿檢查對象", "Return to draft to check targets")}</button> : null}
+          </footer> : null}</article> : null}
         {view.hasMore ? <button type="button" disabled={view.syncing} onClick={() => void model.sync()}>{copy("讀取下一頁新訊息", "Read next page of new messages")}</button> : null}
       </section>
       {unread ? <button type="button" className="workspace-collaboration-new-messages" onClick={() => {
