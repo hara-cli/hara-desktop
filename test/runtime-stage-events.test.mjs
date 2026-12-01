@@ -7,7 +7,7 @@ import { build } from "esbuild";
 import ts from "typescript";
 import * as stages from "../src/runtime-stage-events.ts";
 import { WorkspaceDevModel } from "../src/workspace-dev-state.ts";
-import { makeT } from "../src/i18n.ts";
+import { detectLocale, makeT } from "../src/i18n.ts";
 import * as runtimeFailure from "../src/runtime-failure.ts";
 const uuid = n => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const workspaceId = `ws_${uuid(1)}`, agentId = `ag_${uuid(2)}`, generation = uuid(3), sessionId = uuid(4);
@@ -277,6 +277,28 @@ test("old and new attempt provenance remain separate and legacy records never in
     { ...provenance, coreInstanceId: "/Users/PRIVATE" }, { ...provenance, prompt: "PRIVATE" }]) {
     assert.equal(stages.parseRuntimeStageReport(report({ provenance: bad })), null);
   }
+});
+
+test("collapsed failure details display known provenance in local time and keep the original instant for diagnostics", () => {
+  const t = makeT("en");
+  const provenance = { startedAt: "2026-12-01T16:57:58.000Z", coreInstanceId: uuid(20) };
+  const stage = report({ state: "error", durationMs: 148, errorKind: "runtime_failed", provenance, events: [] });
+  const render = report => renderToStaticMarkup(React.createElement(module.exports.WorkspaceRuntimeStages,
+    { report, t, technicalDetails: true, forceVisible: true }));
+  const html = render(stage);
+  const date = new Date(provenance.startedAt);
+  const expected = date.toLocaleString(detectLocale(), { dateStyle: "medium", timeStyle: "long" });
+  assert.ok(html.includes(`<time dateTime="${provenance.startedAt}">${expected}</time>`));
+  assert.ok(html.includes(provenance.coreInstanceId));
+  assert.ok(html.includes("148 ms"));
+  const summary = html.slice(html.indexOf("<summary>"), html.indexOf("</summary>"));
+  assert.doesNotMatch(summary, /148 ms|2026-12-01|00000000/);
+  assert.equal(html.includes('open=""'), false);
+  const { provenance: _unused, ...legacy } = stage;
+  const unknowns = render({ ...legacy, durationMs: null, runtime: { ...legacy.runtime, model: null, version: null, effort: null, loginSource: "unknown" } });
+  assert.equal(unknowns.includes(t("ws.stages.unknown")), false);
+  assert.equal(unknowns.includes(t("ws.stages.startedAt")), false);
+  assert.equal(unknowns.includes(t("ws.stages.coreInstance")), false);
 });
 
 test("diagnostic copy includes only closed message timing matching the exact stage attempt", () => {

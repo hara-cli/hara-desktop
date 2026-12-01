@@ -12,7 +12,7 @@
 .wsd-wait-failure-line { display: flex; flex-wrap: wrap; gap: var(--hara-space-2); align-items: center; }
 .wsd-wait-failure-line > p { margin: 0; }
 .wsd-wait-stop:focus-visible { outline: 2px solid var(--hara-focus-ring); outline-offset: 2px; }
-.wsd-wait-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.wsd-wait-actions { display: flex; flex-wrap: wrap; gap: var(--hara-space-2); margin-top: 10px; }
 .wsd-wait-dialog { color: var(--hara-text-primary); background: var(--hara-bg-elevated); border: 1px solid var(--hara-border-default); border-radius: 12px; max-width: min(440px, 90vw); padding: 24px; }
 .wsd-wait-dialog::backdrop { background: #0005; }.wsd-wait-dialog p { line-height: 1.6; }
 .wsd-timing-wrap { --wsd-timing-amber: #d6aa58; position: relative; margin-left: auto; display: inline-flex; align-items: baseline; flex-wrap: wrap; font-weight: normal; font-size: 12px; }

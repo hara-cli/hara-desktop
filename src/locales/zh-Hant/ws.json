@@ -1362,7 +1362,7 @@
   "ws.stages.privacy": "僅包含階段耗時與引擎設定，不包含提示、回覆、工具內容或憑證；不會上傳。",
   "ws.stages.runtime": "引擎",
   "ws.stages.saved": "本機檔案已產生",
-  "ws.stages.startedAt": "嘗試開始時間（UTC）",
+  "ws.stages.startedAt": "嘗試開始時間",
   "ws.stages.state.blocked": "等待或受阻",
   "ws.stages.state.cancelled": "已取消",
   "ws.stages.state.completed": "本輪完成",

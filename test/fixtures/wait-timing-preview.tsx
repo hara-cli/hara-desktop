@@ -6,9 +6,10 @@ import { WorkspaceDevModel, type WorkspaceDevSnapshot, type WorkspaceDevRpc } fr
 import { parseRuntimeStageReport, type RuntimeStageReport, type RuntimeStageFailure } from "../../src/runtime-stage-events";
 import type { MessageTimingReport } from "../../src/message-timing";
 import type { WorkspaceAssistantPreview } from "../../src/assistant-preview";
-import { makeT, type Locale } from "../../src/i18n";
+import { makeT, saveLocale, type Locale } from "../../src/i18n";
 const query=new URLSearchParams(location.search),scene=query.get("scene")??"thinking",theme=query.get("theme")??"dark",locale=(query.get("locale")??"zh-Hans") as Locale;
 document.documentElement.dataset.theme=theme;document.documentElement.dataset.motion=query.get("motion")??"off";
+saveLocale(locale);
 const t=makeT(locale),uuid=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,"0")}`;
 const ids={workspaceId:"ws_"+uuid(1),resourceGeneration:uuid(2),agentId:"ag_"+uuid(3),sessionId:uuid(4),runId:uuid(5),attemptId:uuid(6),historyStart:0};
 const stage:RuntimeStageReport={schemaVersion:1,...ids,state:"running",durationMs:null,errorKind:null,runtime:{id:"codex",version:"0.166.0",loginSource:"unknown",model:"fixture-model",effort:"low",effortSource:"auto"},contextTokens:24000,events:[{seq:1,kind:"model_roundtrip",phase:"start",offsetMs:100,durationMs:null,call:1,toolName:null,outcome:null,source:"host",errorKind:null}],droppedEvents:0};
@@ -35,6 +36,7 @@ offset=scene==="thinking"?12000:scene==="silent"?24000:6000;
 if(scene==="tool")stage.events.push({seq:2,kind:"tool_call",phase:"start",offsetMs:4000,durationMs:null,call:2,toolName:"workspace_read",targetLabel:"project-notes.md",outcome:null,source:"host",errorKind:null});
 if(scene==="failed"){finishStage("error",6000,"runtime_auth_required");snapshot.conversation.state="error";snapshot.conversation.taskState="failed";timing.points.T9=6000;}
 if(scene==="provider-failure"){
+ stage.provenance={startedAt:"2026-12-01T16:57:58.000Z",coreInstanceId:uuid(20)};
  const duration=148;finishStage("error",duration,"runtime_failed");snapshot.conversation.state="error";snapshot.conversation.taskState="failed";
  snapshot.conversation.providerOutcome={kind:"subscription",httpStatus:400,retryable:false,fixtureSecret:"fixture:never-render"};
  timing.points.T9=duration;

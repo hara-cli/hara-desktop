@@ -181,7 +181,8 @@
 
 .engine-task-blocker-actions {
   display: flex;
-  gap: 7px;
+  flex-wrap: wrap;
+  gap: var(--hara-space-2, 8px);
 }
 
 .engine-task-blocker-actions button,

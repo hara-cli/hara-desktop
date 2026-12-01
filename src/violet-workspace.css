@@ -95,7 +95,7 @@
 .vg-chat-schedule-card header strong{font-size:14px}.vg-chat-schedule-card header small{font-size:11px;color:var(--hara-text-link)}
 .vg-chat-schedule-card label{display:grid;gap:5px;margin:9px 0;color:var(--hara-text-secondary);font-size:11px}
 .vg-chat-schedule-card input,.vg-chat-schedule-card textarea{width:100%;padding:8px 10px;border:1px solid var(--hara-border-default);border-radius:8px;background:var(--hara-bg-content);color:var(--hara-text-primary);font:inherit;font-size:13px}
-.vg-chat-schedule-actions{display:flex;gap:8px;margin-top:14px}.vg-chat-schedule-actions button{background:var(--hara-brand-primary);color:#fff;padding:8px 12px}.vg-chat-schedule-actions button+button{background:var(--hara-bg-elevated);color:var(--hara-text-primary)}
+.vg-chat-schedule-actions{display:flex;flex-wrap:wrap;gap:var(--hara-space-2);margin-top:14px}.vg-chat-schedule-actions button{background:var(--hara-brand-primary);color:#fff;padding:8px 12px}.vg-chat-schedule-actions button+button{background:var(--hara-bg-elevated);color:var(--hara-text-primary)}
 .vg-schedule-notice{padding:10px 12px;border:1px solid var(--hara-border-default);border-radius:10px;background:var(--hara-bg-surface);color:var(--hara-text-link);font-size:12px}
 .vg-inspector>header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
 .vg-inspector h2{font-size:13px;font-weight:500;color:var(--muted);margin:0}
@@ -168,7 +168,7 @@
 .vg-rf .vg-rf-chip.dirty{border-style:dashed;border-color:var(--hara-brand-primary);color:var(--hara-text-link)}
 .vg-rf .vg-rf-warn{color:var(--hara-status-approval)}
 .vg-rf .vg-muted{color:var(--hara-text-secondary);font-size:12px}
-.vg-rf .vg-rf-actions{display:flex;gap:8px;align-items:center;margin:0 0 10px}
+.vg-rf .vg-rf-actions{display:flex;flex-wrap:wrap;gap:var(--hara-space-2);align-items:center;margin:0 0 10px}
 .vg-rf .vg-rf-actions button{width:auto}
 .vg-rf .vg-rf-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid var(--hara-border-default)}
 .vg-rf .vg-rf-foot .vg-rf-apply{width:auto;min-width:88px;background:#7C3AED;border-color:#7C3AED;color:#fff;text-align:center}
@@ -181,7 +181,7 @@
 .vg-rf-dialog label{display:flex;gap:8px;align-items:center;margin:4px 0;font-size:13px}
 .vg-rf-dialog .vg-rf-meta{display:flex;flex-wrap:wrap;gap:6px 10px;margin:0 0 10px;font-size:12px;color:var(--hara-text-secondary)}
 .vg-rf-dialog .vg-rf-meta code{overflow-wrap:anywhere}
-.vg-rf-dialog .wsd-card-actions{display:flex;justify-content:flex-end;gap:8px}
+.vg-rf-dialog .wsd-card-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--hara-space-2)}
 .vg-rf-dialog .wsd-card-actions button{width:auto;text-align:center;padding:8px 14px;border:1px solid var(--hara-border-default);border-radius:8px;background:var(--hara-bg-content);color:var(--hara-text-primary);font:inherit;cursor:pointer}
 .vg-rf-dialog .wsd-card-actions .wsd-primary{background:#7C3AED;border-color:#7C3AED;color:#fff}
 .vg-rf-dialog .wsd-card-actions button:disabled{opacity:.45;cursor:not-allowed}

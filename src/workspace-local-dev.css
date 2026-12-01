@@ -71,7 +71,7 @@
 .hs .wsd-approval h3 { margin:6px 0; font-size:14px; }
 .hs .wsd-approval details { color:var(--muted); font-size:12px; }
 .hs .wsd-approval details p { white-space:pre-wrap; overflow-wrap:anywhere; }
-.hs .wsd-card-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-top:16px; }
+.hs .wsd-card-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:var(--hara-space-2); margin-top:16px; }
 .hs .wsd-kicker { font-size:11px; color:var(--muted); }
 .hs .wsd-approval-settled { opacity:.92; }
 .hs .wsd-approval-settled p { margin:8px 0 0; font-size:13px; line-height:1.45; }
@@ -92,7 +92,7 @@
 .hs .wsd-runtime-diagnostic { margin:12px 0; font-size:12px; }
 .hs .wsd-runtime-diagnostic summary { cursor:pointer; color:var(--ink); }
 .hs .wsd-runtime-diagnostic pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:240px; overflow:auto; padding:12px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--paper); font-size:11px; line-height:1.65; user-select:text; }
-.hs .wsd-resume-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; align-items:center; }
+.hs .wsd-resume-actions { display:flex; flex-wrap:wrap; gap:var(--hara-space-2); margin-top:12px; align-items:center; }
 .hs .wsd-resume-actions .hs-btn.ghost { border:1px solid var(--line); background:transparent; color:var(--ink); }
 /* Pending question: options card in the message stream; free text uses the one bottom composer. */
 .hs .wsd-ask { display:flex; flex-direction:column; gap:10px; border:1px solid var(--line); border-radius:var(--r-xl); background:var(--paper); padding:14px 16px; margin:12px 0; color:var(--ink); }
@@ -101,7 +101,7 @@
 .hs .wsd-ask-reason { font-size:11px; color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:1px 8px; }
 .hs .wsd-user-question-text { font-size:15px; line-height:1.55; color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere; margin:0; }
 .hs .wsd-ask p[role="alert"],.hs .wsd-ask p[role="status"]:not(.wsd-ask-reason) { font-size:12px; color:var(--muted); margin:0; }
-.hs .wsd-ask-options { display:flex; flex-wrap:wrap; gap:6px; }
+.hs .wsd-ask-options { display:flex; flex-wrap:wrap; gap:var(--hara-space-2); }
 .hs .wsd-ask-foot { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 .hs .wsd-ask-foot small { flex:1; font-size:11px; color:var(--muted); }
 .hs .wsd-connect-card h2 { font:500 22px/1.4 Georgia,"Songti TC","Songti SC",serif; }

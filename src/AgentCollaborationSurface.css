@@ -132,7 +132,7 @@
 .agent-collab-code-list i { width: 8px; height: 8px; border-radius: 50%; background: #9b968f; box-shadow: 0 0 0 3px color-mix(in srgb, #9b968f 14%, transparent); }
 .agent-collab-code-list i.is-active { background: #2d9b66; box-shadow: 0 0 0 3px color-mix(in srgb, #2d9b66 14%, transparent); }
 .agent-collab-code-list i.is-complete { background: #3f7da8; box-shadow: 0 0 0 3px color-mix(in srgb, #3f7da8 14%, transparent); }
-.agent-collab-code-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.agent-collab-code-actions { display: flex; flex-wrap: wrap; gap: var(--hara-space-2, 8px); }
 .agent-collab-code-actions button { border: 1px solid color-mix(in srgb, var(--agent-accent) 40%, transparent); border-radius: 999px; background: transparent; color: var(--agent-accent); padding: 5px 8px; font-size: 9px; }
 
 .agent-collab-member-list i,
@@ -196,7 +196,7 @@
 .agent-collab-runtime-hint strong { display: block; font-size: 10px; color: var(--agent-ink); }
 .agent-collab-runtime-hint p { margin: 3px 0 0; color: var(--agent-muted); font-size: 9px; line-height: 1.45; }
 
-.agent-collab-form-actions { display: flex; justify-content: flex-end; gap: 7px; }
+.agent-collab-form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--hara-space-2, 8px); }
 .agent-collab-form-actions button,
 .agent-room-composer button,
 .agent-direct-panel form button {

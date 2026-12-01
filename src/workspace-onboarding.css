@@ -26,7 +26,7 @@
 .wob-foot-note{flex:1 1 220px;min-width:0;color:var(--wsd-muted);font-size:var(--hara-font-size-caption)}
 .wob-resume{display:flex;flex-wrap:wrap;align-items:center;gap:var(--hara-space-3);margin:0 0 var(--hara-space-4);padding:var(--hara-space-3) var(--hara-space-4);border:1px solid var(--wsd-line);border-left:3px solid var(--hara-brand-primary);border-radius:var(--hara-radius-card);background:var(--wsd-surface)}
 .wob-resume p{flex:1 1 200px;margin:0;font-size:var(--hara-font-size-body-sm)}
-.wob-resume-actions{display:flex;gap:var(--hara-space-2)}
+.wob-resume-actions{display:flex;flex-wrap:wrap;gap:var(--hara-space-2)}
 /* The body scrolls; its blocks keep their height instead of being squeezed when Advanced opens. */
 .wob-body>*{flex-shrink:0}
 /* Controls inside the sheet (connection and proxy forms come from Settings, whose styles are scoped there). */

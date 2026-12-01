@@ -141,7 +141,8 @@
 
 .mobile-pairing-review-actions {
   display: flex;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: var(--hara-space-2, 8px);
   grid-column: 1 / -1;
   justify-content: flex-end;
 }

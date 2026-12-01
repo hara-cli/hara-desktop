@@ -6,4 +6,5 @@
 .wsd-trace-summary .wsd-runtime-stages, .wsd-wait-failure .wsd-runtime-stages { margin-inline-start: 0; }
 .wsd-wait-failure .wsd-runtime-stages.is-compact > summary { padding-inline-start: 0; }
 .wsd-runtime-stages-export { display: flex; flex-wrap: wrap; gap: var(--hara-space-2); }
+.wsd-runtime-stages-export > button { max-inline-size: 100%; block-size: auto; min-block-size: 30px; white-space: normal; overflow-wrap: anywhere; }
 .wsd-runtime-stages-export > :not(button) { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }

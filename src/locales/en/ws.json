@@ -1362,7 +1362,7 @@
   "ws.stages.privacy": "Only stage timings and engine settings are included. Prompts, replies, tool content and credentials are excluded. Nothing is uploaded.",
   "ws.stages.runtime": "Engine",
   "ws.stages.saved": "Local file created",
-  "ws.stages.startedAt": "Attempt started (UTC)",
+  "ws.stages.startedAt": "Attempt started",
   "ws.stages.state.blocked": "Waiting / blocked",
   "ws.stages.state.cancelled": "Cancelled",
   "ws.stages.state.completed": "Turn complete",
