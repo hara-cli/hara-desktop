@@ -13,3 +13,15 @@ export function runtimeEffortVisible(runtimeId: string, levels: readonly string[
 export function inheritsPersonalExtensions(runtimeId: string): boolean {
   return runtimeId === "kimi" || (EXPANDED_RUNTIME_IDS as readonly string[]).includes(runtimeId);
 }
+
+const UNAVAILABLE_REASONS = ["not_installed", "unsafe_file", "legacy_unsupported", "adapter_pending", "detection_failed", "host_login_required"] as const;
+
+export function runtimeUnavailableReasonKey(reason: string | undefined) {
+  const known = UNAVAILABLE_REASONS.find(value => value === reason);
+  return `ws.rf.reason.${known ?? "unknown"}` as const;
+}
+
+/** Old Core can report a candidate as missing even when a path or an incomplete probe is known. */
+export function runtimeDiscoveryReason(reason: string | undefined, foundPath: boolean, incomplete: boolean): string | undefined {
+  return reason === "not_installed" && (foundPath || incomplete) ? "detection_failed" : reason;
+}

@@ -3,6 +3,7 @@ import type { makeT } from "./i18n";
 import type { WorkspaceDevAsyncAsk, WorkspaceDevQuestion, WorkspaceQuestionConversation } from "./workspace-dev-state";
 import { connectionRecoveryReason } from "./workspace-resume";
 import { formatMessage } from "./i18n-runtime.ts";
+import { workspaceQuestionDetails, type ToolRecoveryAction, type WorkspaceQuestionDecision } from "./workspace-question-details";
 
 type Translate = ReturnType<typeof makeT>;
 /**
@@ -16,14 +17,22 @@ const OTHER_INPUT_OPTIONS = new Set([
   formatMessage("zh-Hant", "ws.question.otherInput"),
 ]);
 const answerChoices = (options: string[]) => options.filter(option => !OTHER_INPUT_OPTIONS.has(option.trim()));
+function optionLabel(t: Translate, option: string, reason?: WorkspaceDevQuestion["reason"]): string {
+  if (reason === "runaway_guard") {
+    if (["Continue", "继续", "繼續"].includes(option)) return t("ws.question.guardContinue");
+    if (["Stop", "停止"].includes(option)) return t("ws.question.guardStop");
+  }
+  return option;
+}
+
 /** The custom-input action never submits its label as a user decision. */
-export function WorkspaceQuestionOptions({ id, options, t, disabled, onAnswer, onTypeAnswer }: {
-  id: string; options: string[]; t: Translate; disabled: boolean;
+export function WorkspaceQuestionOptions({ id, options, t, disabled, onAnswer, onTypeAnswer, reason }: {
+  id: string; options: string[]; t: Translate; disabled: boolean; reason?: WorkspaceDevQuestion["reason"];
   onAnswer(questionId: string, answer: string): void; onTypeAnswer?(): void;
 }) {
   const choices = answerChoices(options);
   return choices.length ? <div className="wsd-ask-options" role="group" aria-label={t("ws.question.choices")}>{choices.map((option, index) =>
-    <button type="button" className="hs-btn sec" key={`${id}:${index}`} disabled={disabled} onClick={() => onAnswer(id, option)}>{option}</button>)}
+    <button type="button" className="hs-btn sec" key={`${id}:${index}`} disabled={disabled} onClick={() => onAnswer(id, option)}>{optionLabel(t, option, reason)}</button>)}
     <button type="button" className="hs-btn sec" data-question-action="type" disabled={disabled || !onTypeAnswer} onClick={onTypeAnswer}>{t("ws.question.otherInput")}</button>
   </div> : null;
 }
@@ -48,12 +57,44 @@ export function workspaceQuestionText(t: Translate, question: Pick<WorkspaceDevQ
   return question.messageKey === `core.question.${question.reason}` || CORE_QUESTION_TEMPLATES[question.reason]?.includes(question.question.trim()) ? t(`ws.question.template.${question.reason}`) : question.question;
 }
 
+export function WorkspaceToolFailureDetails({ details, t }: { details: ReturnType<typeof workspaceQuestionDetails>; t: Translate }) {
+  if (!details.failures.length) return null;
+  return <><ul className="hd-tool-failures">{details.failures.map((failure, index) => <li key={index}>
+    <strong>{t(`ws.question.action.${failure.action}`)}</strong>{failure.target ? <> · <bdi>{failure.target}</bdi></> : null}
+    <span>{t(`ws.question.cause.${failure.cause}`)} · {t(`ws.question.outcome.${failure.outcome}`)}
+      {failure.attempts !== null ? <> · {t("ws.question.attempts", { n: failure.attempts })}</> : null}</span>
+    {failure.technicalCode ? <details><summary>{t("ws.runtimeDiagnostic.title")}</summary><code>{failure.technicalCode}</code></details> : null}
+  </li>)}</ul></>;
+}
+
+export function WorkspaceToolRecoveryOptions({ details, t, disabled, choose }: {
+  details: ReturnType<typeof workspaceQuestionDetails>; t: Translate; disabled: boolean; choose(action: ToolRecoveryAction): void;
+}) {
+  const primary = details.choices.find(choice => choice.recommended)?.action ?? details.choices[0]?.action;
+  return <div className="wsd-ask-options" role="group" aria-label={t("ws.question.choices")}>
+    {details.choices.map(choice => <button key={choice.action} type="button" className={choice.action === primary ? "hs-btn pri" : "hs-btn sec"}
+      onClick={() => choose(choice.action)} disabled={disabled}>{t(`ws.question.recover.${choice.action}`)}</button>)}
+  </div>;
+}
+
+function QuestionContext({ details, question, t }: { details: ReturnType<typeof workspaceQuestionDetails>; question: string; t: Translate }) {
+  const missing = details.missing === question.trim() ? undefined : details.missing;
+  if (!details.why && !missing && !details.checked.length) return null;
+  return <dl className="hd-question-context">
+    {details.why ? <div><dt>{t("ws.question.context.why")}</dt><dd>{details.why}</dd></div> : null}
+    {missing ? <div><dt>{t("ws.question.context.missing")}</dt><dd>{missing}</dd></div> : null}
+    {details.checked.length ? <div><dt>{t("ws.question.context.checked")}</dt><dd><ul>{details.checked.map((item, index) =>
+      <li key={index}>{t(`ws.question.context.source.${item.source}`)} · {t(`ws.question.context.result.${item.result}`)}</li>)}</ul></dd></div> : null}
+  </dl>;
+}
+
 /** A question is scoped server state. No default, timeout answer, retry timer or browser storage.
  * The card sits in the message stream and offers only choices; free text goes through the one chat
  * composer below, which answers this question while it is pending. */
-export function WorkspaceUserQuestion({ conversation, t, disabled, supported, onAnswer, onRepair, onPause, onTypeAnswer }: {
+export function WorkspaceUserQuestion({ conversation, t, disabled, supported, onAnswer, onRepair, onPause, onTypeAnswer, onDecide, assumptionDraft }: {
   conversation: WorkspaceQuestionConversation; t: Translate; disabled: boolean; supported: boolean;
   onAnswer(questionId: string, answer: string): void; onRepair(): void; onPause?(questionId: string): void; onTypeAnswer?(): void;
+  onDecide?(questionId: string, decision: WorkspaceQuestionDecision): void; assumptionDraft?: string;
 }) {
   const question = conversation.pendingQuestion; if (!question) return null;
   const finishing = ["running", "draining"].includes(conversation.state);
@@ -61,14 +102,28 @@ export function WorkspaceUserQuestion({ conversation, t, disabled, supported, on
   const blocked = disabled || !supported || finishing || Boolean(connection) || conversation.resumeAdmission?.allowed === false;
   const titleId = `question-${question.id}`;
   const hasChoices = answerChoices(question.options).length > 0;
-  return <section className="wsd-ask wsd-user-question is-thread" aria-labelledby={titleId} data-task-state="awaiting_user" data-answer-mode={hasChoices ? "options" : "free-text"}>
-    <header className="wsd-ask-head"><QuestionMarkCircleIcon className="hico" aria-hidden="true" /><span className="wsd-ask-title">{question.header ?? t("ws.question.title")}</span><span className="wsd-ask-reason" role="status">{t(question.intent && hasChoices ? `ws.question.intent.${question.intent}` : `ws.question.reason.${question.reason}`)}</span></header>
-    <p id={titleId} className="wsd-user-question-text">{workspaceQuestionText(t, question)}</p>
+  const details = workspaceQuestionDetails(question);
+  const toolFailure = question.reason === "tool_problem" && details.failures.length > 0;
+  const typedChoices = toolFailure && details.choices.length > 0 && onDecide;
+  const assumption = assumptionDraft?.trim() ?? "";
+  const prompt = workspaceQuestionText(t, question);
+  return <section className="wsd-ask wsd-user-question is-thread" aria-labelledby={titleId} data-pill-target={toolFailure ? "blocked" : undefined} data-task-state="awaiting_user" data-answer-mode={hasChoices ? "options" : "free-text"}>
+    <header className="wsd-ask-head"><QuestionMarkCircleIcon className="hico" aria-hidden="true" /><span className="wsd-ask-title">{toolFailure ? t(details.headingTarget ? "ws.question.failureFor" : "ws.question.failureHeading", { name: details.headingTarget ?? "" }) : question.header ?? t("ws.question.title")}</span>
+      {!toolFailure ? <span className="wsd-ask-reason" role="status">{t(question.intent && hasChoices ? `ws.question.intent.${question.intent}` : `ws.question.reason.${question.reason}`)}</span> : null}</header>
+    <p id={titleId} className="wsd-user-question-text">{prompt}</p>
+    {toolFailure ? <WorkspaceToolFailureDetails details={details} t={t} /> : <QuestionContext details={details} question={question.question} t={t} />}
     {finishing ? <p role="status">{t("ws.resume.finishing")}</p> : null}
     {!supported ? <p role="alert">{t("ws.question.unsupported")}</p> : null}
     {conversation.resumeAdmission?.allowed === false ? <p role="alert">{t("ws.resume.budget")}</p> : null}
     {connection ? <><p role="alert">{t(`ws.resume.${connection}`)}</p><button type="button" className="hs-btn sec" onClick={onRepair} disabled={disabled}>{t("ws.resume.repairAction")}</button></> : null}
-    <WorkspaceQuestionOptions id={question.id} options={question.options} t={t} disabled={blocked} onAnswer={onAnswer} onTypeAnswer={onTypeAnswer} />
+    {typedChoices
+      ? <WorkspaceToolRecoveryOptions details={details} t={t} disabled={blocked} choose={action => typedChoices(question.id, { kind: "tool_problem", action })} />
+      : <WorkspaceQuestionOptions id={question.id} options={question.options} reason={question.reason} t={t} disabled={blocked} onAnswer={onAnswer} onTypeAnswer={onTypeAnswer} />}
+    {details.canContinueWithAssumption && onDecide ? <div className="wsd-ask-options">
+      <button type="button" className="hs-btn sec" disabled={blocked || !assumption || assumption.length > 500 || assumption === "/continue"}
+        onClick={() => onDecide(question.id, { kind: "continue_with_assumption", assumption })}>{t("ws.question.assume")}</button>
+      <small>{t("ws.question.assumeHint")}</small>
+    </div> : null}
     <footer className="wsd-ask-foot"><small>{t(hasChoices ? "ws.question.composerHint" : "ws.question.freeTextHint")} {t("ws.question.saved")} {t("ws.question.noDefault")}</small>{onPause ? <button type="button" className="hs-btn sec" data-question-action="pause" disabled={disabled || !supported || finishing} onClick={() => onPause(question.id)}>{t("ws.question.pause")}</button> : null}</footer>
   </section>;
 }
@@ -88,8 +143,9 @@ function WorkspaceAsyncQuestion({ ask, t, disabled, onAnswer, onTypeAnswer, viaC
   const titleId = `async-question-${ask.requestId}`;
   return <section className="wsd-ask is-async" aria-labelledby={titleId} data-delivery="async">
     <header className="wsd-ask-head"><QuestionMarkCircleIcon className="hico" aria-hidden="true" /><span className="wsd-ask-title">{item.header ?? t("ws.question.async.title")}</span></header>
-    <p id={titleId} className="wsd-user-question-text">{item.question}</p>
-    <WorkspaceQuestionOptions id={ask.requestId} options={item.options} t={t} disabled={disabled} onAnswer={onAnswer} onTypeAnswer={onTypeAnswer} />
+    <p id={titleId} className="wsd-user-question-text">{workspaceQuestionText(t, { question: item.question, reason: ask.metadata.reason })}</p>
+    <QuestionContext details={workspaceQuestionDetails(ask.metadata)} question={item.question} t={t} />
+    <WorkspaceQuestionOptions id={ask.requestId} options={item.options} reason={ask.metadata.reason} t={t} disabled={disabled} onAnswer={onAnswer} onTypeAnswer={onTypeAnswer} />
     <footer className="wsd-ask-foot"><small>{viaComposer ? `${t(answerChoices(item.options).length ? "ws.question.async.composerHint" : "ws.question.freeTextHint")} ` : ""}{t("ws.question.async.note")}</small></footer>
   </section>;
 }

@@ -1,4 +1,4 @@
-import { HOST_LOGIN_ONLY_RUNTIMES, inheritsPersonalExtensions, manualRuntimeInstallUrl } from "./runtime-expansion";
+import { HOST_LOGIN_ONLY_RUNTIMES, inheritsPersonalExtensions, manualRuntimeInstallUrl, runtimeDiscoveryReason, runtimeUnavailableReasonKey } from "./runtime-expansion";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { WorkspaceRuntimeProxy } from "./WorkspaceRuntimeProxy";
 import { useWorkspaceLocale } from "./workspace-shell-hooks";
@@ -15,9 +15,8 @@ import type { RuntimeApprovalCard, RuntimeLoginSource, WorkspaceDevModel, Worksp
 // Settings never probes models on open (that would start the engine with its sign-in), so it never says
 // «ready to use»: Core `ready` only means files and login source were confirmed. «Ready» is reserved
 // for a successful model listing (DESIGN.md §11.4; coordinator decision 2026-11-12).
-const UNAVAILABLE_REASONS = ["not_installed", "unsafe_file", "legacy_unsupported", "adapter_pending", "detection_failed", "host_login_required"];
 function runtimeUseText(t: (key: Key, values?: Record<string, string | number>) => string, use?: string, reason?: string): string | null {
-  if (use === "unavailable") return t("ws.rf.status.unavailable", { reason: t(`ws.rf.reason.${UNAVAILABLE_REASONS.includes(reason ?? "") ? reason : "unknown"}` as Key) });
+  if (use === "unavailable") return t("ws.rf.status.unavailable", { reason: t(runtimeUnavailableReasonKey(reason)) });
   return use === "ready" ? t("ws.runtimes.status.enabled") : use === "confirm_first_use" ? t("ws.runtimes.status.installedNotEnabled")
     : use === "confirm_update" || use === "detecting" ? t(`ws.rf.status.${use}` as Key) : null;
 }
@@ -213,10 +212,14 @@ export default function WorkspaceRuntimeSettings({ model, workspace, onDirty }: 
     catch { setCard(null); setNotice("ws.runtimes.unknown"); } finally { setPending(false); } };
   const runtimeOptions = workspace.runtimes?.options ?? [];
   // Engines that are not installed fold into one «Other engines · N not installed» row (settings IA audit, runtimes).
-  const missingRuntimes = runtimeOptions.filter(runtime => runtime.state === "not_installed" && !runtime.registered);
+  const incompleteRuntimes = workspace.runtimes?.detection?.incomplete ?? [];
+  const missingRuntimes = runtimeOptions.filter(runtime => runtime.state === "not_installed" && !runtime.registered
+    && !runtime.path && !incompleteRuntimes.includes(runtime.runtimeId)
+    && (!runtime.unavailableReason || runtime.unavailableReason === "not_installed"));
   return <section className="wsd-runtime-settings" aria-label={t("ws.runtimes.title")}><h3>{t("ws.settings.page.runtimes")}</h3><p>{t("ws.runtimes.note")}</p><p className="wsd-runtime-ready-note">{t("ws.onboarding.engine.readyNote")}</p>
     <button disabled={detecting || pending} onClick={() => { setDetecting(true); setChecked(false); setNotice(""); void model.detectRuntimes().then(() => setChecked(true)).catch(() => setNotice("ws.runtimes.detectFailed")).finally(() => setDetecting(false)); }}>{t(detecting ? "ws.runtimes.detecting" : "ws.runtimes.detect")}</button>
-    {workspace.runtimes?.detection?.completedAt ? <p role="status" className="wsd-runtime-checked">{t("ws.rf.lastChecked", { time: new Date(workspace.runtimes.detection.completedAt).toLocaleTimeString(locale === "en" ? "en" : locale === "zh-Hant" ? "zh-TW" : "zh-CN", { hour: "2-digit", minute: "2-digit" }) })}{workspace.runtimes.detection.running || workspace.runtimes.detection.incomplete.length ? ` · ${t("ws.rf.stillChecking")}` : ""}</p> : null}
+    {workspace.runtimes?.detection?.completedAt ? <p role="status" className="wsd-runtime-checked">{t("ws.rf.lastChecked", { time: new Date(workspace.runtimes.detection.completedAt).toLocaleTimeString(locale === "en" ? "en" : locale === "zh-Hant" ? "zh-TW" : "zh-CN", { hour: "2-digit", minute: "2-digit" }) })}{workspace.runtimes.detection.running ? ` · ${t("ws.rf.stillChecking")}` : workspace.runtimes.detection.incomplete.length
+      ? ` · ${t("ws.rf.reason.detection_failed")}` : ""}</p> : null}
     <div className="wsd-runtime-list"><div className="wsd-connection wsd-runtime-row" data-engine="pi"><div><strong>Pi</strong><small>{t("ws.runtimes.builtIn")}</small><small>{t("ws.runtimes.piNote")}</small>
       <small data-runtime-status="pi" aria-live={piCheckable(model, workspace) ? "polite" : undefined}>{piCheckable(model, workspace) ? checkStatus("pi", t("ws.runtimes.status.enabled")) : t("ws.onboarding.engine.status.needsConnection")}</small>{checkWarning("pi")}</div>
       {piCheckable(model, workspace) ? checkButton("pi", "Pi") : null}</div>
@@ -259,7 +262,10 @@ export default function WorkspaceRuntimeSettings({ model, workspace, onDirty }: 
   function renderRuntime(runtime: (typeof runtimeOptions)[number]) {
       const unavailableForColleagues = runtime.registered && runtime.generalAgentDriverAvailable === false && runtime.runtimeId !== "kimi";
       // Core runtime-form: a read-only status; first use is confirmed in the colleague form, not here.
-      const formStatus = runtimeUseText(t, runtime.use, runtime.unavailableReason);
+      const incomplete = incompleteRuntimes.includes(runtime.runtimeId);
+      const reason = runtimeDiscoveryReason(runtime.unavailableReason ?? (runtime.state === "not_installed" ? "not_installed" : undefined), Boolean(runtime.path), incomplete);
+      const formStatus = runtimeUseText(t, (runtime.use === undefined || runtime.use === "unavailable") && reason === "detection_failed"
+        ? "unavailable" : runtime.use, reason);
       // Only an enabled engine can be checked; «Installed · not enabled» and missing engines have nothing to list yet.
       const checkable = runtime.registered && runtime.use === "ready";
       const users = (workspace.agents ?? []).filter(agent => agent.state !== "archived" && agent.runtime.id === runtime.runtimeId).map(agent => agent.identity.displayName);
@@ -268,7 +274,7 @@ export default function WorkspaceRuntimeSettings({ model, workspace, onDirty }: 
       {users.length ? <small data-runtime-users="true">{t("ws.rf.usedBy", { names: users.join("、") })}</small> : null}
       {manualRuntimeInstallUrl(runtime.runtimeId) ? <small>{t("ws.runtimeExpansion.hostLogin")}</small> : null}
 
-      {manualRuntimeGuide(runtime.runtimeId) ? <small>{t(runtime.state === "not_installed" && checked && !detecting ? "ws.runtimes.manualInstall" : "ws.runtimes.hostLoginOnly")} <a href={manualRuntimeGuide(runtime.runtimeId)!} target="_blank" rel="noreferrer">{t("ws.runtimes.manualGuide")}</a></small> : null}
+      {manualRuntimeGuide(runtime.runtimeId) ? <small>{t(missingRuntimes.includes(runtime) && checked && !detecting ? "ws.runtimes.manualInstall" : "ws.runtimes.hostLoginOnly")} <a href={manualRuntimeGuide(runtime.runtimeId)!} target="_blank" rel="noreferrer">{t("ws.runtimes.manualGuide")}</a></small> : null}
       {unavailableForColleagues ? <small>{t("ws.runtimes.driverNote")}</small> : null}
       {runtime.path || unavailableForColleagues || manualRuntimeInstallUrl(runtime.runtimeId) || runtime.runtimeId === "kimi" ? <details className="wsd-runtime-details"><summary>{t("ws.runtimes.details")}</summary>
         {runtime.path ? <><small>{t("ws.runtimes.detectedPath")}</small><code className="wsd-root wsd-runtime-path">{runtime.path}</code></> : null}
@@ -284,8 +290,8 @@ export default function WorkspaceRuntimeSettings({ model, workspace, onDirty }: 
       </div> : null}
       {runtime.state === "detected" && runtime.use ? <small data-first-use="true">{t("ws.rf.firstUseNote")}</small>
         : runtime.state === "detected" ? <button className="wsd-primary" disabled={pending || detecting} onClick={() => { setLoginSource(runtime.runtimeId === "agy" ? "isolated" : "host"); setLocal(runtime); }}>{t("ws.runtimes.useLocal")}</button>
-        : runtime.state === "not_installed" && manualRuntimeInstallUrl(runtime.runtimeId) ? <div><p>{t("ws.runtimeExpansion.manualInstall")}</p><a href={manualRuntimeInstallUrl(runtime.runtimeId)!} target="_blank" rel="noopener noreferrer">{t("ws.runtimeExpansion.instructions")}</a></div>
-        : runtime.state === "not_installed" && !runtime.path && !manualRuntimeGuide(runtime.runtimeId) ? <button disabled={pending || downloading || detecting || !checked} onClick={() => void propose(runtime.runtimeId)}>{t("ws.runtimes.install")}</button> : null}
+        : missingRuntimes.includes(runtime) && manualRuntimeInstallUrl(runtime.runtimeId) ? <div><p>{t("ws.runtimeExpansion.manualInstall")}</p><a href={manualRuntimeInstallUrl(runtime.runtimeId)!} target="_blank" rel="noopener noreferrer">{t("ws.runtimeExpansion.instructions")}</a></div>
+        : missingRuntimes.includes(runtime) && !manualRuntimeGuide(runtime.runtimeId) ? <button disabled={pending || downloading || detecting || !checked} onClick={() => void propose(runtime.runtimeId)}>{t("ws.runtimes.install")}</button> : null}
     </div>;
   }
 }

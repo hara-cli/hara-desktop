@@ -91,6 +91,7 @@ export function WorkspaceFolderGrants({ model, scope, canAdd, disabled, refreshK
     <h3>{t("ws.folderGrants.title")}</h3>
     {canAdd ? <div className="hd-folder-grant-entry">
       <p className="hd-inspector-note">{t("ws.folderGrants.readOnlyNote")}</p>
+      <p className="hd-inspector-note">{t("ws.folderGrants.memoryOwnerChoice")}</p>
       <FolderReadDisclosure id={disclosure} t={t} />
       <button type="button" className="hs-btn pri" aria-describedby={disclosure} onClick={add}
         disabled={disabled || busy || !list || Boolean(removing)}>{t("ws.folderGrants.add")}</button>

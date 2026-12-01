@@ -329,7 +329,8 @@ test("the high loop-safety checkpoint renders explicit Continue and Stop without
     const t = makeT(language), question = { ...q, reason: "runaway_guard", question: copy, options: ["Continue", "Stop"] };
     const html = render(h(WorkspaceUserQuestion, { conversation: { ...conversation, pendingQuestion: question }, t, disabled: false, supported: true, onAnswer() {}, onRepair() {} }));
     assert(html.includes(t("ws.question.reason.runaway_guard"))); assert(html.includes(t("ws.question.template.runaway_guard")));
-    assert(html.includes(">Continue</button>")); assert(html.includes(">Stop</button>"));
+    assert(html.includes(`>${t("ws.question.guardContinue")}</button>`));
+    assert(html.includes(`>${t("ws.question.guardStop")}</button>`));
     assert.equal(html.includes(t("ws.question.reason.budget_warning")), false);
   }
 });

@@ -16,7 +16,7 @@ const settingsChrome = { exports: {} };
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const source = readFileSync(new URL("../src/WorkspaceRuntimeSettings.tsx", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } });
-function mount(locale, initialState) {
+function mount(locale, initialState, foundPath = false) {
   const slots = [], effects = [], calls = []; let cursor = 0, dirty = false, tree;
   const hooks = {
     useRef(value) { const index = cursor++; return slots[index] ??= { current: value }; },
@@ -41,7 +41,7 @@ function mount(locale, initialState) {
   const model = { async detectRuntimes() { calls.push("detect"); }, async registerLocalRuntime() { calls.push("register"); } };
   const row = state => ({ runtimeId: "copilot", label: "GitHub Copilot", installed: state === "detected", registered: false,
     version: state === "detected" ? "1.0.105" : null, fingerprint: state === "detected" ? "fixture" : null,
-    path: "/fixture/copilot", loginSource: "host", generalAgentDriverAvailable: false, state });
+    path: state !== "not_installed" || foundPath ? "/fixture/copilot" : null, loginSource: "host", generalAgentDriverAvailable: false, state });
   let workspace = { workspaceId: "fixture", resourceGeneration: "generation-one", runtimes: { options: [row(initialState)], operations: [] } };
   function render(state) {
     if (state) workspace = { ...workspace, runtimes: { ...workspace.runtimes, options: [row(state)] } };
@@ -85,5 +85,15 @@ for (const locale of ["en", "zh-Hans", "zh-Hant"]) test(`the not-installed fold 
     assert.equal(before.includes(f.t("ws.runtimes.otherMissing", { n: 1 })), false);
     const after = await f.flush(); assert.deepEqual(f.calls, ["detect"]);
     assert.ok(after.includes(`<summary>${f.t("ws.runtimes.otherMissing", { n: 1 })}</summary>`), "the count appears once detection has completed");
+  } finally { f.dispose(); }
+});
+
+test("a known binary with a contradictory missing state stays visible as an incomplete probe", async () => {
+  const f = mount("zh-Hant", "not_installed", true);
+  try {
+    const html = await f.flush();
+    assert.ok(html.includes(f.t("ws.rf.reason.detection_failed")));
+    assert.doesNotMatch(html, /wsd-runtime-missing/);
+    assert.equal(html.includes(f.t("ws.runtimeExpansion.manualInstall")), false);
   } finally { f.dispose(); }
 });

@@ -47,6 +47,9 @@ import { WorkspaceDevModel, workspaceAsyncAsks, type ColleagueCreateDraft, type 
 import { parseColleagueScheduleRequest, type ColleagueScheduleDraft } from "./colleague-schedule.js";
 import { useStableWorkspaceTheme } from "./WorkspaceSettingsPanels";
 import { Avatar, ColleaguesPage, ShellDialog, WorkspaceConversationCapsule } from "./WorkspaceShell";
+import { WorkspaceConversationPill } from "./WorkspaceConversationPill";
+import { workspaceQuestionDetails } from "./workspace-question-details";
+import { workspaceRecoveryPromptVisible } from "./workspace-resume";
 import { useWorkspaceLocale, useWorkspaceOverview, workspacePlatform } from "./workspace-shell-hooks";
 import { conversationTimeline, normalizeShellRoute, pendingApprovals, transcriptBlocks, type AwaitItem } from "./workspace-shell-state";
 import { captureWorkspaceReadingPosition } from "./workspace-chat-scroll";
@@ -475,6 +478,8 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   const recoveryAnswerId = !view.freshTask && recoveryReply?.scope === scope && retainedQuestion?.id === recoveryReply?.questionId
     ? retainedQuestion?.id : undefined;
   const question = view.freshTask ? null : workspace?.conversation.pendingQuestion ?? null;
+  const questionDecisions = agent?.runtime.id === "pi" && model.supportsQuestionDecisions?.()
+    ? model.decideQuestion.bind(model) : undefined;
   const canSend = Boolean(workspace && agent?.state === "active" && hasConnection && (!view.runtimeBlocked || question || recoveryAnswerId)
     && view.draft.trim() && !view.sending && !view.runtimeChanging && !busy && !view.pendingUnknown && !disconnected);
   // A retained answer, a new task and the normal composer use the same input.
@@ -729,6 +734,19 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
     setBrowser(false);
     setInspector(true);
   };
+  const waitReport = workspace ? currentWaitReport(workspace.conversation, stageReports, localWait) : undefined;
+  const compactWaitFailure = Boolean(workspace && compactFailureHandled(workspace.conversation, waitReport));
+  const rateLimitCard = compactWaitFailure && waitReport?.errorKind === "runtime_rate_limit";
+  const visibleQuestion = question ?? (!view.freshTask && workspace && workspaceRecoveryPromptVisible(workspace.conversation, view.dismissedRecoveryIdentity) ? retainedQuestion : null);
+  const capsule = {
+    mainIdentity: agent?.kind === "main", empty: Boolean(workspace && !workspace.conversation.history.length),
+    name: route.section === "workspace" ? t("vg.workspace") : inChannel ? selectedChannel?.name ?? t("ws.channels.local") : route.section === "colleagues" ? t("ws.nav.colleagues") : agent?.identity.displayName ?? "Hara",
+    detail: inChannel ? selectedChannel?.memberIds.map(id => agents.find(row => row.agentId === id)?.identity.displayName).filter(Boolean).join(" · ")
+      : agent ? `${agent.kind === "main" ? r("orchestrator") : agent.identity.title ?? t("ws.role.colleague")} · ${agent.runtime.id === "pi" ? "Pi" : agent.runtime.label}` : undefined,
+    avatar: inChannel ? <span className="hs-ava" aria-hidden="true"><UsersIcon className="hico" /></span> : <Avatar agent={agent} />,
+    label: r("manage"), expanded: inspector && !browser, disabled: !workspace,
+    onOpen: () => { setBrowser(false); setInspector(true); },
+  };
   return <WorkspaceAgentAppearance.Provider value={appearanceSupported}><div className="hs wsd-app vg-app hd-redesign" lang={locale} data-platform={workspacePlatform()} data-workspace-mode={mode}><div className="hs-frame"><div style={conversationStyle} className={`hs-win${browser ? " has-browser" : showColleagueInspector || showGroupInspector || showContextInspector ? " has-inspector" : ""}`}>
     <WorkspaceSidebarC locale={locale} workspaceId={view.workspaceId} workspaceName={workspace?.label ?? t("vg.workspace")} directory={view.directory} main={mainAgent} mainPreview={mainActivity.preview} mainEntry={mainEntry}
       mainActive={route.section === "chat" && view.agentId === mainAgent?.agentId} selectedId={inChannel ? `channel:${channelView.channelId}` : route.section === "chat" ? view.agentId : null}
@@ -742,12 +760,14 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
       onSettings={() => setSettings(true)} onAccount={() => openSettingsPage("general")} onRenameWorkspace={workspace ? () => { setWorkspaceRename(workspace.workspaceId); setWorkspaceNameDraft(workspace.label); } : undefined} />
     <main className="hs-chat wsd-chat" inert={modalOpen} onPointerDown={event => { if (inspector && window.innerWidth < 1100 && !(event.target as Element).closest(".hd-header")) setInspector(false); }}>
       <header className="hs-head wsd-header hd-header">
-        <WorkspaceConversationCapsule
-          mainIdentity={agent?.kind === "main"} empty={Boolean(workspace && !workspace.conversation.history.length)}
-          name={route.section === "workspace" ? t("vg.workspace") : inChannel ? selectedChannel?.name ?? t("ws.channels.local") : route.section === "colleagues" ? t("ws.nav.colleagues") : agent?.identity.displayName ?? "Hara"}
-          detail={inChannel ? selectedChannel?.memberIds.map(id => agents.find(row => row.agentId === id)?.identity.displayName).filter(Boolean).join(" · ") : agent ? `${agent.kind === "main" ? r("orchestrator") : agent.identity.title ?? t("ws.role.colleague")} · ${agent.runtime.id === "pi" ? "Pi" : agent.runtime.label}` : undefined}
-          avatar={inChannel ? <span className="hs-ava" aria-hidden="true"><UsersIcon className="hico" /></span> : <Avatar agent={agent} />}
-          label={r("manage")} expanded={inspector && !browser} disabled={!workspace} onOpen={() => { setBrowser(false); setInspector(true); }} />
+        {workspace && route.section === "chat"
+          ? <WorkspaceConversationPill key={JSON.stringify([scope, view.agentId, workspace.conversation.sessionId])}
+            {...capsule} model={model} scroll={scroll} busy={busy} runId={workspace.conversation.runId} reports={stageReports}
+            disconnected={Boolean(disconnected)} showTrace={theme.appearance.showLiveTrace !== false} t={t}
+            blocked={visibleQuestion?.reason === "tool_problem" && workspaceQuestionDetails(visibleQuestion).failures.length > 0}
+            rateLimitCard={rateLimitCard} folder={Boolean(folderAccess)} question={Boolean(visibleQuestion)}
+            approval={liveApprovals.length > 0} asyncQuestion={asyncAsks.length > 0} />
+          : <WorkspaceConversationCapsule {...capsule} />}
         <div className="hd-header-actions">
         {!inChannel && workspace && route.section === "chat" && model.supportsNativeSessions() && workspace.conversation.nativeSession ? <button type="button" className="hs-icon" aria-label={r("newSession")} data-new-native-session={model.supportsNativeSessions() && workspace.conversation.nativeSession ? "true" : undefined}
           disabled={Boolean(disconnected) || view.sending || view.runtimeChanging || view.pendingUnknown || busy || Boolean(question) || Boolean(workspace.conversation.pendingInteractions?.length)}
@@ -807,8 +827,8 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
               <div className="vg-chat-schedule-actions"><button disabled={scheduleBusy || !pendingSchedule.draft.name.trim() || !pendingSchedule.draft.schedule.trim() || !pendingSchedule.draft.task.trim()} onClick={() => void confirmSchedule()}>{scheduleBusy ? t("ws.scheduleDraft.creating") : t("ws.scheduleDraft.create")}</button><button disabled={scheduleBusy} onClick={() => { model.setDraft(pendingSchedule.draft.task); setPendingSchedule(null); setScheduleError(""); }}>{t("ws.rf.cancel")}</button></div>
             </section> : null}
             {scheduleNotice?.scope === scope && scheduleNotice.agentId === agent?.agentId && !pendingSchedule ? <p className="vg-schedule-notice" role="status">{t("ws.scheduleDraft.createdNotice", { name: scheduleNotice.name })}</p> : null}
-            {liveApprovals.map(card => <ApprovalCard key={card.id} card={card} model={model} t={t} locale={locale} onRestoreArchived={model.supportsAgentArchive() ? async target => { await model.setAgentArchived(target, false); } : undefined} disabled={Boolean(disconnected)} />)}
-            {retainedQuestion || !compactFailureHandled(workspace.conversation, currentWaitReport(workspace.conversation, stageReports, localWait)) ? <WorkspaceTaskRecovery runtimeStages={stageReports} conversation={workspace.conversation} t={t} disabled={Boolean(disconnected) || view.sending || view.runtimeChanging || view.pendingUnknown}
+            {liveApprovals.map(card => <div data-pill-target="approval" key={card.id}><ApprovalCard card={card} model={model} t={t} locale={locale} onRestoreArchived={model.supportsAgentArchive() ? async target => { await model.setAgentArchived(target, false); } : undefined} disabled={Boolean(disconnected)} /></div>)}
+            {retainedQuestion || !compactWaitFailure ? <WorkspaceTaskRecovery runtimeStages={stageReports} conversation={workspace.conversation} t={t} disabled={Boolean(disconnected) || view.sending || view.runtimeChanging || view.pendingUnknown}
               runtimeVersion={runtimeVersionFor(workspace.runtimes?.options, agent?.runtime.id)}
               runtimeId={agent?.runtime.id} loginSource={workspace.runtimes?.options.find(row => row.runtimeId === agent?.runtime.id)?.loginSource} onLogin={() => openSettingsPage("runtimes")} onRescan={() => void model.detectRuntimes().catch(() => {})}
               onRuntimeSettings={() => openSettingsPage("runtimes")}
@@ -821,6 +841,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
                 if (!agent || !row?.fingerprint) return;
                 void model.applyRuntimeForm(agent, { runtimeId: agent.runtime.id as AgentRuntimeId, confirm: { fingerprint: row.fingerprint, loginSource: row.loginSource ?? "host" } })
                   .then(result => { if (!result.failed) void model.send(true); }).catch(() => { /* The card stays; Settings shows the reason. */ }); }}
+              onDecide={questionDecisions}
               onAnswerRecovery={model.supportsChatRecovery?.() ? questionId => {
                 model.cancelFreshTask();
                 setRecoveryReply({ scope, questionId });
@@ -837,11 +858,12 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
               model={model} scope={folderAccess} name={agent?.identity.displayName ?? "Hara"} t={t} locale={locale}
               disabled={Boolean(disconnected) || view.sending || view.runtimeChanging || view.pendingUnknown} /> : null}
             {question ? <WorkspaceUserQuestion key={`${scope}:${question.id}`} conversation={workspace.conversation} t={t}
+              onDecide={questionDecisions} assumptionDraft={view.draft}
               disabled={Boolean(disconnected) || view.sending || view.pendingUnknown} supported={model.supportsUserQuestions?.() === true}
               onTypeAnswer={() => input.current?.focus()} onAnswer={(questionId, answer) => void model.answer(questionId, answer)} onPause={questionId => void model.pauseQuestion(questionId)} onRepair={() => { setSettingsPage("connections"); setSettings(true); }} /> : null}
             {!disconnected && liveTraceSupported ? <AssistantDraft model={model} t={t} follow={followPreview} /> : null}
             <WorkspaceWaiting key={`${scope}:${workspace.conversation.sessionId}`} model={model} t={t} name={agent?.identity.displayName ?? "Hara"} mascot={!agent || agent.kind === "main"} runtime={agent?.runtime.label ?? "Hara"} disabled={Boolean(disconnected) || view.runtimeChanging}
-              onSettings={() => openSettingsPage("runtimes")} /><div ref={end} />
+              onSettings={() => openSettingsPage("runtimes")} /><div ref={end} data-pill-progress-end="" />
           </div>}
       </div>
       {workspace && inChannel ? <LocalChannelComposer showAutonomy={false} key={`${scope}:${channelView.channelId}`} view={channelView} model={channels} colleagues={colleagues} t={t} disconnected={!!disconnected} hasConnection={hasConnection} configure={() => void connect()} /> : null}

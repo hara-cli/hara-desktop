@@ -1,5 +1,7 @@
 // Pure rules for the colleague engine form (runtime-form-1105, Jeff 2026-11-05: layout A).
 // No I/O here: the component and tests share exactly these decisions.
+import { runtimeUnavailableReasonKey } from "./runtime-expansion.ts";
+export { runtimeDiscoveryReason } from "./runtime-expansion.ts";
 
 /** Preserve the model-default sentinel; Codex resolves its catalog default to a concrete per-turn effort. Distinct from "auto" (Hara picks per message). */
 export const ENGINE_DEFAULT_EFFORT = "engine-default";
@@ -69,15 +71,10 @@ export function changedFields(current: { runtimeId: string }, draft: { runtimeId
   return fields;
 }
 
-/** An incomplete probe is evidence of uncertainty, even if an older projection says missing. */
-export function runtimeDiscoveryReason(reason: string | undefined, foundPath: boolean, incomplete: boolean): string | undefined {
-  return reason === "not_installed" && (foundPath || incomplete) ? "detection_failed" : reason;
-}
-
 /** Engine row status text key and its reason key, from Core's runtime-form projection. */
 export function engineStatus(use: string | undefined, reason: string | undefined): { key: string; reasonKey?: string } | null {
   if (!use) return null;
-  if (use === "unavailable") return { key: "ws.rf.status.unavailable", reasonKey: `ws.rf.reason.${["not_installed", "unsafe_file", "legacy_unsupported", "adapter_pending", "detection_failed", "host_login_required"].includes(reason ?? "") ? reason : "unknown"}` };
+  if (use === "unavailable") return { key: "ws.rf.status.unavailable", reasonKey: runtimeUnavailableReasonKey(reason) };
   return ["ready", "confirm_first_use", "confirm_update", "detecting"].includes(use) ? { key: `ws.rf.status.${use}` } : null;
 }
 

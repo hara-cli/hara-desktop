@@ -61,7 +61,9 @@ test("inherited Kimi diagnostics preserve the closed extension field and reject 
   assert.equal(parseRuntimeFailure(prefix + JSON.stringify(current).replace('"inherited"', '"inherited","extensionsIsolation":"inherited"')), null);
   for (const locale of ["en", "zh-Hans", "zh-Hant"]) {
     const summary = runtimeDiagnosticSummary(current, makeT(locale));
-    assert.ok(summary.includes("extensionsIsolation: inherited")); assert.ok(summary.includes(runtimeSelection.runtimePersonalExtensionsNotice("kimi", locale)));
+    assert.ok(summary.includes(makeT(locale)("ws.runtimeDiagnostic.extensionsIsolation")));
+    assert.doesNotMatch(summary, /extensionsIsolation: inherited/);
+    assert.ok(summary.includes(runtimeSelection.runtimePersonalExtensionsNotice("kimi", locale)));
   }
 });
 

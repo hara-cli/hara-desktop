@@ -171,7 +171,8 @@ test("inherited extension diagnostics remain closed, backward compatible and loc
     for (const locale of ["en", "zh-Hans", "zh-Hant"]) {
       const html = render(h(WorkspaceTaskRecovery, props(error, locale, runtime)));
       assert.ok(html.includes(makeT(locale)("ws.runtimeDiagnostic.extensionsIsolation")));
-      assert.ok(html.includes("inherited"));
+      assert.ok(html.includes(makeT(locale)("ws.runtimes.extensionsInherited")));
+      assert.doesNotMatch(html, /extensionsIsolation: inherited/);
     }
   }
   for (const overrides of [{ runtime: "codex", extensionsIsolation: "inherited" }, { runtime: "claude", extensionsIsolation: "inherited" },

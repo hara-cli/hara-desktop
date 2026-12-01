@@ -81,6 +81,7 @@ export function WorkspaceFolderAccessCard({ model, scope, name, t, disabled, loc
     <h3 id={title}>{t("ws.folderAccess.title", { name })}</h3>
     <p className="hd-folder-grant-path"><bdi>{request.path}</bdi></p>
     <p>{t("ws.folderAccess.readScope")}</p>
+    <p className="hd-inspector-note">{t("ws.folderAccess.memoryOwnerChoice")}</p>
     <p className={unverified ? "hd-folder-request-unverified" : "hd-inspector-note"}>{t(`ws.folderAccess.source.${source}`)}
       {" · "}<time dateTime={request.requestedAt}>{t("ws.folderAccess.requestedAt", {
         time: new Date(request.requestedAt).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" }),

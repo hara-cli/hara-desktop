@@ -1,7 +1,7 @@
 import { HaraIdentityAura } from "./HaraIdentityAura";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ChevronRightIcon, ClipboardDocumentCheckIcon, InboxStackIcon, UsersIcon } from "@heroicons/react/24/outline";
+import { CheckCircleIcon, ChevronDownIcon, ChevronRightIcon, ClipboardDocumentCheckIcon, ClockIcon, HandRaisedIcon, InboxStackIcon, QuestionMarkCircleIcon, ShieldCheckIcon, UsersIcon } from "@heroicons/react/24/outline";
 import { WorkspaceAgentAvatar } from "./WorkspaceAgentAvatar";
 import type { makeT } from "./i18n";
 import type { WorkspaceDevAgent } from "./workspace-dev-state";
@@ -14,13 +14,24 @@ export function Avatar({ agent, large = false }: { agent?: WorkspaceDevAgent; la
   return <WorkspaceAgentAvatar agent={agent} large={large} />;
 }
 /** Identity stays available without repeating it on every private message. */
-export function WorkspaceConversationCapsule({ name, detail, avatar, label, expanded, disabled, onOpen, mainIdentity = false, empty = false }: {
+export function WorkspaceConversationCapsule({ name, detail, avatar, label, expanded, disabled, onOpen, mainIdentity = false, empty = false, activity }: {
   name: string; detail?: string; avatar: ReactNode; label: string; expanded: boolean; disabled?: boolean; onOpen: () => void; mainIdentity?: boolean; empty?: boolean;
+  activity?: { kind: "blocked" | "limited" | "waiting" | "working" | "done"; waitingForAccess?: boolean;
+    label: string; outside: boolean; hint: string; jump(): void };
 }) {
   const detailId = useId();
-  return <button type="button" className="hd-conversation-capsule" aria-label={`${name} · ${label}`}
-    aria-expanded={expanded} aria-describedby={detail ? detailId : undefined} aria-controls="workspace-inspector" disabled={disabled} title={detail ? `${name} · ${detail}` : name} onClick={onOpen}>
+  const action = activity ? `${activity.label} · ${activity.hint}` : label;
+  const Icon = activity?.kind === "blocked" ? HandRaisedIcon : activity?.kind === "limited" ? ClockIcon
+    : activity?.kind === "waiting" ? activity.waitingForAccess ? ShieldCheckIcon : QuestionMarkCircleIcon : CheckCircleIcon;
+  return <button type="button" className="hd-conversation-capsule" aria-label={`${name} · ${action}`} data-pill-state={activity?.kind}
+    aria-expanded={activity ? undefined : expanded} aria-describedby={detail ? detailId : undefined} aria-controls={activity ? undefined : "workspace-inspector"}
+    disabled={disabled} title={activity ? `${name} · ${action}` : detail ? `${name} · ${detail}` : name}
+    onMouseDown={event => { if (activity && document.activeElement?.id === "workspace-composer-input") event.preventDefault(); }}
+    onClick={activity?.jump ?? onOpen}>
     {mainIdentity ? <HaraIdentityAura active={empty && !disabled} decorative>{avatar}</HaraIdentityAura> : avatar}<span className="hs-header-person"><strong>{name}</strong></span>
+    {activity ? <><span className="hd-pill-status" aria-hidden="true">{activity.kind === "working"
+      ? <i className="hd-pill-spinner" /> : <Icon />}<span>{activity.label}</span></span>
+      {activity.outside ? <span className="hd-pill-jump" aria-hidden="true"><span>{activity.hint}</span><ChevronDownIcon /></span> : null}</> : null}
     {detail ? <span className="hd-visually-hidden" id={detailId}>{detail}</span> : null}
   </button>;
 }

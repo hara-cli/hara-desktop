@@ -1,7 +1,9 @@
 import type { RuntimeStageReport } from "./runtime-stage-events";
+import { WorkspaceToolFailureDetails, WorkspaceToolRecoveryOptions, workspaceQuestionText } from "./WorkspaceUserQuestion";
+import { workspaceQuestionDetails, type WorkspaceQuestionDecision } from "./workspace-question-details";
 import { WorkspaceRuntimeVersion } from "./WorkspaceRuntimeVersion";
 import type { RuntimeVersionBinding } from "./runtime-version-drift";
-import type { makeT } from "./i18n";
+import type { Key, makeT } from "./i18n";
 import { useEffect, useState, type ReactNode } from "react";
 import { copyRuntimeDiagnostic, RUNTIME_FAILURE_MARKER, retryRuntimeFailure, runtimeCooldownRemaining, runtimeDiagnosticSummary, runtimeLoginCommand, type RuntimeFailureDiagnostic } from "./runtime-failure";
 import type { WorkspaceDevSnapshot } from "./workspace-dev-state";
@@ -14,11 +16,25 @@ export function WorkspaceTaskActivity({ conversation, name, t, children }: {
   return <div className="wsd-typing" role="status">{children}<span>{t(conversation.state === "draining" ? "ws.draining" : "ws.replying", { name })}</span><i /><i /><i /></div>;
 }
 
+const BUILT_IN_RECOVERY: Record<string, Key> = {
+  "the model returned an empty response after retrying": "ws.resume.builtIn.empty",
+  "the task stopped before completion": "ws.resume.builtIn.stopped",
+  "workspace execution failed": "ws.resume.builtIn.stopped",
+  "required user input is missing": "ws.resume.builtIn.missingInput",
+  "hara paused repeated tool work that was not producing durable progress": "ws.resume.builtIn.noProgress",
+  "native context limit reached. open a new session to continue.": "ws.native.limitBody",
+};
+
+function recoveryDetail(text: string, t: ReturnType<typeof makeT>): string {
+  const fixed = BUILT_IN_RECOVERY[text.trim().toLowerCase()];
+  return fixed ? t(fixed) : workspaceQuestionText(t, { reason: "tool_problem", question: text });
+}
+
 function RuntimeFailureDetails({ diagnostic, t, stages }: { diagnostic: RuntimeFailureDiagnostic; t: ReturnType<typeof makeT>; stages?: RuntimeStageReport[] }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "copyFailed">("idle");
   const summary = runtimeDiagnosticSummary(diagnostic, t, stages);
   return <details className="wsd-runtime-diagnostic" data-runtime-diagnostic="true">
-    <summary>{diagnostic.errorFirstLine ?? t("ws.runtimeDiagnostic.title")}</summary>
+    <summary>{t("ws.runtimeDiagnostic.title")}</summary>
     <pre tabIndex={0}>{summary}</pre>
     <button type="button" className="hs-btn sec" onClick={async () => {
       const clipboard = globalThis.navigator?.clipboard;
@@ -42,22 +58,32 @@ function RuntimeFailureRetry({ diagnostic, disabled, t, onContinue, label }: {
     <button type="button" className="hs-btn pri" data-recovery-retry="true" onClick={() => retryRuntimeFailure(diagnostic, disabled, onContinue)} disabled={disabled || remaining > 0}>{label ?? t("ws.resume.retry")}</button></>;
 }
 
-export function WorkspaceTaskRecovery({ conversation, t, disabled, continueDisabled = false, dismissedIdentity = null, runtimeId, loginSource, runtimeVersion, runtimeStages, runtimeUpdate = null, onConfirmUpdate, onContinue, onRepair, onDismiss, onLogin, onRescan, onRuntimeSettings, onNewSession, onAnswerRecovery }: {
+export function WorkspaceTaskRecovery({ conversation, t, disabled, continueDisabled = false, dismissedIdentity = null, runtimeId, loginSource, runtimeVersion, runtimeStages, runtimeUpdate = null, onConfirmUpdate, onContinue, onRepair, onDismiss, onLogin, onRescan, onRuntimeSettings, onNewSession, onAnswerRecovery, onDecide }: {
   conversation: WorkspaceDevSnapshot["conversation"]; t: ReturnType<typeof makeT>; disabled: boolean; continueDisabled?: boolean;
   dismissedIdentity?: string | null; runtimeId?: string; loginSource?: "host" | "isolated"; onContinue(): void; onRepair(): void; onDismiss?(): void;
   runtimeStages?: RuntimeStageReport[];   runtimeVersion?: RuntimeVersionBinding | null; onLogin?(): void; onRescan?(): void; onRuntimeSettings?(): void;
   onNewSession?(): void;
   onAnswerRecovery?(questionId: string): void;
+  onDecide?(questionId: string, decision: WorkspaceQuestionDecision): void;
   /** Core runtime-form: the bound engine's file was updated and needs one confirmation before it runs again. */
   runtimeUpdate?: { engine: string; version: string | null } | null; onConfirmUpdate?(): void;
 }) {
   if (!workspaceRecoveryPromptVisible(conversation, dismissedIdentity)) return null;
   const retainedQuestion = conversation.recoveryQuestion;
-  if (retainedQuestion && retainedQuestion.canContinue !== true) {
-    return <section className="wsd-resume" aria-labelledby="workspace-recovery-title" data-recovery="question">
-      <strong id="workspace-recovery-title">{t("ws.resume.questionTitle")}</strong>
+  const retainedDetails = workspaceQuestionDetails(retainedQuestion);
+  if (retainedQuestion && (retainedQuestion.canContinue !== true || retainedDetails.failures.length > 0)) {
+    const structured = retainedQuestion.reason === "tool_problem" && retainedDetails.failures.length > 0;
+    return <section className="wsd-resume" aria-labelledby="workspace-recovery-title" data-recovery="question" data-pill-target={structured ? "blocked" : "question"}>
+      <strong id="workspace-recovery-title">{structured ? t(retainedDetails.headingTarget ? "ws.question.failureFor" : "ws.question.failureHeading", { name: retainedDetails.headingTarget ?? "" }) : t("ws.resume.questionTitle")}</strong>
       <p>{t(`ws.question.template.${retainedQuestion.reason}`)}</p>
+      {structured ? <WorkspaceToolFailureDetails details={retainedDetails} t={t} /> : null}
+      {structured && onDecide && retainedDetails.choices.length > 0 ? <WorkspaceToolRecoveryOptions details={retainedDetails} t={t}
+        disabled={disabled || continueDisabled || conversation.resumeAdmission?.allowed === false || Boolean(connectionRecoveryReason(conversation))}
+        choose={action => onDecide(retainedQuestion.id, { kind: "tool_problem", action })} /> : null}
       <div className="wsd-resume-actions">
+        {structured && retainedQuestion.canContinue && !retainedDetails.choices.length ? <button type="button" className="hs-btn sec"
+          disabled={disabled || continueDisabled || conversation.resumeAdmission?.allowed === false || Boolean(connectionRecoveryReason(conversation))}
+          onClick={onContinue}>{t("ws.resume.action")}</button> : null}
         {retainedQuestion.reason === "tool_problem" && onAnswerRecovery ? <button type="button" className="hs-btn pri"
           disabled={disabled || continueDisabled} onClick={() => onAnswerRecovery(retainedQuestion.id)}>{t("ws.resume.answerQuestion")}</button> : null}
         {onDismiss ? <button type="button" className="hs-btn ghost" data-recovery-dismiss="true" onClick={onDismiss}
@@ -114,7 +140,7 @@ export function WorkspaceTaskRecovery({ conversation, t, disabled, continueDisab
     {finishing ? <p role="status" data-recovery-finishing="true">{t("ws.resume.finishing")}</p> : null}
     {reason ? <><p role={failed ? "alert" : "status"}>{t(`ws.resume.${reason}`)}</p><p>{t("ws.resume.repairBody")}</p>
       <div className="wsd-resume-actions"><button type="button" className="hs-btn sec" onClick={onRepair} disabled={disabled}>{t("ws.resume.repairAction")}</button>{dismiss}</div></>
-      : <>{runtime || detail || failed ? <p role="alert">{runtime ? t(piConnection && authFailure ? "ws.runtimeDiagnostic.piConnectionAuth" : hostOnly && authFailure ? "ws.runtimeExpansion.loginReuseFailed" : `ws.resume.runtime.${runtime.kind}.body`) : detail ?? t("ws.resume.failureUnknown")}</p> : null}<p>{t(runtime ? "ws.resume.runtime.body" : "ws.resume.body")}</p>
+      : <>{runtime || detail || failed ? <p role="alert">{runtime ? t(piConnection && authFailure ? "ws.runtimeDiagnostic.piConnectionAuth" : hostOnly && authFailure ? "ws.runtimeExpansion.loginReuseFailed" : `ws.resume.runtime.${runtime.kind}.body`) : detail ? recoveryDetail(detail, t) : t("ws.resume.failureUnknown")}</p> : null}<p>{t(runtime ? "ws.resume.runtime.body" : "ws.resume.body")}</p>
         {updated ? <p data-runtime-updated="true">{t("ws.rf.recoveryUpdatedBody", { version: updated.version ?? "" })}</p> : null}
         {runtime ? <p>{t(updated ? "ws.rf.noAutoSwitch" : "ws.resume.runtime.explicit")}</p> : null}
         {diagnostic?.homeMatchesAccount === false && !piConnection ? <p>{t("ws.runtimeDiagnostic.homeMismatch")}</p> : null}

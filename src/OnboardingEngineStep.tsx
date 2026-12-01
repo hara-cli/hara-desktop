@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { Key } from "./i18n";
 import { SettingsAdvanced } from "./SettingsChrome";
 import { useWorkspaceLocale } from "./workspace-shell-hooks";
-import { manualRuntimeInstallUrl } from "./runtime-expansion";
+import { manualRuntimeInstallUrl, runtimeDiscoveryReason, runtimeUnavailableReasonKey } from "./runtime-expansion";
 import { manualRuntimeGuide, NETWORK_ERROR, runEngineCheck, WorkspaceConnectionForm, type EngineCheck } from "./WorkspaceRuntimeSettings";
 import { WorkspaceRuntimeProxy } from "./WorkspaceRuntimeProxy";
 import { OnboardingSheet, type OnboardingStepProps } from "./WorkspaceOnboarding";
@@ -43,7 +43,12 @@ export function engineRows(workspace: WorkspaceDevSnapshot, checks: Record<strin
     if (runtime.use === "detecting" || detecting && !runtime.registered && runtime.state !== "detected") return { ...base, status: "ws.onboarding.engine.status.checking", tone: "draft", detail: t("ws.onboarding.engine.checkingNote"), selectable: false, dim: true };
     if (runtime.use === "confirm_first_use" || runtime.use === "confirm_update") return { ...base, status: runtime.use === "confirm_update" ? "ws.onboarding.engine.status.updated" : "ws.onboarding.engine.status.confirm", tone: "warn", detail: t("ws.onboarding.engine.confirmNote"), selectable: true };
     if (runtime.registered && runtime.use !== "unavailable") return { ...base, status: "ws.runtimes.status.enabled", tone: "", detail: t("ws.onboarding.engine.hostLogin"), selectable: true, check: true, ...fromCheck(runtime.runtimeId) };
-    if (runtime.use === "unavailable") return { ...base, status: "ws.onboarding.engine.status.unavailable", tone: "fail", detail: runtime.unavailableReason, selectable: false, dim: true };
+    const reason = runtimeDiscoveryReason(runtime.unavailableReason ?? (runtime.state === "not_installed" ? "not_installed" : undefined),
+      Boolean(runtime.path), workspace.runtimes?.detection?.incomplete.includes(runtime.runtimeId) === true);
+    if (runtime.use === "unavailable" || reason === "detection_failed") {
+      return { ...base, status: "ws.onboarding.engine.status.unavailable", tone: "fail",
+        detail: t(runtimeUnavailableReasonKey(reason)), selectable: false, dim: true };
+    }
     if (runtime.state === "detected") return { ...base, status: "ws.runtimes.status.installedNotEnabled", tone: "warn", detail: t("ws.onboarding.engine.enableInSettings"), selectable: false };
     return { ...base, status: "ws.onboarding.engine.status.missing", tone: "", detail: t("ws.onboarding.engine.missingNote"), selectable: false, dim: true, link };
   };

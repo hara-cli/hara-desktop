@@ -15,7 +15,10 @@ export function WorkspaceBoot({ view, t, mode, onReconnect, update, reconnectBlo
   return <div className="hs wsd-boot" aria-labelledby="workspace-boot-title" aria-busy={busy}>
     <HaraLogo size={48} /><h1 id="workspace-boot-title">{mode === "lab" ? "Hara Workspace Lab" : "Hara"}</h1>
     <p role="status" aria-live="polite">{t(stage)}</p>
-    <p className="wsd-boot-attempt">{t("ws.boot.attempt", { n: view.attempt })}{view.diagnostic ? <> · <code>{view.diagnostic}</code></> : null}</p>
+    <p className="wsd-boot-attempt">{t("ws.boot.attempt", { n: view.attempt })}</p>
+    {view.diagnostic && /^[A-Z0-9_]{1,64}$/.test(view.diagnostic) ? <details className="wsd-boot-log">
+      <summary>{t("ws.runtimeDiagnostic.title")}</summary><code>{view.diagnostic}</code>
+    </details> : null}
     <button type="button" className="hs-btn sec" disabled={busy || reconnectBlocked} aria-busy={busy} onClick={onReconnect}>{t(busy ? "ws.boot.reconnecting" : "ws.reconnect")}</button>
     <small>{t(mode === "lab" ? "ws.lab.note" : "ws.boot.retained")}</small>
     {mode === "workspace" && view.phase === "failed" ? <><small className="wsd-boot-log">{t("ws.boot.logHint")}</small>{update ?? null}</> : null}
