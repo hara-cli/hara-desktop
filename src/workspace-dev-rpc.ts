@@ -6,8 +6,8 @@ import { parseMessageTimingInput, type MessageTimingInput } from "./message-timi
 import type { WorkspaceDevRpc } from "./workspace-dev-state";
 import { WorkspaceRpcWaitError, WorkspaceViewError } from "./workspace-dev-errors.ts";
 import { DEFAULT_RUNTIME_PLATFORM, parseRuntimePlatform, type WorkspaceRuntimePlatform } from "./runtime-platform.ts";
-// Enable for the trial only after the pinned Core's selection-epoch fix passes review.
-const ENABLE_LIVE_TRACE = false;
+// The local trial pins the Core that fixes live trace view ownership.
+const ENABLE_LIVE_TRACE = true;
 
 export interface WorkspaceDevConnection { port: number; token: string; instanceId: string; root: string; syntheticOnly: boolean; executionMode?: "synthetic" | "ark-real-key" | "workspace" }
 /** One listener per socket, bounded pending requests, no token persistence/logging or legacy fallback. */
