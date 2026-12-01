@@ -21,7 +21,7 @@ import type { AgentRuntimeId } from "./client";
 import { WorkspaceContextCompaction } from "./WorkspaceContextCompaction";
 import type { ContextCompactionView } from "./context-compaction";
 import { WorkspaceOptimisticMessage, WorkspaceTimingChip, WorkspaceWaiting, compactFailureHandled } from "./WorkspaceWaitTiming";
-import { currentProviderFailure, currentWaitReport, waitFailureKind, type WaitConversation } from "./wait-timing";
+import { currentProviderFailure, currentWaitReport, timingForRun, waitFailureKind, waitSnapshotPending, type WaitConversation } from "./wait-timing";
 import type { MessageTimingReport } from "./message-timing.ts";
 import { runtimeVersionFor } from "./runtime-version-drift";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
@@ -733,8 +733,10 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
     setBrowser(false);
     setInspector(true);
   };
-  const waitReport = workspace ? currentWaitReport(workspace.conversation, stageReports, localWait) : undefined;
-  const failurePending = view.sending || view.pendingUnknown || Boolean(localWait && (!localWait.runId || localWait.runId !== workspace?.conversation.runId || localWait.attemptId && !waitReport));
+  const failurePending = workspace ? waitSnapshotPending(workspace.conversation, localWait, view.sending, view.pendingUnknown) : false;
+  const waitReport = workspace && !failurePending
+    ? currentWaitReport(workspace.conversation, stageReports, timingForRun(workspace.conversation, localWait))
+    : undefined;
   const providerFailure = workspace ? currentProviderFailure(workspace.conversation, model.supportsProviderOutcome?.() === true, failurePending) : null;
   const compactWaitFailure = Boolean(workspace && !failurePending && compactFailureHandled(workspace.conversation, waitReport, Boolean(providerFailure)));
   const rateLimitCard = compactWaitFailure && (providerFailure ? providerFailure.kind === "rate_limited" : waitFailureKind(waitReport) === "runtime_rate_limit");

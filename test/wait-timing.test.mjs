@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";
-import { LocalWaitClock, waitScope, deriveWaitingView, timingSummary, timingVerified, failureActions, currentWaitReport } from "../src/wait-timing.ts";
+import { LocalWaitClock, waitScope, deriveWaitingView, timingSummary, timingVerified, failureActions, currentWaitReport, waitSnapshotPending } from "../src/wait-timing.ts";
 import { WorkspaceDevModel } from "../src/workspace-dev-state.ts";
 import { parseRuntimeStageReport } from "../src/runtime-stage-events.ts";
 import { makeT } from "../src/i18n.ts";
@@ -209,4 +209,57 @@ test("a generic failure narrows only to the last failed model round-trip",()=>{
  assert.equal(module.exports.waitFailureKind(report({errorKind:"runtime_failed",events:[failed]})),"runtime_network");
  assert.equal(module.exports.waitFailureKind(report({errorKind:"runtime_failed",events:[failed,successful]})),"runtime_failed");
  assert.equal(module.exports.waitFailureKind(report({errorKind:"timeout",events:[failed]})),"timeout");
+});
+
+test("send ACKs hide the pre-send failure until its run or revision changes", () => {
+ const clock = new LocalWaitClock(() => 1000), scope = "A", request = uuid(9);
+ const before = c({state: "blocked", revision: 4});
+ const baseline = {runId: before.runId, revision: before.revision};
+ for (const runId of [before.runId, uuid(44)]) {
+  clock.begin(scope, request, [ids.attemptId], baseline);
+  clock.accept(scope, request, runId);
+  clock.observe(scope, before, [report({state: "error", errorKind: "runtime_failed"})], []);
+  assert.equal(waitSnapshotPending(before, clock.get(scope), false, false), true);
+  const next = c({runId, revision: 5});
+  clock.observe(scope, next, [], []);
+  assert.equal(waitSnapshotPending(next, clock.get(scope), false, false), false);
+  clock.refuse(scope, request);
+ }
+});
+
+test("current scheduled runs remain cancellable and show their own failure with old local timing", async t => {
+ const readStore = t.mock.method(React, "useSyncExternalStore", (_subscribe, getSnapshot) => getSnapshot());
+ const f = modelFixture();
+ await f.ready();
+ f.model.setDraft("fixture");
+ await f.model.send();
+ const render = () => renderToStaticMarkup(React.createElement(module.exports.WorkspaceWaiting, {
+  model: f.model, t: makeT("en"), name: "Colleague", runtime: "Pi", disabled: false, onSettings() {},
+ }));
+ const scheduled = uuid(55);
+ const current = c({runId: scheduled, revision: 5, runtimeStages: []});
+ f.set({...f.get(), conversation: current});
+ await f.model.refresh();
+ const previous = f.model.getWaitTimingSnapshot();
+ assert.equal(previous.runId, ids.runId);
+ assert.equal(previous.completedElapsedMs, null, "cover clocks which never saw T9");
+ const html = render();
+ assert.ok(readStore.mock.calls.length > 0, "read real client-side hook snapshots");
+ assert.equal((html.match(/wsd-wait-stop/g) ?? []).length, 1);
+ assert.doesNotMatch(html, /wsd-wait-stop"[^>]*disabled=""/);
+ assert.doesNotMatch(html, /wsd-wait-elapsed/);
+ await f.model.cancel();
+ assert.deepEqual(f.calls.filter(call => call.method === "workspace.session.cancel").map(call => call.params.runId), [scheduled]);
+
+ const failure = c({runId: scheduled, state: "blocked", revision: 6,
+  providerOutcome: {kind: "billing", httpStatus: 402, retryable: false}});
+ f.set({...f.get(), conversation: failure});
+ await f.model.refresh();
+ assert.match(render(), /data-wait-failure="billing"/);
+ assert.match(render(), new RegExp(makeT("en")("ws.wait.action.change-connection")));
+
+ f.set({...f.get(), conversation: {...failure, runId: ids.runId, revision: 7}});
+ await f.model.refresh();
+ assert.equal(f.model.getWaitTimingSnapshot().attemptId, ids.attemptId);
+ assert.match(render(), /data-wait-failure="billing"/, "stage reports are optional even for a known attempt");
 });

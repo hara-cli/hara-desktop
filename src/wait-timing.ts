@@ -7,6 +7,7 @@ export type TimingAction = "stop" | "login" | "retry" | "new-session" | "runtime
 export interface LocalWaitTiming {
   requestId: string; startedAtMs: number; lastEventAtMs: number; runId: string | null; attemptId: string | null;
   accepted: boolean; unknown: boolean; dispatchElapsedMs: number | null; repliedElapsedMs: number | null; completedElapsedMs: number | null;
+  previousSnapshot?: Pick<WaitConversation, "runId" | "revision">;
 }
 interface ClockEntry { value: LocalWaitTiming; previous: Set<string>; marker: string }
 export const waitScope = (value: Pick<WorkspaceDevSnapshot, "workspaceId" | "resourceGeneration" | "selectedAgentId" | "conversation">) =>
@@ -20,12 +21,12 @@ export class LocalWaitClock {
   constructor(now: () => number = () => performance.now()) { this.readNow = now; }
   now = (): number => { const n = this.readNow(); if (finite(n)) this.lastNow = Math.max(n, this.lastNow); return this.lastNow; };
   get(scope: string): LocalWaitTiming | null { return this.entries.get(scope)?.value ?? null; }
-  begin(scope: string, requestId: string, previousAttempts: readonly string[]): void {
+  begin(scope: string, requestId: string, previousAttempts: readonly string[], previousSnapshot?: Pick<WaitConversation, "runId" | "revision">): void {
     const now = this.now();
     if (this.entries.get(scope)?.value.requestId === requestId) return;
     this.entries.delete(scope); this.entries.set(scope, { previous: new Set(previousAttempts), marker: "", value: {
       requestId, startedAtMs: now, lastEventAtMs: now, runId: null, attemptId: null, accepted: false, unknown: false,
-      dispatchElapsedMs: null, repliedElapsedMs: null, completedElapsedMs: null } });
+      dispatchElapsedMs: null, repliedElapsedMs: null, completedElapsedMs: null, previousSnapshot } });
     while (this.entries.size > 32) this.entries.delete(this.entries.keys().next().value!);
   }
   accept(scope: string, requestId: string, runId?: string): void { this.patch(scope, requestId, { accepted: true, unknown: false, ...(runId ? { runId } : {}) }); }
@@ -43,7 +44,12 @@ export class LocalWaitClock {
   }
   observe(scope: string, conversation: WaitConversation, reports: readonly RuntimeStageReport[], timings: readonly MessageTimingReport[], approvalIds: readonly string[] = []): void {
     const entry = this.entries.get(scope), local = entry?.value;
-    if (!entry || !local || !local.runId || local.completedElapsedMs !== null || conversation.runId !== local.runId) return;
+    if (!entry || !local) return;
+    if (local.previousSnapshot) {
+      if (isPreviousWaitSnapshot(conversation, local)) return;
+      this.patch(scope, local.requestId, { previousSnapshot: undefined });
+    }
+    if (!local.runId || local.completedElapsedMs !== null || conversation.runId !== local.runId) return;
     const candidates = reports.filter(row => row.runId === local.runId && !entry.previous.has(row.attemptId));
     const report = local.attemptId ? candidates.find(row => row.attemptId === local.attemptId) : candidates[candidates.length - 1];
     const matches = timings.filter(row => row.runId === local.runId && !entry.previous.has(row.attemptId));
@@ -68,6 +74,16 @@ export class LocalWaitClock {
 export function timingFor(report: RuntimeStageReport, timings: readonly MessageTimingReport[]): MessageTimingReport | undefined {
   const keys = ["workspaceId", "resourceGeneration", "agentId", "sessionId", "runId", "attemptId", "historyStart"] as const;
   return timings.find(row => keys.every(key => row[key] === report[key]));
+}
+function isPreviousWaitSnapshot(conversation: WaitConversation, local: LocalWaitTiming | null): boolean {
+  const previous = local?.previousSnapshot;
+  return previous !== undefined && conversation.runId === previous.runId && conversation.revision <= previous.revision;
+}
+export function waitSnapshotPending(conversation: WaitConversation, local: LocalWaitTiming | null, sending: boolean, pendingUnknown: boolean): boolean {
+  return sending || pendingUnknown || isPreviousWaitSnapshot(conversation, local);
+}
+export function timingForRun(conversation: WaitConversation, local: LocalWaitTiming | null): LocalWaitTiming | null {
+  return local?.runId && local.runId === conversation.runId ? local : null;
 }
 export function currentWaitReport(conversation: WaitConversation, reports: readonly RuntimeStageReport[], local: LocalWaitTiming | null): RuntimeStageReport | undefined {
   if (local && !local.runId) return undefined;

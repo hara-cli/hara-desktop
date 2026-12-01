@@ -1234,7 +1234,9 @@ export class WorkspaceDevModel {
       if (identity) { this.dismissedRecovery.set(key, identity); }
     }
     const timingScope = waitScope(workspace), requestId = String(pending.payload.requestId);
-    this.waitClock.begin(timingScope, requestId, [...(workspace.conversation.runtimeStages ?? []).map(row => row.attemptId), ...(workspace.conversation.messageTimings ?? []).map(row => row.attemptId)]);
+    const { runId, revision, runtimeStages, messageTimings } = workspace.conversation;
+    this.waitClock.begin(timingScope, requestId, [...(runtimeStages ?? []).map(row => row.attemptId),
+      ...(messageTimings ?? []).map(row => row.attemptId)], { runId, revision });
     this.optimisticMessage = !resume && !answer ? { scope: timingScope, requestId, historyStart: workspace.conversation.history.length, text: message } : null;
     this.previewRequest = { key, epoch: this.epoch, requestId, painted: false }; this.setPreview(null);
     if (this.supportsLiveTrace()) {
