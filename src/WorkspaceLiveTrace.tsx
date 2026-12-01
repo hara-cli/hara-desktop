@@ -148,8 +148,8 @@ export function WorkspaceTraceStatus({ trace, runtime, t, stop, canStop, waiting
     <span className="wsd-trace-announcement" role="status">{announced}</span>
     <span aria-hidden="true">{urgent ? label : display}</span>
     <span className="wsd-trace-duration" ref={elapsed} aria-label={t("ws.wait.elapsed")} aria-live="off">{formatWaitElapsed(trace.elapsedMs)}</span>
-    {trace.waitingFor !== "question" ? <button type="button" className="hs-btn sec wsd-wait-stop" onClick={stop} disabled={!canStop}>
+    <button type="button" className="hs-btn sec wsd-wait-stop" onClick={stop} disabled={!canStop}>
       {t("ws.wait.action.stop")}
-    </button> : null}
+    </button>
   </div>;
 }

@@ -9,8 +9,8 @@ import { copyRuntimeDiagnostic } from "./runtime-failure";
 
 type Translate = ReturnType<typeof makeT>;
 interface ExportState { key: string; pending: boolean; failed: boolean; receipt: RuntimeDiagnosticReceipt | null }
-export function WorkspaceRuntimeStages({ report, t, onExport, disabled = false, alwaysShow = false, messageTimings = [], forceVisible = false, expanded = false, expandRequest }: {
-  expandRequest?: number; forceVisible?: boolean; expanded?: boolean; messageTimings?: readonly MessageTimingReport[];
+export function WorkspaceRuntimeStages({ report, t, onExport, disabled = false, alwaysShow = false, messageTimings = [], forceVisible = false, technicalDetails = false, expanded = false, expandRequest }: {
+  expandRequest?: number; forceVisible?: boolean; technicalDetails?: boolean; expanded?: boolean; messageTimings?: readonly MessageTimingReport[];
   report: RuntimeStageReport; t: Translate; onExport?: (report: RuntimeStageReport) => Promise<RuntimeDiagnosticReceipt>; disabled?: boolean; alwaysShow?: boolean;
 }) {
   const details = useRef<HTMLDetailsElement>(null);
@@ -41,31 +41,31 @@ export function WorkspaceRuntimeStages({ report, t, onExport, disabled = false, 
   if (!forceVisible && !showRuntimeStageReport(report, alwaysShow)) return null;
   const firstToken = report.events.find(event => event.kind === "first_token" && event.source !== "host");
   const firstOutput = report.events.find(event => event.kind === "first_output");
-  const activities = runtimeStageActivities(report), measured = (value: number | null) => formatRuntimeStageMs(value) ?? t("ws.stages.unknown");
-  return <details ref={details} className={"wsd-runtime-stages" + (alwaysShow ? "" : " is-compact")} data-stage-display={alwaysShow ? "always" : "compact"} data-runtime-attempt={report.attemptId}>
-    <summary><span>{t("ws.stages.title")}</span><span className="wsd-runtime-stages-total">{measured(report.durationMs)}</span></summary>
+  const activities = runtimeStageActivities(report).filter(event => !technicalDetails || event.kind !== "complete"), measured = (value: number | null) => formatRuntimeStageMs(value) ?? t("ws.stages.unknown");
+  return <details ref={details} className={"wsd-runtime-stages" + (alwaysShow ? "" : " is-compact") + (technicalDetails ? " is-conversation-failure" : "")} data-stage-display={alwaysShow ? "always" : "compact"} data-runtime-attempt={report.attemptId}>
+    <summary><span>{t(technicalDetails ? "ws.wait.technicalDetails" : "ws.stages.title")}</span>{!technicalDetails ? <span className="wsd-runtime-stages-total">{measured(report.durationMs)}</span> : null}</summary>
     <div className="wsd-runtime-stages-body">
-      <p className="wsd-runtime-stages-status" role="status">{t(`ws.stages.state.${report.state}`)}</p>
+      <p className="wsd-runtime-stages-status" role={technicalDetails ? undefined : "status"}>{t(`ws.stages.state.${report.state}`)}</p>
       <dl className="wsd-runtime-stages-metadata">
-        <div><dt>{t("ws.stages.startedAt")}</dt><dd>{report.provenance?.startedAt ?? t("ws.stages.unknown")}</dd></div>
-        <div><dt>{t("ws.stages.coreInstance")}</dt><dd>{report.provenance?.coreInstanceId ?? t("ws.stages.unknown")}</dd></div>
+        {!technicalDetails ? <><div><dt>{t("ws.stages.startedAt")}</dt><dd>{report.provenance?.startedAt ?? t("ws.stages.unknown")}</dd></div>
+        <div><dt>{t("ws.stages.coreInstance")}</dt><dd>{report.provenance?.coreInstanceId ?? t("ws.stages.unknown")}</dd></div></> : null}
         <div><dt>{t("ws.stages.runtime")}</dt><dd>{report.runtime.id}</dd></div>
-        <div><dt>{t("ws.stages.version")}</dt><dd>{report.runtime.version ?? t("ws.stages.unknown")}</dd></div>
-        <div><dt>{t("ws.stages.login")}</dt><dd>{t(`ws.stages.login.${report.runtime.loginSource}`)}</dd></div>
-        <div><dt>{t("ws.stages.model")}</dt><dd>{report.runtime.model ?? t("ws.stages.unknown")}</dd></div>
-        <div><dt>{t("ws.stages.effort")}</dt><dd>{report.runtime.effort ?? t("ws.stages.unknown")}</dd></div>
-        <div><dt>{t("ws.stages.total")}</dt><dd>{measured(report.durationMs)}</dd></div>
-        <div><dt>{t("ws.stages.first_token")}</dt><dd>{measured(firstToken?.offsetMs ?? null)}</dd></div>
+        {!technicalDetails || report.runtime.version ? <div><dt>{t("ws.stages.version")}</dt><dd>{report.runtime.version ?? t("ws.stages.unknown")}</dd></div> : null}
+        {!technicalDetails || report.runtime.loginSource !== "unknown" ? <div><dt>{t("ws.stages.login")}</dt><dd>{t(`ws.stages.login.${report.runtime.loginSource}`)}</dd></div> : null}
+        {!technicalDetails || report.runtime.model ? <div><dt>{t("ws.stages.model")}</dt><dd>{report.runtime.model ?? t("ws.stages.unknown")}</dd></div> : null}
+        {!technicalDetails || report.runtime.effort ? <div><dt>{t("ws.stages.effort")}</dt><dd>{report.runtime.effort ?? t("ws.stages.unknown")}</dd></div> : null}
+        {!technicalDetails ? <div><dt>{t("ws.stages.total")}</dt><dd>{measured(report.durationMs)}</dd></div> : null}
+        {!technicalDetails || firstToken ? <div><dt>{t("ws.stages.first_token")}</dt><dd>{measured(firstToken?.offsetMs ?? null)}</dd></div> : null}
         {firstOutput ? <div><dt>{t("ws.stages.first_output")}</dt><dd>{measured(firstOutput.offsetMs)}</dd></div> : null}
-        {report.errorKind ? <div><dt>{t("ws.stages.errorKind")}</dt><dd><code>{report.errorKind}</code></dd></div> : null}
+        {!technicalDetails && report.errorKind ? <div><dt>{t("ws.stages.errorKind")}</dt><dd><code>{report.errorKind}</code></dd></div> : null}
       </dl>
-      {!firstToken ? <p className="wsd-runtime-stages-note">{t("ws.stages.firstUnknown")}</p> : null}
+      {!technicalDetails && !firstToken ? <p className="wsd-runtime-stages-note">{t("ws.stages.firstUnknown")}</p> : null}
       {activities.length ? <ol className="wsd-runtime-stages-list">{activities.map(event => <li key={event.seq}>
         <span>{t(`ws.stages.kind.${event.kind}`, { n: event.call ?? "?", name: event.toolName ?? "?" })}</span>
         <span>{event.endRecorded ? measured(event.durationMs ?? (event.kind === "complete" ? report.durationMs : null))
           : t(report.state === "running" ? "ws.stages.pending" : "ws.stages.missingEnd")}</span>
         {event.outcome === "error" || event.outcome === "cancelled" ? <small>{t(event.outcome === "error" ? "ws.stages.state.error" : "ws.stages.state.cancelled")}</small> : null}
-      </li>)}</ol> : <p>{t("ws.stages.empty")}</p>}
+      </li>)}</ol> : technicalDetails ? null : <p>{t("ws.stages.empty")}</p>}
       {report.droppedEvents ? <p className="wsd-runtime-stages-note">{t("ws.stages.dropped", { n: report.droppedEvents })}</p> : null}
       <p className="wsd-runtime-stages-note">{t("ws.stages.overlap")}</p>
       <div className="wsd-runtime-stages-export">

@@ -3,7 +3,7 @@ import { runtimeStageActivities, type RuntimeStageReport, type RuntimeStageActiv
 import type { WorkspaceDevSnapshot } from "./workspace-dev-state.ts";
 export type WaitConversation = WorkspaceDevSnapshot["conversation"];
 export type WaitPhase = "idle" | "preparing" | "queued" | "spawn" | "recovering" | "thinking" | "tool" | "approval" | "question" | "output" | "finalizing" | "completed" | "failed" | "cancelled" | "unknown";
-export type TimingAction = "stop" | "login" | "retry" | "new-session" | "runtime-settings" | "proxy-settings" | "model-settings" | "verify";
+export type TimingAction = "stop" | "login" | "retry" | "new-session" | "runtime-settings" | "proxy-settings" | "model-settings" | "change-connection" | "verify";
 export interface LocalWaitTiming {
   requestId: string; startedAtMs: number; lastEventAtMs: number; runId: string | null; attemptId: string | null;
   accepted: boolean; unknown: boolean; dispatchElapsedMs: number | null; repliedElapsedMs: number | null; completedElapsedMs: number | null;
@@ -74,6 +74,40 @@ export function currentWaitReport(conversation: WaitConversation, reports: reado
   const rows = reports.filter(row => row.runId === (local?.runId ?? conversation.runId)
     && row.sessionId === conversation.sessionId && (!local?.attemptId || row.attemptId === local.attemptId));
   return rows[rows.length - 1];
+}
+const PROVIDER_FAILURES = ["subscription", "billing", "auth", "rate_limited", "timeout", "network", "invalid_request", "server", "unknown"] as const;
+type ProviderFailureKind = typeof PROVIDER_FAILURES[number];
+
+export function currentProviderFailure(conversation: WaitConversation, supported: boolean, requestPending: boolean) {
+  if (requestPending || !["error", "blocked", "needs_recovery"].includes(conversation.state)) return null;
+  const value = conversation.providerOutcome;
+  if (supported && value && typeof value === "object" && !Array.isArray(value)) {
+    const row = value as Record<string, unknown>;
+    const { kind, httpStatus, retryable, retryAfterMs } = row;
+    if (PROVIDER_FAILURES.some(value => kind === value) && typeof retryable === "boolean"
+      && (httpStatus === null || typeof httpStatus === "number" && Number.isInteger(httpStatus) && httpStatus >= 400 && httpStatus <= 599)
+      && (retryAfterMs === undefined || retryable && [429, 503, 529].includes(httpStatus as number)
+        && typeof retryAfterMs === "number" && Number.isInteger(retryAfterMs) && retryAfterMs >= 0 && retryAfterMs <= 86_400_000))
+      return { kind: kind as ProviderFailureKind, httpStatus: httpStatus as number | null, retryable };
+  }
+  const legacy = conversation.providerRequestRejection;
+  if (legacy && typeof legacy === "object" && !Array.isArray(legacy)) {
+    const row = legacy as Record<string, unknown>;
+    if (row.kind === "subscription_or_billing" && row.httpStatus === 400)
+      return { kind: "subscription_or_billing" as const, httpStatus: 400, retryable: false };
+  }
+  return null;
+}
+
+/** Keep terminal classification; narrow a generic engine failure with the last completed model span. */
+export function waitFailureKind(report?: RuntimeStageReport): RuntimeStageFailure | null {
+  if (report?.errorKind !== "runtime_failed") return report?.errorKind ?? null;
+  for (let index = report.events.length - 1; index >= 0; index--) {
+    const event = report.events[index];
+    if (event.kind === "model_roundtrip" && event.phase === "end")
+      return event.outcome === "error" ? event.errorKind ?? report.errorKind : report.errorKind;
+  }
+  return report.errorKind;
 }
 export function formatWaitElapsed(ms: number, completed = false): string {
   const seconds = Math.max(0, ms) / 1000;

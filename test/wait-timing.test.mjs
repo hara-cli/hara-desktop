@@ -86,7 +86,7 @@ test("a push arriving during refresh schedules another snapshot and retains fina
  assert.equal(reads,2);assert.equal(f.model.getSnapshot().workspace.conversation.messageTimings[0].points.T9,8000);
 });
 const require=createRequire(import.meta.url),root=fileURLToPath(new URL("../",import.meta.url));
-const bundle=await build({stdin:{contents:'export { Transcript } from "./src/WorkspaceLocalDev.tsx";export { WorkspaceTimingChip, WorkspaceDraftTiming, WorkspaceWaiting, friendlyTool } from "./src/WorkspaceWaitTiming.tsx";',resolveDir:root,loader:"tsx"},bundle:true,format:"cjs",platform:"node",jsx:"automatic",external:["react"],loader:{".css":"empty",".svg":"dataurl"},write:false});
+const bundle=await build({stdin:{contents:'export { Transcript } from "./src/WorkspaceLocalDev.tsx";export { WorkspaceTimingChip, WorkspaceWaiting, friendlyTool } from "./src/WorkspaceWaitTiming.tsx"; export { currentProviderFailure, waitFailureKind } from "./src/wait-timing.ts";',resolveDir:root,loader:"tsx"},bundle:true,format:"cjs",platform:"node",jsx:"automatic",external:["react"],loader:{".css":"empty",".svg":"dataurl"},write:false});
 const module={exports:{}};new Function("require","module","exports",bundle.outputFiles[0].text)(require,module,module.exports);
 const React=require("react"),{renderToStaticMarkup}=require("react-dom/server");
 test("M1 renders timing below bubbles with a slow dot and folded failures in all locales",()=>{
@@ -142,11 +142,19 @@ test("stale fallback does not duplicate an in-flight read or schedule after tear
  }finally{stop();if(resolve)resolve(structuredClone(f.get()));}
 });
 
-test("the draft timing header keeps a current-run Stop control in every locale",async()=>{
+test("the conversation status keeps one current-run Stop before output and during a preview",async()=>{
  const f=modelFixture();await f.ready();f.model.setDraft("fixture");await f.model.send();
- for(const locale of ["en","zh-Hans","zh-Hant"]){const t=makeT(locale),html=renderToStaticMarkup(React.createElement(module.exports.WorkspaceDraftTiming,{model:f.model,t}));assert.ok(html.includes("wsd-wait-stop"));assert.ok(html.includes(t("ws.wait.action.stop")));assert.equal(html.includes('disabled=""'),false);}
+ const markup=t=>renderToStaticMarkup(React.createElement(module.exports.WorkspaceWaiting,{model:f.model,t,name:"Colleague",runtime:"Pi",disabled:false,onSettings(){}}));
+ for(const locale of ["en","zh-Hans","zh-Hant"]){
+  const t=makeT(locale),html=markup(t);
+  assert.equal((html.match(/wsd-wait-stop/g)||[]).length,1);
+  assert.ok(html.includes(t("ws.wait.action.stop")));
+  assert.doesNotMatch(html, /wsd-wait-stop"[^>]*disabled=""/);
+ }
+ f.model.assistantPreview({schemaVersion:1,...ids,requestId:uuid(9),nativeTurnId:"native-fixture",itemId:"item-fixture",seq:1,text:"Working",draft:true,evidenceVerified:false});
+ assert.match(markup(makeT("en")),/wsd-wait-stop/);
  f.set({...f.get(),conversation:c({state:"draining"})});await f.model.refresh();
- assert.ok(renderToStaticMarkup(React.createElement(module.exports.WorkspaceDraftTiming,{model:f.model,t:makeT("en")})).includes('disabled=""'));
+ assert.match(markup(makeT("en")),/wsd-wait-stop"[^>]*disabled=""/);
 });
 
 test("active validated preview pushes also defer stale snapshot fallback",async t=>{
@@ -179,4 +187,26 @@ test("brief hidden tool metadata keeps a continuous sender while visible cards s
  const history=[{role:"assistant",text:"First visible reply",tools:["workspace_read"]},{role:"tool",results:[{id:"call",name:"workspace_read",content:"Synthetic read",isError:false}]},{role:"assistant",text:"Second visible reply",tools:[]}];
  const render=detailed=>renderToStaticMarkup(React.createElement(module.exports.Transcript,{history,t:makeT("en"),detailed,showAuthor:true}));
  assert.equal((render(false).match(/class="hs-who"/g)??[]).length,1);assert.equal((render(true).match(/class="hs-who"/g)??[]).length,2);
+});
+
+test("provider reasons are closed, capability-gated and never replace a pending request",()=>{
+ const projected={kind:"subscription",httpStatus:400,retryable:false};
+ const conversation=c({state:"error",providerOutcome:{...projected,message:"fixture-secret"}});
+ const outcome=module.exports.currentProviderFailure;
+ assert.deepEqual(outcome(conversation,true,false),projected);
+ assert.equal(outcome(conversation,false,false),null);
+ assert.equal(outcome(conversation,true,true),null);
+ assert.equal(outcome({...conversation,state:"running"},true,false),null);
+ assert.equal(outcome({...conversation,providerOutcome:{...projected,httpStatus:"400"}},true,false),null);
+ assert.equal(outcome({...conversation,providerOutcome:{...projected,retryAfterMs:100}},true,false),null);
+ assert.deepEqual(outcome({...conversation,providerRequestRejection:{kind:"subscription_or_billing",httpStatus:400}},false,false),
+  {kind:"subscription_or_billing",httpStatus:400,retryable:false});
+});
+
+test("a generic failure narrows only to the last failed model round-trip",()=>{
+ const failed={kind:"model_roundtrip",phase:"end",outcome:"error",errorKind:"runtime_network"};
+ const successful={kind:"model_roundtrip",phase:"end",outcome:"completed",errorKind:null};
+ assert.equal(module.exports.waitFailureKind(report({errorKind:"runtime_failed",events:[failed]})),"runtime_network");
+ assert.equal(module.exports.waitFailureKind(report({errorKind:"runtime_failed",events:[failed,successful]})),"runtime_failed");
+ assert.equal(module.exports.waitFailureKind(report({errorKind:"timeout",events:[failed]})),"timeout");
 });

@@ -124,7 +124,7 @@ try {
   assert.equal(geometry.capsule.height,34);assert.equal(geometry.field.height,52);assert.equal(geometry.input.height,44);assert.equal(geometry.fontSize,'14px');assert.equal(geometry.lineHeight,'22px');assert.equal(geometry.radius,'22px');
   assert.ok(geometry.capsule.right <= geometry.actions.x-5,'Title and actions must not overlap');assert.ok(geometry.scroll.y <= geometry.header.y+1,'Messages must scroll under the floating header');
   if(width===1280)assert.ok(Math.abs(geometry.capsule.x+geometry.capsule.width/2-(geometry.header.x+geometry.header.width/2))<1,'Capsule is centred within the conversation');
-  assert.equal(await evaluate("!!document.querySelector('.hs-stop')"),false);
+  assert.equal(await evaluate("!!document.querySelector('.wsd-wait-stop')"),false);
   const detail=await evaluate("document.getElementById(document.querySelector('.hd-conversation-capsule').getAttribute('aria-describedby'))?.textContent");assert.match(detail,/Pi/);
   await evaluate("document.querySelector('.hd-conversation-capsule').focus()");let skipTabSteps=0;
   while(skipTabSteps<8 && !await evaluate("document.activeElement?.classList.contains('hd-skip-composer')")){await key('Tab');skipTabSteps++;}
@@ -152,9 +152,9 @@ try {
   await send('Emulation.setDeviceMetricsOverride',{width,height:860,deviceScaleFactor:1,mobile:false});await settled();
   await evaluate("window.__HARA_SHELL_FIXTURE__.composerState('running')");await settled();await evaluate("window.__HARA_SHELL_FIXTURE__.incoming('main','Synthetic streaming completion does not take keyboard focus.')");await settled();
   assert.equal(await evaluate(`document.activeElement===document.querySelector('${inputSelector}')`),true);assert.equal(await evaluate(`document.querySelector('${inputSelector}').selectionStart`),4);assert.equal(await evaluate(`document.querySelector('${inputSelector}').value`),draft);
-  assert.equal(await evaluate("document.querySelector('.wsd-send').disabled"),true);assert.equal(await evaluate("!!document.querySelector('.hs-stop:not(:disabled)')"),true);
+  assert.equal(await evaluate("document.querySelector('.wsd-send').disabled"),true);assert.equal(await evaluate("!!document.querySelector('.wsd-wait-stop:not(:disabled)')"),true);
   await capture(`s4-running-${locale}-${theme}-${width}`);
-  await click('.hs-stop');await ready("!document.querySelector('.hs-stop')",'Stopping the selected run removes only its stop action');
+  await click('.wsd-wait-stop');await ready("!document.querySelector('.wsd-wait-stop')",'Stopping the selected run removes only its stop action');
   const cancels=await evaluate("window.__HARA_SHELL_FIXTURE__.calls.filter(row=>row.method==='workspace.session.cancel').map(row=>row.params)");assert.equal(cancels.length,1);assert.equal(cancels[0].agentId,'main');assert.equal(cancels[0].runId,'run-main');
   await evaluate("window.__HARA_SHELL_FIXTURE__.model.selectAgent('person-5')");await ready(`document.querySelector('${inputSelector}').value===''`,'Another colleague must have its own draft');
   await evaluate("window.__HARA_SHELL_FIXTURE__.model.setDraft('Other colleague draft');window.__HARA_SHELL_FIXTURE__.model.selectAgent('main')");await ready(`document.querySelector('${inputSelector}').value===${JSON.stringify(draft)}`,'The original conversation draft is restored');
@@ -192,7 +192,7 @@ try {
   const url=new URL('test/fixtures/workspace-composer-stream-preview.html',base);url.search=new URLSearchParams({locale:'en',theme}).toString();
   await navigateCdp(send,socket,{url:url.href,sessionId,step});await ready("!!window.__HARA_STREAM_FIXTURE__ && !!document.querySelector('.wsd-composer-wrap textarea')",'Strict-identity stream fixture must mount');
   await evaluate("window.__HARA_STREAM_FIXTURE__.model.setDraft('Synthetic preview request')");await settled();await click('.wsd-send');
-  await ready("!!document.querySelector('.hs-stop')",'Synthetic streaming run must be active');
+  await ready("!!document.querySelector('.wsd-wait-stop')",'Synthetic streaming run must be active');
   await evaluate("window.__HARA_STREAM_FIXTURE__.model.setDraft('Draft while streaming')");await settled();
   await evaluate(`(() => {const input=document.querySelector('${inputSelector}');input.focus();input.setSelectionRange(3,7)})()`);
   assert.equal(await evaluate(`document.querySelector('${inputSelector}').selectionStart`),3,'Selection is established after the controlled value renders');

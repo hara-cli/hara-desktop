@@ -20,15 +20,15 @@ import { userVisibleText } from "./user-visible-text";
 import type { AgentRuntimeId } from "./client";
 import { WorkspaceContextCompaction } from "./WorkspaceContextCompaction";
 import type { ContextCompactionView } from "./context-compaction";
-import { WorkspaceDraftTiming, WorkspaceOptimisticMessage, WorkspaceTimingChip, WorkspaceWaiting, compactFailureHandled } from "./WorkspaceWaitTiming";
-import { currentWaitReport, type WaitConversation } from "./wait-timing";
+import { WorkspaceOptimisticMessage, WorkspaceTimingChip, WorkspaceWaiting, compactFailureHandled } from "./WorkspaceWaitTiming";
+import { currentProviderFailure, currentWaitReport, waitFailureKind, type WaitConversation } from "./wait-timing";
 import type { MessageTimingReport } from "./message-timing.ts";
 import { runtimeVersionFor } from "./runtime-version-drift";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { GlobeAltIcon,
   ViewColumnsIcon, MagnifyingGlassIcon, UserPlusIcon, UsersIcon, XMarkIcon, EllipsisHorizontalIcon, PencilSquareIcon, CalendarDaysIcon, ShieldCheckIcon, ChevronUpIcon, ChevronDownIcon } from "@heroicons/react/24/outline";
-import { PaperAirplaneIcon, StopIcon } from "@heroicons/react/24/solid";
+import { PaperAirplaneIcon } from "@heroicons/react/24/solid";
 import { HaraMascot } from "./HaraMascot";
 import { Md } from "./markdown";
 import { makeT, type Key } from "./i18n";
@@ -175,15 +175,15 @@ function SettledApprovalCard({ state, name, agentId, t, locale, onOpenAgent }: {
     <p>{t(copy, { name: label })}</p>
   </section>;
 }
-export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en", showAuthor = false, previousMessageAt: initialMessageAt, detailed = false, stages = [], traceEnabled = false, historyOffset = 0, onExportStage, stageDisabled = false, alwaysShowTimingDiagnostics = false, messageTimings = [], conversation, contextCompactions, compactions = contextCompactions ?? [] }: {
+export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en", showAuthor = false, previousMessageAt: initialMessageAt, detailed = false, stages = [], traceEnabled = false, historyOffset = 0, onExportStage, stageDisabled = false, alwaysShowTimingDiagnostics = false, messageTimings = [], conversation, hiddenFailureAttemptId, contextCompactions, compactions = contextCompactions ?? [] }: {
   locale?: string; showAuthor?: boolean; previousMessageAt?: string; media?: WorkspaceMediaAccess; onOpenAgent?: (id: string) => void; conversation?: WaitConversation; contextCompactions?: readonly ContextCompactionView[]; compactions?: readonly ContextCompactionView[];
-  messageTimings?: readonly MessageTimingReport[];
+  messageTimings?: readonly MessageTimingReport[]; hiddenFailureAttemptId?: string;
   history: WorkspaceDevMessage[]; agent?: WorkspaceDevAgent; t: Translate; detailed?: boolean; stages?: RuntimeStageReport[];
   alwaysShowTimingDiagnostics?: boolean; traceEnabled?: boolean; historyOffset?: number; onExportStage?: (report: RuntimeStageReport) => Promise<RuntimeDiagnosticReceipt>; stageDisabled?: boolean;
 }) {
   let previous: WorkspaceDevMessage | undefined;
   let previousMessageAt = initialMessageAt;
-  const stageBoundaries = runtimeStagesBefore(stages, history, historyOffset);
+  const stageBoundaries = runtimeStagesBefore(hiddenFailureAttemptId ? stages.filter(row => row.attemptId !== hiddenFailureAttemptId) : stages, history, historyOffset);
   const [diagnostics, setDiagnostics] = useState<{ attemptId: string; request: number } | null>(null);
   const assistantReports = new Map<number, RuntimeStageReport[]>(), withoutAssistant = new Set<string>();
   const compactTraces = new Set<string>();
@@ -285,7 +285,6 @@ export function AssistantDraft({ model, t, follow }: { model: WorkspaceDevModel;
   if (!preview) return null;
   return <div className="wsd-message-group wsd-assistant-draft" data-attempt-id={preview.attemptId} data-preview-seq={preview.seq}>
     <div className="hs-msg wsd-message is-agent"><div ref={bubble} className="hs-bub wsd-bubble wsd-preview-text" aria-label={t("ws.preview.label")}>{preview.text}</div></div>
-    <div className="hd-message-meta"><WorkspaceDraftTiming model={model} t={t} /></div>
   </div>;
 }
 const emptyWaitTimingSnapshot = () => null;
@@ -735,8 +734,10 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
     setInspector(true);
   };
   const waitReport = workspace ? currentWaitReport(workspace.conversation, stageReports, localWait) : undefined;
-  const compactWaitFailure = Boolean(workspace && compactFailureHandled(workspace.conversation, waitReport));
-  const rateLimitCard = compactWaitFailure && waitReport?.errorKind === "runtime_rate_limit";
+  const failurePending = view.sending || view.pendingUnknown || Boolean(localWait && (!localWait.runId || localWait.runId !== workspace?.conversation.runId || localWait.attemptId && !waitReport));
+  const providerFailure = workspace ? currentProviderFailure(workspace.conversation, model.supportsProviderOutcome?.() === true, failurePending) : null;
+  const compactWaitFailure = Boolean(workspace && !failurePending && compactFailureHandled(workspace.conversation, waitReport, Boolean(providerFailure)));
+  const rateLimitCard = compactWaitFailure && (providerFailure ? providerFailure.kind === "rate_limited" : waitFailureKind(waitReport) === "runtime_rate_limit");
   const visibleQuestion = question ?? (!view.freshTask && workspace && workspaceRecoveryPromptVisible(workspace.conversation, view.dismissedRecoveryIdentity) ? retainedQuestion : null);
   const capsule = {
     mainIdentity: agent?.kind === "main", empty: Boolean(workspace && !workspace.conversation.history.length),
@@ -812,7 +813,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
               <strong>{t("ws.permissions.risks")}</strong><ul>{workspace.conversation.nativeRisks.map(event => <li key={event.id}>{t(event.kind === "external-publish" ? "ws.permissions.publish" : "ws.permissions.delete")} · {t("ws.permissions.observed")}</li>)}</ul>
             </aside> : null}
             <Transcript media={model} locale={locale} onOpenAgent={id => { if (agents.some(row => row.agentId === id && row.state === "active")) void openAgent(id); }} history={workspace.conversation.history.slice(view.localHistoryStart)} agent={agent} t={t} detailed={theme.settings?.executionDetails === "detailed" && theme.settings?.collapseDetails === false}
-              conversation={workspace.conversation} compactions={workspace.conversation.contextCompactions} messageTimings={workspace.conversation.messageTimings} alwaysShowTimingDiagnostics={theme.settings?.alwaysShowTimingDiagnostics === true} stages={stageReports} traceEnabled={liveTraceSupported} historyOffset={view.localHistoryStart} onExportStage={exportStageReport} stageDisabled={Boolean(disconnected) || view.loading} />
+              conversation={workspace.conversation} hiddenFailureAttemptId={compactWaitFailure ? waitReport?.attemptId : undefined} compactions={workspace.conversation.contextCompactions} messageTimings={workspace.conversation.messageTimings} alwaysShowTimingDiagnostics={theme.settings?.alwaysShowTimingDiagnostics === true} stages={stageReports} traceEnabled={liveTraceSupported} historyOffset={view.localHistoryStart} onExportStage={exportStageReport} stageDisabled={Boolean(disconnected) || view.loading} />
             <WorkspaceOptimisticMessage model={model} t={t} />
             {!disconnected && !liveTraceSupported ? <AssistantDraft model={model} t={t} follow={followPreview} /> : null}
             {!disconnected && liveTraceSupported ? <WorkspaceLiveSteps key={`${scope}:${workspace.conversation.sessionId}`}
@@ -828,7 +829,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
             </section> : null}
             {scheduleNotice?.scope === scope && scheduleNotice.agentId === agent?.agentId && !pendingSchedule ? <p className="vg-schedule-notice" role="status">{t("ws.scheduleDraft.createdNotice", { name: scheduleNotice.name })}</p> : null}
             {liveApprovals.map(card => <div data-pill-target="approval" key={card.id}><ApprovalCard card={card} model={model} t={t} locale={locale} onRestoreArchived={model.supportsAgentArchive() ? async target => { await model.setAgentArchived(target, false); } : undefined} disabled={Boolean(disconnected)} /></div>)}
-            {retainedQuestion || !compactWaitFailure ? <WorkspaceTaskRecovery runtimeStages={stageReports} conversation={workspace.conversation} t={t} disabled={Boolean(disconnected) || view.sending || view.runtimeChanging || view.pendingUnknown}
+            {retainedQuestion || !failurePending && !compactWaitFailure ? <WorkspaceTaskRecovery runtimeStages={stageReports} conversation={workspace.conversation} t={t} disabled={Boolean(disconnected) || view.sending || view.runtimeChanging || view.pendingUnknown}
               runtimeVersion={runtimeVersionFor(workspace.runtimes?.options, agent?.runtime.id)}
               runtimeId={agent?.runtime.id} loginSource={workspace.runtimes?.options.find(row => row.runtimeId === agent?.runtime.id)?.loginSource} onLogin={() => openSettingsPage("runtimes")} onRescan={() => void model.detectRuntimes().catch(() => {})}
               onRuntimeSettings={() => openSettingsPage("runtimes")}
@@ -863,7 +864,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
               onTypeAnswer={() => input.current?.focus()} onAnswer={(questionId, answer) => void model.answer(questionId, answer)} onPause={questionId => void model.pauseQuestion(questionId)} onRepair={() => { setSettingsPage("connections"); setSettings(true); }} /> : null}
             {!disconnected && liveTraceSupported ? <AssistantDraft model={model} t={t} follow={followPreview} /> : null}
             <WorkspaceWaiting key={`${scope}:${workspace.conversation.sessionId}`} model={model} t={t} name={agent?.identity.displayName ?? "Hara"} mascot={!agent || agent.kind === "main"} runtime={agent?.runtime.label ?? "Hara"} disabled={Boolean(disconnected) || view.runtimeChanging}
-              onSettings={() => openSettingsPage("runtimes")} /><div ref={end} />
+              onExportStage={exportStageReport} onSettings={action => openSettingsPage(action === "change-connection" ? "connections" : "runtimes")} /><div ref={end} />
           </div>}
       </div>
       {workspace && inChannel ? <LocalChannelComposer showAutonomy={false} key={`${scope}:${channelView.channelId}`} view={channelView} model={channels} colleagues={colleagues} t={t} disconnected={!!disconnected} hasConnection={hasConnection} configure={() => void connect()} /> : null}
@@ -882,7 +883,6 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
           onAttach={() => void attachReference()} onMention={() => setMentionOpen(value => !value)} />
         {mentionOpen ? <div ref={mentionMenu} className="hd-mention-menu" role="menu" aria-label={r("mention")} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setMentionOpen(false); input.current?.focus(); } else if (["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button")], index = buttons.indexOf(document.activeElement as HTMLButtonElement); buttons[(index + (event.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length]?.focus(); } }}>{colleagues.map(person => <button type="button" role="menuitem" key={person.agentId} onClick={() => { model.setDraft(`${model.getSnapshot().draft}@${person.identity.displayName} `); setMentionOpen(false); input.current?.focus(); }}>{person.identity.displayName}<small>{person.identity.title}</small></button>)}</div> : null}
         <div className="hd-composer-send-actions">
-          {busy ? <button type="button" className="hs-stop" onClick={() => void model.cancel()} disabled={Boolean(disconnected) || workspace.conversation.state === "draining"}><StopIcon className="hico" />{t("ws.composer.stop")}</button> : null}
           {!busy && view.pendingUnknown ? <button type="button" className="hs-btn sec" onClick={() => void model.verifyPending()} disabled={Boolean(disconnected)}>{t("ws.composer.verify")}</button> : null}
           <button type="button" className="hs-send wsd-send" onClick={submitComposer} disabled={asyncTarget ? !canAnswerAsync : !canSend} aria-label={t(asyncTarget ? "ws.question.async.send" : "ws.composer.send")}><PaperAirplaneIcon className="hico" /></button>
         </div></div>

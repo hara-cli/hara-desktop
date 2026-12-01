@@ -134,7 +134,8 @@ test("the three locales share one status, one stop, and waiting suppresses quiet
       ...props, trace: parseWorkspaceLiveTrace(frame({ waitingFor: "question", phase: "waiting" })),
     }));
     assert.ok(waiting.includes(t("ws.wait.question")));
-    assert.doesNotMatch(waiting, /notes\.md|<button/);
+    assert.doesNotMatch(waiting, /notes\.md/);
+    assert.equal((waiting.match(/wsd-wait-stop/g) || []).length, 1);
     const pendingFolder = renderToStaticMarkup(createElement(WorkspaceTraceStatus, {
       ...props, trace: parseWorkspaceLiveTrace(frame()), waitingForFolder: true,
     }));

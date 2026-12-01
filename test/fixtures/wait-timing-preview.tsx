@@ -34,6 +34,11 @@ await model.selectWorkspace(ids.workspaceId);model.setDraft(locale==="en"?"Pleas
 offset=scene==="thinking"?12000:scene==="silent"?24000:6000;
 if(scene==="tool")stage.events.push({seq:2,kind:"tool_call",phase:"start",offsetMs:4000,durationMs:null,call:2,toolName:"workspace_read",targetLabel:"project-notes.md",outcome:null,source:"host",errorKind:null});
 if(scene==="failed"){finishStage("error",6000,"runtime_auth_required");snapshot.conversation.state="error";snapshot.conversation.taskState="failed";timing.points.T9=6000;}
+if(scene==="provider-failure"){
+ const duration=148;finishStage("error",duration,"runtime_failed");snapshot.conversation.state="error";snapshot.conversation.taskState="failed";
+ snapshot.conversation.providerOutcome={kind:"subscription",httpStatus:400,retryable:false,fixtureSecret:"fixture:never-render"};
+ timing.points.T9=duration;
+}
 if(["draft","finalizing","completed","slow"].includes(scene)){timing.points.T5=2100;timing.points.T6=2200;}
 if(["finalizing","completed","slow"].includes(scene))timing.points.T8=scene==="slow"?30000:6000;
 if(["completed","slow"].includes(scene)){const duration=scene==="slow"?33200:8200;timing.points.T9=duration;finishStage("completed",duration);snapshot.conversation.state="completed";snapshot.conversation.taskState="completed";snapshot.conversation.completion={state:"verified"};snapshot.conversation.history.push({role:"assistant",text:locale==="en"?"The project is ready for review. The latest changes add a compact waiting status and timing details.":locale==="zh-Hant"?"已查看最近的修改。等待狀態會隨執行階段更新，完成後可點擊耗時查看分段資訊。":"已查看最近的修改。等待状态会随执行阶段更新，完成后可点击耗时查看分段信息。",tools:[]});}
@@ -43,9 +48,9 @@ await model.refresh();
 if(["draft","finalizing"].includes(scene))previewListener?.({schemaVersion:1,...ids,requestId:uuid(9),nativeTurnId:"native-fixture",itemId:"reply-fixture",seq:1,text:locale==="en"?"I have read the project notes. The latest changes…":"已读取项目说明，正在查看最近的修改…",draft:true,evidenceVerified:false});
 function App(){const view=useSyncExternalStore(model.subscribe,model.getSnapshot,model.getSnapshot),w=view.workspace!;return <div className="timing-fixture"><style>{`body{background:var(--hara-bg-content);color:var(--hara-text-primary);font-family:var(--hara-font-ui,system-ui)}.timing-fixture{max-width:760px;margin:42px auto;padding:0 28px}.fixture-heading{border-bottom:1px solid var(--hara-border-default);padding-bottom:20px;margin-bottom:40px;font-size:14px;display:flex;justify-content:space-between;color:var(--hara-text-secondary)}.timing-fixture .hs-who{display:flex;align-items:center;margin:22px 0 10px 42px;gap:7px}.timing-fixture .hs-msg{display:flex;gap:12px;margin:12px 0}.timing-fixture .hs-msg.me{justify-content:flex-end}.timing-fixture .hs-bub{padding:14px 18px;border-radius:14px;background:var(--hara-bg-surface);max-width:85%;line-height:1.65}.fixture-footer{margin:60px 0 0;padding:18px;border:1px solid var(--hara-border-default);border-radius:12px;font-size:13px;color:var(--hara-text-tertiary)}`}</style>
  <div className="fixture-heading"><strong>Hara</strong><span>{locale==="en"?"Project workspace":"项目 Workspace"}</span></div>
- <Transcript history={w.conversation.history} stages={model.runtimeStageReports()} conversation={w.conversation} messageTimings={w.conversation.messageTimings} t={t} onExportStage={r=>model.exportRuntimeDiagnostic(r)} />
+ <Transcript history={w.conversation.history} stages={model.runtimeStageReports()} conversation={w.conversation} hiddenFailureAttemptId={scene==="provider-failure"?ids.attemptId:undefined} messageTimings={w.conversation.messageTimings} t={t} onExportStage={r=>model.exportRuntimeDiagnostic(r)} />
  <WorkspaceOptimisticMessage model={model} t={t}/><AssistantDraft model={model} t={t} follow={()=>{}}/>
- <WorkspaceWaiting model={model} t={t} name="Hara" runtime="Codex" disabled={false} onSettings={action=>{document.getElementById("fixture-action")!.textContent=action;}}/>
+ <WorkspaceWaiting model={model} t={t} name="Hara" runtime="Codex" disabled={false} onExportStage={r=>model.exportRuntimeDiagnostic(r)} onSettings={action=>{document.getElementById("fixture-action")!.textContent=action;}}/>
  <div className="fixture-footer">{t("ws.composer.placeholder",{name:"Hara"})}<span id="fixture-action" role="status"/></div></div>;}
 (window as unknown as {__WAIT_FIXTURE__:unknown}).__WAIT_FIXTURE__={model,calls,scene};
 createRoot(document.getElementById("root")!).render(<App/>);

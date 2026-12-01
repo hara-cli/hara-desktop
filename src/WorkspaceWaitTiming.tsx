@@ -5,10 +5,11 @@ import type { ContextCompactionView } from "./context-compaction";
 import type { MessageTimingReport } from "./message-timing";
 import { copyRuntimeDiagnostic, runtimeCooldownRemaining } from "./runtime-failure";
 import { runtimeTurnFailure } from "./workspace-resume";
-import { runtimeStageDiagnosticsText, type RuntimeStageReport } from "./runtime-stage-events";
+import { runtimeStageDiagnosticsText, type RuntimeDiagnosticReceipt, type RuntimeStageReport } from "./runtime-stage-events";
 import type { WorkspaceDevModel } from "./workspace-dev-state";
-import { currentWaitReport, deriveWaitingView, failureActions, formatWaitElapsed, timingFor, timingSummary,
+import { currentProviderFailure, currentWaitReport, deriveWaitingView, failureActions, formatWaitElapsed, timingFor, timingSummary, waitFailureKind,
   type LocalWaitTiming, type TimingAction, type WaitConversation } from "./wait-timing";
+import { WorkspaceRuntimeStages } from "./WorkspaceRuntimeStages";
 import "./wait-timing.css";
 import { WorkspaceTraceStatus, useWorkspaceLiveTrace } from "./WorkspaceLiveTrace";
 import { HaraMascot } from "./HaraMascot";
@@ -41,28 +42,18 @@ function useWaiting(model: WorkspaceDevModel) {
   useEffect(() => { if (derived?.nextWakeMs == null) return;
     const timer = setTimeout(() => wake(value => value + 1), derived.nextWakeMs); return () => clearTimeout(timer);
   }, [local, derived?.phase, derived?.hint, derived?.nextWakeMs]);
-  return { local, preview, view, w, report, timing, derived, folderWaiting };
-}
-export function WorkspaceDraftTiming({ model, t }: { model: WorkspaceDevModel; t: T }) {
-  const trace = useWorkspaceLiveTrace(model);
-  const { local, derived, report, view, w, folderWaiting } = useWaiting(model);
-  const canStop = Boolean(w && !view.loading && w.conversation.state === "running"
-    && (!local || local.runId === w.conversation.runId));
-  const phase = derived?.phase === "finalizing" ? "finalizing" : ["tool", "question", "approval", "queued", "thinking"].includes(derived?.phase ?? "") ? derived!.phase : "output";
-  return derived && !trace ? <span className="wsd-draft-timing" data-wait-phase={derived.phase}>{folderWaiting ? t("ws.folderAccess.waiting") : t(`ws.wait.${phase}` as Parameters<T>[0], { name: friendlyTool(derived.activity?.toolName ?? null, t), runtime: report?.runtime.id ?? "Hara" })}{!folderWaiting && phase === "tool" && derived.activity?.targetLabel ? <> · <bdi>{derived.activity.targetLabel}</bdi></> : null}
-    {local && derived.showSeconds ? <> · <WaitElapsed local={local} now={model.waitClock.now} frozen={derived.phase === "finalizing" ? local.repliedElapsedMs : null} label={t("ws.wait.elapsed")} /></> : null}
-    <button type="button" className="hs-btn sec wsd-wait-stop" disabled={!canStop} onClick={() => { if (canStop) void model.cancel(); }}>{t("ws.wait.action.stop")}</button></span> : null;
+  return { local, view, w, report, derived, folderWaiting };
 }
 export function WorkspaceOptimisticMessage({ model, t }: { model: WorkspaceDevModel; t: T }) {
   const text = useSyncExternalStore(model.subscribeWaitTiming, model.getOptimisticMessage, noPreview);
   return text ? <div className="hs-msg me wsd-message is-user wsd-optimistic"><div className="hs-bub wsd-bubble">{text}<small>{t("ws.wait.sending")}</small></div></div> : null;
 }
-export function compactFailureHandled(c: WaitConversation, report?: RuntimeStageReport): boolean {
-  return Boolean(report?.errorKind && ["error", "blocked", "needs_recovery"].includes(c.state)
+export function compactFailureHandled(c: WaitConversation, report?: RuntimeStageReport, providerFailure = false): boolean {
+  return Boolean((report?.errorKind || providerFailure) && ["error", "blocked", "needs_recovery"].includes(c.state)
     && c.nativeSession?.status !== "recovery_needed" && c.nativeSession?.status !== "new_session_required");
 }
-export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings, mascot = false }: { model: WorkspaceDevModel; t: T; name: string; runtime: string; disabled: boolean; onSettings(action: TimingAction): void; /** Main Hara only: show the 24px mascot face as the status mark. */ mascot?: boolean }) {
-  const { local, preview, view, w, report, derived, folderWaiting } = useWaiting(model);
+export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings, onExportStage, mascot = false }: { model: WorkspaceDevModel; t: T; name: string; runtime: string; disabled: boolean; onSettings(action: TimingAction): void; onExportStage?: (report: RuntimeStageReport) => Promise<RuntimeDiagnosticReceipt>; /** Main Hara only: show the 24px mascot face as the status mark. */ mascot?: boolean }) {
+  const { local, view, w, report, derived, folderWaiting } = useWaiting(model);
   const trace = useWorkspaceLiveTrace(model);
   const [newSession, setNewSession] = useState(false), dialog = useRef<HTMLDialogElement>(null);
   const [cooldownNow, setCooldownNow] = useState(Date.now);
@@ -72,27 +63,39 @@ export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings
   useEffect(() => { if (newSession) dialog.current?.showModal(); else dialog.current?.close(); }, [newSession]);
   if (!w || !derived) return null;
   const busy = ["running", "draining"].includes(w.conversation.state);
-  const canStop = !disabled && busy && w.conversation.state !== "draining" && (!local || local.runId === w.conversation.runId);
+  const canStop = !disabled && !view.loading && !view.pendingUnknown && w.conversation.state === "running"
+    && Boolean(w.conversation.runId) && (!local || local.runId === w.conversation.runId);
   const canNew = model.supportsNativeSessions() && Boolean(w.conversation.nativeSession);
   const act = (action: TimingAction) => { if (disabled) return; if (action === "stop") { if (canStop) void model.cancel(); }
     else if (action === "verify") void model.verifyPending(); else if (action === "retry") { if (!cooldown) void model.send(true); }
     else if (action === "new-session") setNewSession(true); else onSettings(action); };
-  if (trace && !disabled && busy) return <WorkspaceTraceStatus key={trace.report.attemptId}
-    trace={trace} runtime={runtime} t={t} waitingForFolder={folderWaiting} canStop={canStop && trace.phase !== "settled"} stop={() => act("stop")} />;
-  const failure = compactFailureHandled(w.conversation, report);
-  const actions = failureActions(report?.errorKind ?? null, { unknown: derived.phase === "unknown", canRetry: !busy && !view.pendingUnknown && !view.runtimeBlocked && w.conversation.resumeAdmission?.allowed === true, canNewSession: canNew, contextFull: w.conversation.nativeSession?.status === "new_session_required" });
+  if (trace && !disabled && busy && !view.pendingUnknown && trace.phase !== "settled") return <WorkspaceTraceStatus key={trace.report.attemptId}
+    trace={trace} runtime={runtime} t={t} waitingForFolder={folderWaiting} canStop={canStop} stop={() => act("stop")} />;
+  const requestPending = view.sending || view.pendingUnknown || Boolean(local && (!local.runId || local.runId !== w.conversation.runId || local.attemptId && !report));
+  const provider = currentProviderFailure(w.conversation, model.supportsProviderOutcome?.() === true, requestPending);
+  const failure = !requestPending && compactFailureHandled(w.conversation, report, Boolean(provider));
+  const failureKind = waitFailureKind(report);
+  const canRetry = !busy && !view.pendingUnknown && !view.runtimeBlocked && w.conversation.resumeAdmission?.allowed === true;
+  const providerAction = provider && (["subscription", "subscription_or_billing", "billing", "auth", "invalid_request"].includes(provider.kind)
+    ? "change-connection" : canRetry && (provider.retryable || provider.kind === "unknown") ? "retry" : provider.kind === "network" ? "proxy-settings" : null);
+  const action = provider ? providerAction : failureKind === "runtime_failed" && canRetry ? "retry"
+    : failureActions(failureKind, { canRetry, canNewSession: canNew, contextFull: w.conversation.nativeSession?.status === "new_session_required" })[0];
   const phaseText = folderWaiting ? t("ws.folderAccess.waiting") : t(`ws.wait.${derived.phase}` as Parameters<T>[0], { runtime, name: friendlyTool(derived.activity?.toolName ?? null, t) });
-  const inDraft = Boolean(preview);
   return <>
-    {failure ? <div className="wsd-wait-failure" role="status" data-wait-failure={report!.errorKind}>
-      {mascot ? <div className="wsd-wait-mascot"><HaraMascot state="error" variant="face" size={24} decorative /><p>{t(`ws.wait.failure.${report!.errorKind}` as Parameters<T>[0])}</p></div>
-        : <p>{t(`ws.wait.failure.${report!.errorKind}` as Parameters<T>[0])}</p>}<div className="wsd-wait-actions">{actions.map(action => <button type="button" className="hs-btn sec" key={action} disabled={disabled || action === "retry" && cooldown > 0} onClick={() => act(action)}>{t(`ws.wait.action.${action}`)}</button>)}</div>
+    {failure ? <div className="wsd-wait-failure" data-wait-failure={provider?.kind ?? failureKind}>
+      <div className="wsd-wait-failure-line">
+        <p role="alert">{provider ? t(`ws.wait.provider.${provider.kind}`) : failureKind ? t(`ws.wait.failure.${failureKind}`) : null}</p>
+        {action ? <button type="button" className="hs-btn sec" disabled={disabled || action === "retry" && cooldown > 0}
+          onClick={() => act(action)}>{t(`ws.wait.action.${action}`)}</button> : null}
+      </div>
       {cooldown > 0 ? <small>{t("ws.runtimeDiagnostic.cooldown", { seconds: Math.ceil(cooldown / 1000) })}</small> : null}
-    </div> : derived.visible && !inDraft ? <div className="wsd-wait" data-wait-phase={derived.phase}>
+      {report?.errorKind ? <WorkspaceRuntimeStages report={report} t={t} messageTimings={w.conversation.messageTimings}
+        technicalDetails forceVisible onExport={onExportStage} disabled={disabled} /> : null}
+    </div> : derived.visible || busy ? <div className="wsd-wait" data-wait-phase={derived.phase}>
       <div className="wsd-wait-line">{mascot ? <HaraMascot state={mascotStateForWaitPhase(derived.phase)} variant="face" size={24} decorative /> : <span className="wsd-wait-dot" aria-hidden="true" />}<span role="status">{name} · {phaseText}</span>
-        {local && derived.showSeconds ? <WaitElapsed local={local} now={model.waitClock.now} frozen={derived.phase === "finalizing" ? local.repliedElapsedMs : null} label={t("ws.wait.elapsed")} /> : <span className="wsd-wait-spacer" />}
+        {local && derived.showSeconds ? <WaitElapsed local={local} now={model.waitClock.now} frozen={derived.phase === "finalizing" ? local.repliedElapsedMs : null} label={t("ws.wait.elapsed")} /> : null}
         {derived.phase === "unknown" ? <button type="button" className="hs-btn sec" disabled={disabled} onClick={() => act("verify")}>{t("ws.wait.action.verify")}</button>
-          : <button type="button" className={"hs-btn sec wsd-wait-stop" + (["silent", "no_first"].includes(derived.hint ?? "") ? " is-emphasized" : "")} onClick={() => act("stop")} disabled={!canStop}>{t("ws.wait.action.stop")}</button>}
+          : busy ? <button type="button" className={"hs-btn sec wsd-wait-stop" + (["silent", "no_first"].includes(derived.hint ?? "") ? " is-emphasized" : "")} onClick={() => act("stop")} disabled={!canStop}>{t("ws.wait.action.stop")}</button> : null}
       </div>
       {derived.activity && !folderWaiting ? <div className={"wsd-wait-tool" + (derived.activity.endRecorded ? " is-finished" : "")} key={`${report?.attemptId}:${derived.activity.seq}`}>
         {derived.activity.endRecorded ? t("ws.wait.tool.done", { name: friendlyTool(derived.activity.toolName, t) }) : friendlyTool(derived.activity.toolName, t)}{derived.activity.targetLabel ? <> · <bdi>{derived.activity.targetLabel}</bdi></> : null} · {t("ws.wait.tool.call", { n: derived.activity.call ?? derived.toolCount })}</div> : null}
@@ -101,7 +104,7 @@ export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings
     </div> : null}
     <dialog className="wsd-wait-dialog" ref={dialog} onCancel={() => setNewSession(false)} onClose={() => setNewSession(false)} aria-label={t("ws.wait.newSessionTitle")}>
       <h3>{t("ws.wait.newSessionTitle")}</h3><p>{t("ws.wait.newSessionBusy")}</p><div className="wsd-wait-actions">
-        {busy ? <button type="button" className="hs-btn sec" disabled={!canStop} onClick={() => act("stop")}>{t("ws.wait.action.stop")}</button> : <button type="button" className="hs-btn pri" disabled={disabled || view.sending || view.pendingUnknown} onClick={() => { setNewSession(false); void model.newNativeSession(); }}>{t("ws.wait.action.new-session")}</button>}
+        {!busy ? <button type="button" className="hs-btn pri" disabled={disabled || view.sending || view.pendingUnknown} onClick={() => { setNewSession(false); void model.newNativeSession(); }}>{t("ws.wait.action.new-session")}</button> : null}
         <button type="button" className="hs-btn ghost" onClick={() => setNewSession(false)}>{t("ws.wait.close")}</button></div>
     </dialog>
   </>;

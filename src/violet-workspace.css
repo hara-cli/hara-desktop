@@ -209,7 +209,7 @@
 /* A single iris belongs to the visible main Hara identity, never to rows or text surfaces. */
 .hs.wsd-app.hd-redesign.vg-app .hd-conversation-capsule .hs-ava.is-main{position:relative;overflow:visible}
 .hs.wsd-app.hd-redesign.vg-app .hd-conversation-capsule:not(:disabled) .hs-ava.is-main::before{content:"";position:absolute;inset:-2px;border:1.5px solid transparent;border-radius:50%;background:var(--hara-iris) border-box;mask:linear-gradient(#fff 0 0) padding-box,linear-gradient(#fff 0 0);mask-composite:exclude;-webkit-mask-composite:xor;pointer-events:none;filter:saturate(.85)}
-.hs.wsd-app.hd-redesign.vg-app .hs-chat:has(.hs-stop) .hd-conversation-capsule:not(:disabled) .hs-ava.is-main::before{animation:hd-hara-iris var(--hara-dur-iris) linear infinite}
+.hs.wsd-app.hd-redesign.vg-app .hs-chat:has(.hs-stop, .wsd-wait-stop:not(:disabled)) .hd-conversation-capsule:not(:disabled) .hs-ava.is-main::before{animation:hd-hara-iris var(--hara-dur-iris) linear infinite}
 @keyframes hd-hara-iris{to{transform:rotate(360deg)}}
 :root[data-window-active="false"] .hd-conversation-capsule:not(:disabled) .hs-ava.is-main::before,:root[data-low-power="true"] .hd-conversation-capsule:not(:disabled) .hs-ava.is-main::before{animation-play-state:paused!important}
 :root:is([data-motion="off"],[data-motion="reduced"]) .hs.vg-app *,:root:is([data-motion="off"],[data-motion="reduced"]) .hs.vg-app *::before,:root:is([data-motion="off"],[data-motion="reduced"]) .hs.vg-app *::after{animation:none!important;transition:none!important}

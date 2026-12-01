@@ -15,7 +15,7 @@
 .wsd-trace-summary summary:focus-visible { outline: 2px solid var(--hara-focus-ring); outline-offset: 2px; }
 .wsd-trace-summary .wsd-trace-duration { margin-inline-start: 8px; }
 .wsd-trace-status { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
-.wsd-trace-status > button { margin-inline-start: auto; }
+.wsd-trace-status { margin-block-start: var(--hara-space-4); }
 .wsd-trace-duration { display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .wsd-trace-duration.is-slow::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--hara-status-waiting); }
 .wsd-trace-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

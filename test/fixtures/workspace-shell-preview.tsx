@@ -9,6 +9,7 @@ if (!import.meta.env.DEV || !['127.0.0.1','localhost'].includes(location.hostnam
 const params = new URLSearchParams(location.search), scenario = params.get('scenario') ?? 'home';
 const productionFixture = scenario === 'native-settings' || scenario === 'channels-many' || scenario === 'provider-repair';
 const locale = params.get('locale') ?? 'zh-Hant';
+const stopScenario = scenario === 'chat-stop';
 if (locale === 'system') localStorage.removeItem('hara.locale'); else if (locale !== 'saved') localStorage.setItem('hara.locale', locale);
 if (params.get('reset') !== '0') { localStorage.removeItem('hara.sidebar.sections.A'); localStorage.removeItem('hara.sidebar.sections.B'); }
 if (scenario === 'glass-polish' || scenario === 'glass-welcome') localStorage.setItem(APPEARANCE_KEY, JSON.stringify({darkTheme:params.get('visual')==='obsidian'?'obsidian':'violet-glass',transparency:params.get('material')??'standard',motion:'standard'}));
@@ -119,6 +120,12 @@ if(scenario==='many') snapshots.get('A:person-1')!.approvals=Array.from({length:
 if(scenario==='legacy') for(const snapshot of snapshots.values()) {delete snapshot.conversation.updatedAt;for(const message of snapshot.conversation.history)delete message.createdAt;}
 if(scenario==='tasks') location.hash='#tasks';
 let theme: 'light'|'dark' = params.get('theme')==='dark'?'dark':'light';
+if (stopScenario) {
+  const conversation = snapshots.get('A:main')!.conversation;
+  conversation.state = conversation.taskState = 'running';
+  conversation.runId = 'fixture-stop-run'; conversation.taskId = 'fixture-stop-task';
+  conversation.history = [{ role:'user', content: ('A long synthetic message for the conversation layout. ').repeat(10) }];
+}
 const channelStorageKey='hara.shell-fixture.local-channels';
 if(params.get('reset')!=='0')localStorage.removeItem(channelStorageKey);
 const channelData: {catalogs:Record<string,LocalChannelCatalog>;snapshots:Record<string,LocalChannelSnapshot>} = JSON.parse(localStorage.getItem(channelStorageKey)??'null') ?? {

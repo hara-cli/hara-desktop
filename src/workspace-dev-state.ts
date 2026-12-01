@@ -100,6 +100,8 @@ export interface WorkspaceDevSnapshot { workspaceId: string; resourceGeneration:
     completion: { state: string; evidence?: string[] } | null; blockReason?: string | null; pendingQuestion?: WorkspaceDevQuestion | null; recoveryQuestion?: WorkspaceRecoveryQuestion | null;
     pendingInteractions?: WorkspaceDevInteraction[];
     folderAccessRequest?: unknown;
+    providerOutcome?: unknown;
+    providerRequestRejection?: unknown;
     runtimeStages?: RuntimeStageReport[];
     liveTrace?: unknown;
     messageTimings?: MessageTimingReport[];
@@ -172,6 +174,7 @@ export class WorkspaceDevModel {
   private liveTraceOwner?: { key: string; epoch: number; requestId: string; runId?: string };
   private liveTraceFrame: WorkspaceLiveTrace | null = null;
   private readonly liveTraceListeners = new Set<() => void>();
+  supportsProviderOutcome(): boolean { return this.rpc.supportsCapability?.("workspace.provider-outcome.v1") === true; }
   supportsLiveTrace(): boolean { return this.rpc.supportsCapability?.(LIVE_TRACE_CAPABILITY) === true; }
   getLiveTraceSnapshot = (): WorkspaceLiveTrace | null => {
     const workspace = this.view.workspace;
