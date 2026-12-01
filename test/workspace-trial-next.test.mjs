@@ -76,10 +76,19 @@ test("ordinary clarification shows why, missing and verified sources in the curr
 
 test("question explanations drop local paths and invisible characters on each field independently", () => {
   const safe = "Two options: Staging/Production. See https://example.org/guide.";
+  for (const text of [safe, "测试/正式环境", "是否/何时上线", "測試／正式環境", "設為「繼續」"]) {
+    const details = workspaceQuestionDetails({ why: text, missing: text });
+    assert.equal(details.why, text);
+    assert.equal(details.missing, text);
+  }
   for (const unsafe of [
     "Open /Users/PRIVATE_FILE", "查看/Volumes/PRIVATE_FILE", "Location:/tmp/PRIVATE_FILE",
     "Use C:\\PRIVATE_FILE", "Use \\\\server\\PRIVATE_FILE", "Use ~/PRIVATE_FILE",
     "Near file:///PRIVATE_FILE", "Hidden\u200btext", "Hidden\u2060text", "Hidden\u034ftext",
+    "查閱／Users／PRIVATE_FILE", "Near Ｃ：＼PRIVATE_FILE", "Under $HOME/PRIVATE_FILE", "Under ${HOME}/PRIVATE_FILE",
+    "Open vscode://file/PRIVATE_FILE", "Open vscode-remote://server/PRIVATE_FILE", "Open smb://server/PRIVATE_FILE",
+    "Open %2fUsers%2FPRIVATE_FILE", "Open %255CPRIVATE_FILE", "Check ../PRIVATE_FILE", "Check ..\\PRIVATE_FILE",
+    "Use C:PRIVATE_FILE",
   ]) {
     const withWhy = workspaceQuestionDetails({ why: unsafe, missing: safe });
     const withMissing = workspaceQuestionDetails({ why: safe, missing: unsafe });
