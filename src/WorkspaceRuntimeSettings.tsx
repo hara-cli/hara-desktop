@@ -1,5 +1,5 @@
 import { HOST_LOGIN_ONLY_RUNTIMES, inheritsPersonalExtensions, manualRuntimeInstallUrl, runtimeDiscoveryReason, runtimeUnavailableReasonKey } from "./runtime-expansion";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { WorkspaceRuntimeProxy } from "./WorkspaceRuntimeProxy";
 import { useWorkspaceLocale } from "./workspace-shell-hooks";
 import { runtimeOperationText } from "./workspace-settings-copy";
@@ -115,8 +115,12 @@ export function WorkspaceConnectionForm({ model, existing, firstKey = false, set
   const [baseURL, setBaseURL] = useState(existing?.baseURL ?? ""), [defaultModel, setDefaultModel] = useState(existing?.defaultModel ?? ""), [apiKey, setKey] = useState("");
   const [saving, setSaving] = useState(false), [unknown, setUnknown] = useState(false), [reloadFailed, setReloadFailed] = useState(false);
   const saveFence = useRef(false), mounted = useRef(false);
+  const saveReasonId = useId();
+  const keyRequired = !existing || existing.credentialRequired;
+  const missingField = Boolean(settingsModels) && (!label.trim() || !baseURL.trim() || !defaultModel.trim() || keyRequired && !apiKey.trim());
   const dirty = label !== (existing?.label ?? "") || provider !== (existing?.provider ?? "openai")
     || baseURL !== (existing?.baseURL ?? "") || defaultModel !== (existing?.defaultModel ?? "") || apiKey !== "";
+  const saveReason = missingField ? "ws.connections.saveRequired" : existing && !dirty ? "ws.connections.saveUnchanged" : null;
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => { onDirty?.(dirty); return () => onDirty?.(false); }, [dirty, onDirty]);
   const reload = async () => {
@@ -130,7 +134,7 @@ export function WorkspaceConnectionForm({ model, existing, firstKey = false, set
     } catch { if (mounted.current) setReloadFailed(true); }
     finally { if (mounted.current) { saveFence.current = false; setSaving(false); onPending?.(false); } }
   };
-  return <form className="wsd-connection-form" aria-busy={saving} onSubmit={event => { event.preventDefault(); if (saveFence.current || unknown) return; saveFence.current = true;
+  return <form className="wsd-connection-form" aria-busy={saving} onSubmit={event => { event.preventDefault(); if (saveFence.current || unknown || saveReason) return; saveFence.current = true;
     const input = { label, provider, baseURL, defaultModel, apiKey };
     setSaving(true); onPending?.(true); void (existing ? model.editConnection(existing.id, input) : model.configureConnection(input)).then(saved => {
       if (!mounted.current) return;
@@ -140,16 +144,18 @@ export function WorkspaceConnectionForm({ model, existing, firstKey = false, set
       if (mounted.current) { saveFence.current = false; setSaving(false); onPending?.(false); }
     }); }}>
     <label>{t("ws.connections.name")}<input value={label} disabled={saving || unknown} onChange={event => setLabel(event.target.value)} maxLength={80} required /></label>
-    <label>{t("ws.connections.protocol")}<select value={provider} disabled={saving || unknown} onChange={event => setProvider(event.target.value as "openai" | "anthropic")}><option value="openai">{t("ws.connections.openai")}</option><option value="anthropic">{t("ws.connections.anthropic")}</option></select></label>
+    <label>{t("ws.connections.protocol")}<span className="wsd-connection-protocol"><select value={provider} disabled={saving || unknown} onChange={event => setProvider(event.target.value as "openai" | "anthropic")}><option value="openai">{t("ws.connections.openai")}</option><option value="anthropic">{t("ws.connections.anthropic")}</option></select></span></label>
     <label>{t("ws.connections.baseURL")}<input type="url" value={baseURL} disabled={saving || unknown} onChange={event => setBaseURL(event.target.value)} placeholder="https://…" autoComplete="off" required /></label>
     {settingsModels ? <SettingsConnectionModelField model={model} workspace={settingsModels} existing={existing} draft={{ provider, baseURL, keyEdited: apiKey !== "" }} value={defaultModel} disabled={saving || unknown} onChange={setDefaultModel} />
       : <label>{t("ws.connections.model")}<input value={defaultModel} disabled={saving || unknown} onChange={event => setDefaultModel(event.target.value)} autoComplete="off" required /></label>}
-    <label>{t("ws.connections.apiKey")}{existing && !existing.credentialRequired ? t("ws.connections.keepKey") : ""}<input type="password" value={apiKey} disabled={saving || unknown} onChange={event => setKey(event.target.value)} autoComplete="new-password" spellCheck={false} required={!existing || existing.credentialRequired} /></label>
+    <label>{t("ws.connections.apiKey")}{existing && !existing.credentialRequired ? t("ws.connections.keepKey") : ""}<input type="password" value={apiKey} disabled={saving || unknown} onChange={event => setKey(event.target.value)} autoComplete="new-password" spellCheck={false} required={keyRequired} /></label>
     <small>{keyNote ?? t(firstKey && !existing && settingsDevicePlatform() === "mac" ? "ws.connections.keyNoteFirst" : "ws.connections.keyNoteShort")}</small>
     <SettingsActionResult text={reloadFailed ? t("ws.connections.reloadFailed") : unknown ? t(existing ? "ws.connections.editUnknown" : "ws.connections.saveUnknown") : ""} error />
-    <div className="wsd-card-actions">{onCancel ? <button type="button" data-settings-cancel disabled={saving} onClick={() => { if (saveFence.current) return; setKey(""); onDirty?.(false); onCancel(); }}>{t("ws.cancel")}</button> : null}
+    <div className="wsd-card-actions">
+      {!saving && !unknown && saveReason ? <small className="wss-save-reason" id={saveReasonId}>{t(saveReason)}</small> : null}
+      {onCancel ? <button type="button" data-settings-cancel disabled={saving} onClick={() => { if (saveFence.current) return; setKey(""); onDirty?.(false); onCancel(); }}>{t("ws.cancel")}</button> : null}
       {unknown ? <button type="button" disabled={saving} onClick={() => void reload()}>{t("ws.connections.reloadAfterUnknown")}</button>
-        : <button className="wsd-primary" disabled={saving || Boolean(existing) && !dirty}>{t(saving ? "ws.connections.saving" : "ws.connections.save")}</button>}</div>
+        : <button className="wsd-primary" disabled={saving || Boolean(saveReason)} aria-describedby={!saving && saveReason ? saveReasonId : undefined}>{t(saving ? "ws.connections.saving" : "ws.connections.save")}</button>}</div>
   </form>;
 }
 

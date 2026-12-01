@@ -270,6 +270,8 @@
   "ws.connections.recovered": "Read-only: the original file is missing or unreadable, so a backup is shown. Keep both files and ask a maintainer to check before restoring. This page will not overwrite the only good backup.",
   "ws.connections.retryMigration": "Credential storage confirmed; retry upgrade",
   "ws.connections.save": "Save workspace connection",
+  "ws.connections.saveUnchanged": "No changes to save.",
+  "ws.connections.saveRequired": "Fill in the required fields to save.",
   "ws.connections.savedKey": "Saved in Keychain",
   "ws.connections.saveUnknown": "Connection saving is not yet confirmed. Refresh to check; keys are never written to browser storage or error logs.",
   "ws.connections.saving": "Saving…",

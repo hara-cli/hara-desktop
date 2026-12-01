@@ -127,7 +127,7 @@ export function WorkspaceExtensions({ model, workspaceId, generation, agent, onD
       blocked={loading || busy || needsReload || !!proposal || !!current?.sources.some(source => JSON.stringify(drafts[source.sourceId] ?? savedDraft(source, false)) !== JSON.stringify(savedDraft(source, false)))}
       onBusy={setOwnerLocked} onChanged={sourceId => load(sourceId)} /> : null}
     {!agent && supported && !needsReload ? <SettingsAdvanced page="extensions" items={[t("ws.extensions.reloadShort")]}>{reload}</SettingsAdvanced> : null}
-    {proposal && proposedSource ? <SettingsActionDialog label={t("ws.extensions.confirmTitle")} pending={busy} onClose={() => { if (!busy && !pending.current) void decide(false); }}>
+    {proposal && proposedSource ? <SettingsActionDialog closeLabel={t("ws.close")} label={t("ws.extensions.confirmTitle")} pending={busy} onClose={() => { if (!busy && !pending.current) void decide(false); }}>
       <h4>{t("ws.extensions.confirmTitle")}</h4><p><strong>{proposedSource.name}</strong> · {t(proposal.change.enabled ? "ws.extensions.enabled" : "ws.extensions.disabled")}</p>
       <p>{t("ws.extensions.selected", { count: proposal.change.allowedTools.length })}</p>
       <ul>{proposal.change.allowedTools.map(id => <li key={id}>{proposedSource.tools.find(tool => tool.toolId === id)?.name ?? id}</li>)}</ul>

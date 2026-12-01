@@ -270,6 +270,8 @@
   "ws.connections.recovered": "設定為唯讀，原檔缺失或無法讀取，目前顯示備份。請保留原檔與備份，聯絡維護者核對後恢復；此處不會覆寫唯一的可用備份。",
   "ws.connections.retryMigration": "我已確認系統憑據儲存，重試升級",
   "ws.connections.save": "儲存本空間連接",
+  "ws.connections.saveUnchanged": "沒有需要儲存的變更。",
+  "ws.connections.saveRequired": "填寫必填欄位後即可儲存。",
   "ws.connections.savedKey": "已存入鑰匙圈",
   "ws.connections.saveUnknown": "連接未確認儲存，請重新整理後核對；不會將金鑰寫入瀏覽器儲存或錯誤記錄。",
   "ws.connections.saving": "正在儲存…",

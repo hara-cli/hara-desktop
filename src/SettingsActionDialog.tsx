@@ -1,10 +1,11 @@
+import { XMarkIcon } from "@heroicons/react/24/outline";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 /** A settings action belongs beside the action, even when its row is far down a long list.
  * The native top layer keeps the whole window inert; Escape cancels this action, not Settings.
  * Business approval, revision checks and requests stay with the caller. */
-export function SettingsActionDialog({ label, pending = false, initialFocus = "cancel", onClose, children }: {
-  label: string; pending?: boolean; initialFocus?: "cancel" | "field"; onClose(): void; children: ReactNode;
+export function SettingsActionDialog({ label, closeLabel, pending = false, initialFocus = "cancel", onClose, children }: {
+  label: string; closeLabel: string; pending?: boolean; initialFocus?: "cancel" | "field"; onClose(): void; children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null), active = useRef(false);
   const focusFirst = (panel: HTMLDialogElement) => {
@@ -33,7 +34,7 @@ export function SettingsActionDialog({ label, pending = false, initialFocus = "c
     const panel = dialog.current;
     if (pending && panel?.open && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
   }, [pending]);
-  return <dialog ref={dialog} className="wsd-approval wss-action-dialog glass-c" aria-label={label} aria-modal="true" aria-busy={pending}
+  return <dialog ref={dialog} className="wss-action-dialog" aria-label={label} aria-modal="true" aria-busy={pending}
     onCancel={event => { event.stopPropagation(); event.preventDefault(); if (!pending) onClose(); }}
     onClose={event => {
       event.stopPropagation();
@@ -54,7 +55,12 @@ export function SettingsActionDialog({ label, pending = false, initialFocus = "c
       if (!first) { event.preventDefault(); return; }
       if (event.shiftKey && (document.activeElement === first || document.activeElement === event.currentTarget)) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-    }}>{children}</dialog>;
+    }}>
+    <button type="button" className="wss-action-close" aria-label={closeLabel} disabled={pending} onClick={onClose}>
+      <XMarkIcon className="hico" aria-hidden="true" />
+    </button>
+    {children}
+  </dialog>;
 }
 
 /** Results stay visible near the completed action instead of depending on the list's scroll position. */
