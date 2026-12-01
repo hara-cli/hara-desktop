@@ -19,6 +19,7 @@ const ADDED = {
   defaultRuntime: "S1b/G1: read the per-workspace default engine (Core contract 2026-11-13)",
   saveDefaultRuntime: "S1b/G1: save it with the optimistic lock (value.revision)",
   supportsConnectionModels: "#98: Pi can be checked only when Core lists connection models",
+  supportsLiveTrace: "The Appearance page reads the negotiated workspace.live-trace.v1 capability locally to show the Live Trace preference.",
   listRuntimeModels: "#98 (DESIGN 2.1.2 §11.4): the user-pressed «Check» on an enabled engine",
   listConnectionModels: "#98 Pi Check; Settings explicit model-catalog read for a saved connection, no write or extra request fields",
 };
@@ -51,7 +52,9 @@ test("the Settings screens still make every model call they made before; new cal
 
 test("calls added after the baseline keep their exact contract shape (review of #99, L3)", async () => {
   const calls = [];
-  const model = new WorkspaceDevModel({ supportsCapability: name => ["workspace.default-runtime.v1", "workspace.connection-models.v1"].includes(name), async request(method, params) {
+  let liveTrace = false;
+  const model = new WorkspaceDevModel({ supportsCapability: name => name === "workspace.live-trace.v1"
+    ? liveTrace : ["workspace.default-runtime.v1", "workspace.connection-models.v1"].includes(name), async request(method, params) {
     calls.push({ method, params: JSON.parse(JSON.stringify(params ?? {})) });
     if (method === "workspace.list") return { revision: 1, syntheticOnly: false, executionMode: "workspace", activeWorkspaceId: "A", workspaces: [{ workspaceId: "A", active: true }] };
     if (method === "workspace.select" || method === "workspace.snapshot") return { workspaceId: "A", resourceGeneration: "generation-A", label: "A", syntheticOnly: false, executionMode: "workspace", selectedAgentId: "main", approvals: [],
@@ -61,6 +64,10 @@ test("calls added after the baseline keep their exact contract shape (review of 
     return { runtimeId: params.runtimeId, revision: 1, selectedModelId: null, models: [] };
   } }, () => "request", false, "workspace");
   await model.selectWorkspace("A"); calls.length = 0;
+  assert.equal(model.supportsLiveTrace(), false);
+  liveTrace = true;
+  assert.equal(model.supportsLiveTrace(), true);
+  assert.deepEqual(calls, [], "the Appearance capability check sends no RPC");
   await model.defaultRuntime("A", "generation-A");
   await model.saveDefaultRuntime("codex", 3, "A", "generation-A");
   await model.saveDefaultRuntime(null, 3, "A", "generation-A");
