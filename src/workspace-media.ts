@@ -5,7 +5,7 @@ export type WorkspaceMediaFailureReason = "symlink" | "path_spelling";
 export type WorkspaceMediaDescription = { state: "ready"; media: WorkspaceMedia } | { state: "outside" } | { state: "missing" } | { state: "failed"; reason?: WorkspaceMediaFailureReason };
 export interface WorkspaceMediaAccess { readonly mediaScope: string; registerMedia(path: string, expectedScope?: string): Promise<WorkspaceMedia>;
   describeMedia?(path: string, expectedScope?: string): Promise<WorkspaceMediaDescription> }
-/** Only local image references are eligible for Host registration. Remote URLs keep normal behavior. */
+/** Only local image references are eligible for Host registration. Remote URLs are handled by the caller. */
 export function localMediaPath(source: string): string | null {
   if (!source || source.startsWith("//") || /^(?:https?:|data:|blob:|hara-media:)/iu.test(source)) return null;
   if (/^[a-z][a-z0-9+.-]*:/iu.test(source) && !/^file:/iu.test(source) && !/^[a-z]:[\\/]/iu.test(source)) return null;

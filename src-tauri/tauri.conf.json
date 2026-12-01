@@ -23,7 +23,14 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": {
+        "base-uri": "'none'",
+        "object-src": "'none'",
+        "img-src": "'self' data: blob: hara-media: http://hara-media.localhost https://hara-media.localhost",
+        "media-src": "'self' data: blob: hara-media: http://hara-media.localhost https://hara-media.localhost",
+        "style-src": "'self' 'unsafe-inline'"
+      },
+      "dangerousDisableAssetCspModification": ["script-src", "style-src"]
     }
   },
   "bundle": {

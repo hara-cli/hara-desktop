@@ -9,8 +9,34 @@ import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { copyTextToClipboard } from "./clipboard";
+import { makeT, normalizeLocale } from "./i18n";
 
 marked.setOptions({ gfm: true, breaks: true });
+
+const MEDIA_ATTRIBUTES = ["data-hara-media-source", "data-hara-media-kind", "data-hara-media-alt"];
+
+// Chat renders inert formatting. Network-capable HTML and CSS never reach the live document.
+const CHAT_MARKUP = {
+  ALLOWED_TAGS: [
+    "a", "abbr", "b", "blockquote", "br", "caption", "code", "dd", "del", "details", "div",
+    "dl", "dt", "em", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "input", "kbd",
+    "li", "mark", "ol", "p", "pre", "s", "samp", "small", "span", "strong", "sub", "summary",
+    "sup", "table", "tbody", "td", "th", "thead", "tr", "u", "ul", "var",
+  ],
+  ALLOWED_ATTR: ["href", "title", "class", "align", "colspan", "rowspan", "start",
+    "type", "checked", "disabled", "open", ...MEDIA_ATTRIBUTES],
+  ALLOW_DATA_ATTR: false,
+};
+
+function externalImageUrl(source: string): string | null {
+  if (!/^(?:https?:)?\/\//i.test(source)) return null;
+  try {
+    const url = new URL(source.startsWith("//") ? "https:" + source : source);
+    return url.username || url.password ? null : url.href;
+  } catch {
+    return null;
+  }
+}
 
 export function Md({
   text,
@@ -31,27 +57,49 @@ export function Md({
   const html = useMemo(() => {
     try {
       const parsed = marked.parse(text, { async: false }) as string;
-      if (typeof document === "undefined") return DOMPurify.sanitize(parsed);
-      const template = document.createElement("template"); template.innerHTML = parsed;
+      if (typeof document === "undefined") return DOMPurify.sanitize(parsed, CHAT_MARKUP);
+      const template = document.createElement("template");
+      template.innerHTML = parsed;
+      for (const attribute of MEDIA_ATTRIBUTES) {
+        for (const node of template.content.querySelectorAll(`[${attribute}]`)) node.removeAttribute(attribute);
+      }
+      for (const node of template.content.querySelectorAll("input")) {
+        if (node.getAttribute("type")?.toLowerCase() === "checkbox") node.setAttribute("disabled", "");
+        else node.remove();
+      }
+      const imageLabel = makeT(normalizeLocale(locale) ?? "en")("ws.markdown.openExternalImage");
       for (const node of template.content.querySelectorAll("img,video")) {
-        const source = node.getAttribute("src") ?? node.querySelector("source")?.getAttribute("src") ?? "";
+        const source = (node.getAttribute("src") ?? node.querySelector("source")?.getAttribute("src") ?? "").trim();
+        const alt = node.getAttribute("alt") ?? "";
         const local = localMediaPath(source);
-        if (local !== null) { const placeholder = document.createElement("span"); placeholder.setAttribute("data-hara-media-source", local);
-          placeholder.setAttribute("data-hara-media-kind", node.tagName === "VIDEO" ? "video" : "image"); placeholder.setAttribute("data-hara-media-alt", node.getAttribute("alt") ?? "");
-          const wrappingLink = node.closest("a"); node.replaceWith(placeholder);
-          // Local media owns its click (zoom/play); it must never navigate the App through an enclosing Markdown link.
-          if (wrappingLink) wrappingLink.replaceWith(...wrappingLink.childNodes); }
+        const external = node.tagName === "IMG" ? externalImageUrl(source) : null;
+        if (local === null && external === null) {
+          node.replaceWith(alt);
+          continue;
+        }
+        const replacement = document.createElement(external === null ? "span" : "a");
+        if (external !== null) {
+          replacement.setAttribute("href", external);
+          replacement.textContent = alt ? `${imageLabel} (${alt})` : imageLabel;
+        } else if (local !== null) {
+          replacement.setAttribute("data-hara-media-source", local);
+          replacement.setAttribute("data-hara-media-kind", node.tagName === "VIDEO" ? "video" : "image");
+          replacement.setAttribute("data-hara-media-alt", alt);
+        }
+        const wrappingLink = node.closest("a");
+        node.replaceWith(replacement);
+        if (wrappingLink) wrappingLink.replaceWith(...wrappingLink.childNodes);
       }
       for (const node of template.content.querySelectorAll("a[href]")) {
         const local = localMediaPath(node.getAttribute("href") ?? "");
         if (local !== null && /\.(?:pdf|zip|xlsx|md|txt)$/iu.test(local)) { const placeholder = document.createElement("span");
           placeholder.setAttribute("data-hara-media-source", local); placeholder.setAttribute("data-hara-media-kind", "file"); placeholder.setAttribute("data-hara-media-alt", node.textContent ?? ""); node.replaceWith(placeholder); }
       }
-      return DOMPurify.sanitize(template.innerHTML);
+      return DOMPurify.sanitize(template.innerHTML, CHAT_MARKUP);
     } catch {
       return "";
     }
-  }, [text]);
+  }, [text, locale]);
   // React compares this object by identity. Keep it stable so parent metadata/menu renders do not
   // replace the code-copy/media nodes installed by effects. A Workspace scope change replaces the root.
   const markup = useMemo(() => ({ __html: html }), [html]);
@@ -111,8 +159,8 @@ export function Md({
     setTargets(nodes.slice(0, 64).map(node => ({ node, path: node.getAttribute("data-hara-media-source") ?? "", alt: node.getAttribute("data-hara-media-alt") ?? "", kind: node.getAttribute("data-hara-media-kind") === "file" ? "file" as const : node.getAttribute("data-hara-media-kind") === "video" ? "video" as const : "image" as const })));
     for (const node of nodes.slice(64)) node.textContent = mediaUnavailableLabel;
   }, [html, mediaScope, mediaUnavailableLabel]);
-  const onClick = (e: React.MouseEvent) => {
-    const a = (e.target as HTMLElement).closest("a");
+  const openLink = (e: React.MouseEvent) => {
+    const a = e.target instanceof Element ? e.target.closest("a") : null;
     if (!a) return;
     e.preventDefault();
     const href = a.getAttribute("href") ?? "";
@@ -120,5 +168,5 @@ export function Md({
   };
   // fallback to plain text when sanitize/parse produced nothing for non-empty input
   if (!html && text.trim()) return <>{text}</>;
-  return <><div key={mediaScope} ref={rootRef} className="md" onClick={onClick} dangerouslySetInnerHTML={markup} />{targets.filter(target => target.node.isConnected && rootRef.current?.contains(target.node)).map((target, index) => createPortal(<WorkspaceMediaCard key={`${mediaScope}:${index}:${target.path}`} source={target.path} alt={target.alt} kind={target.kind} media={media} scope={mediaScope} locale={locale} load={loadMedia} />, target.node, `${mediaScope}:${index}:${target.path}`))}</>;
+  return <><div key={mediaScope} ref={rootRef} className="md" onClick={openLink} onAuxClick={e => { if (e.button === 1) openLink(e); }} dangerouslySetInnerHTML={markup} />{targets.filter(target => target.node.isConnected && rootRef.current?.contains(target.node)).map((target, index) => createPortal(<WorkspaceMediaCard key={`${mediaScope}:${index}:${target.path}`} source={target.path} alt={target.alt} kind={target.kind} media={media} scope={mediaScope} locale={locale} load={loadMedia} />, target.node, `${mediaScope}:${index}:${target.path}`))}</>;
 }
