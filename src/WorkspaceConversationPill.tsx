@@ -20,7 +20,7 @@ function findTarget(scroll: HTMLDivElement, target: PillTarget) {
   if (target === "async") return scroll.parentElement?.querySelector<HTMLElement>(targets.async) ?? null;
   const matches = scroll.querySelectorAll<HTMLElement>(targets[target]);
   if (target === "blocked" && !matches.length) return scroll.querySelector<HTMLElement>('.wsd-wait-failure[data-wait-failure="runtime_rate_limit"]');
-  if (target === "running" && !matches.length) return scroll.querySelector<HTMLElement>("[data-pill-progress-end]");
+  if (target === "running" && !matches.length) return scroll.querySelector<HTMLElement>(".hs-col.wsd-thread > :last-child");
   return target === "done" ? matches.item(matches.length - 1) : matches.item(0);
 }
 function outOfView(scroll: HTMLElement, target: HTMLElement) {
