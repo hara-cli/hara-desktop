@@ -23,7 +23,7 @@ import { runtimeProxyView, type WorkspaceRuntimeProxyView } from "./workspace-ru
 import { ONBOARDING_CAPABILITY, ONBOARDING_STEPS_READY, onboardingView, type OnboardingFields, type OnboardingProgress } from "./workspace-onboarding-state.ts";
 import { WorkspaceRpcWaitError, WorkspaceViewError } from "./workspace-dev-errors.ts";
 import { CREATE_BATCH_CAPABILITY, CREATE_BATCH_LIMIT, createBatchView, type CreateBatchRow, type CreateBatchView } from "./workspace-create-batch.ts";
-import { connectionRecoveryReason, workspaceRecoveryIdentity } from "./workspace-resume.ts";
+import { connectionRecoveryReason, nativeSessionOriginAttempt, workspaceRecoveryIdentity } from "./workspace-resume.ts";
 import type { UpdatePreferences } from "./workspace-updater-state";
 import type { AgentRuntimeId, AgentRuntimeOption } from "./client";
 import { agentAccent, agentAvatarStyle, type AgentAccent, type AgentAvatarStyle } from "./agent-visual.ts";
@@ -102,6 +102,7 @@ export interface WorkspaceDevSnapshot { workspaceId: string; resourceGeneration:
     completion: { state: string; evidence?: string[] } | null; blockReason?: string | null; pendingQuestion?: WorkspaceDevQuestion | null; recoveryQuestion?: WorkspaceRecoveryQuestion | null;
     pendingInteractions?: WorkspaceDevInteraction[];
     folderAccessRequest?: unknown;
+    nativeSessionFailure?: unknown;
     providerOutcome?: unknown;
     providerRequestRejection?: unknown;
     runtimeStages?: RuntimeStageReport[];
@@ -1212,12 +1213,16 @@ export class WorkspaceDevModel {
 
   /** The user explicitly retires this native thread. No send, resume, model call or local history
    * rewrite accompanies the reset. Unknown transport outcomes stay latched until a scoped readback. */
-  async newNativeSession(): Promise<void> {
+  async newNativeSession(origin?: { snapshot: WorkspaceDevSnapshot; attemptId: string }): Promise<void> {
     const w = this.view.workspace, key = this.key(), native = w?.conversation.nativeSession;
     if (!w || !key || !native || !this.supportsNativeSessions() || !["codex", "pi", "claude"].includes(native.runtimeId)
       || w.agents.find(row => row.agentId === w.selectedAgentId)?.runtime.id !== native.runtimeId
       || this.view.sending || this.view.pendingUnknown || this.runtimeChanges.has(key) || this.pending.has(key) || this.nativeResets.has(key)
       || ["running", "draining"].includes(w.conversation.state) || w.conversation.pendingQuestion || w.conversation.pendingInteractions?.length) return;
+    if (origin && (this.key(origin.snapshot) !== key || origin.snapshot.conversation.runId !== w.conversation.runId
+      || origin.snapshot.conversation.revision !== w.conversation.revision
+      || origin.snapshot.conversation.nativeSession?.revision !== native.revision
+      || nativeSessionOriginAttempt(w.conversation, this.runtimeStageReports()) !== origin.attemptId)) return;
     const epoch = this.epoch, reset = { requestId: this.nonce(), state: "sending" as "sending" | "unknown" };
     this.nativeResets.set(key, reset); this.update({ sending: true, error: "", syncNotice: "" });
     try {

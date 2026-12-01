@@ -282,3 +282,30 @@ test("native context and restore failure have a three-language new-session exit 
     assert.ok(/<button[^>]*disabled/.test(busy));
   }
 });
+
+test("only current Codex origin evidence renders the reset card in each locale", () => {
+ const terminal = {sessionId:"session",runId:"run",attemptId:"attempt",runtime:{id:"codex"},state:"error",events:[{kind:"queued"}]};
+ const failure = {kind:"runtime_session_origin_mismatch",runId:"run",attemptId:"attempt",action:"new_native_session"};
+ const messages = {en:"Core says the saved session came from another environment.",
+  "zh-Hans":"Core 合成提示：已保存的会话来源不同。","zh-Hant":"Core 合成提示：已保存的會話來源不同。"};
+ for (const locale of Object.keys(messages)) {
+  const t = makeT(locale);
+  const conversation = {state:"blocked",sessionId:"session",runId:"run",history:[{role:"user"}],
+    blockReason:messages[locale],nativeSession:{runtimeId:"codex",status:"ready"},nativeSessionFailure:failure};
+  const props = {conversation,runtimeStages:[terminal],t,disabled:false,onContinue(){},onRepair(){},onNewSession(){}};
+  const html = render(h(WorkspaceTaskRecovery,props));
+  assert.match(html,/data-recovery="native-origin"/);
+  assert.ok(html.includes(messages[locale]) && html.includes(t("ws.native.recoveryTitle")));
+  assert.ok(render(h(WorkspaceTaskRecovery,{...props,conversation:{...conversation,blockReason:null}})).includes(t("ws.native.newHint")));
+  assert.equal((html.match(/data-new-native-session/g)??[]).length,1);
+  assert.doesNotMatch(html,/data-recovery-retry/);
+  assert.doesNotMatch(render(h(WorkspaceTaskRecovery,{...props,onNewSession:undefined})),/data-new-native-session/);
+  assert.match(render(h(WorkspaceTaskRecovery,{...props,disabled:true})),/data-new-native-session="true" disabled=""/);
+  for (const patch of [{nativeSessionFailure:undefined}, {runId:"other"}, {nativeSessionFailure:{...failure,action:"unknown"}},
+    {nativeSessionFailure:{...failure,attemptId:"other"}}, {nativeSession:{runtimeId:"codex",status:"empty"}}, {state:"running"}]) {
+   assert.doesNotMatch(render(h(WorkspaceTaskRecovery,{...props,conversation:{...conversation,...patch}})),/data-recovery="native-origin"/);
+  }
+  assert.doesNotMatch(render(h(WorkspaceTaskRecovery,{...props,runtimeStages:[terminal,{...terminal,attemptId:"newer"}]})),/data-recovery="native-origin"/);
+  assert.doesNotMatch(render(h(WorkspaceTaskRecovery,{...props,runtimeStages:[{...terminal,events:[{kind:"tool_call"}]}]})),/data-recovery="native-origin"/);
+ }
+});

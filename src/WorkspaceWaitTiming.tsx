@@ -4,7 +4,7 @@ import type { makeT } from "./i18n";
 import type { ContextCompactionView } from "./context-compaction";
 import type { MessageTimingReport } from "./message-timing";
 import { copyRuntimeDiagnostic, runtimeCooldownRemaining } from "./runtime-failure";
-import { runtimeTurnFailure } from "./workspace-resume";
+import { nativeSessionOriginAttempt, runtimeTurnFailure } from "./workspace-resume";
 import { runtimeStageDiagnosticsText, type RuntimeDiagnosticReceipt, type RuntimeStageReport } from "./runtime-stage-events";
 import type { WorkspaceDevModel } from "./workspace-dev-state";
 import { currentProviderFailure, currentWaitReport, deriveWaitingView, failureActions, formatWaitElapsed, timingFor, timingForRun, timingSummary, waitFailureKind, waitSnapshotPending,
@@ -37,7 +37,9 @@ function useWaiting(model: WorkspaceDevModel) {
   const requestPending = w ? waitSnapshotPending(w.conversation, observed, view.sending, view.pendingUnknown) : false;
   const local = w ? requestPending ? observed && !observed.runId ? observed : null
     : timingForRun(w.conversation, observed) : null;
-  const report = w && !requestPending ? currentWaitReport(w.conversation, model.runtimeStageReports(), local) : undefined;
+  const reports = w && !requestPending ? model.runtimeStageReports() : [];
+  const report = w && !requestPending ? currentWaitReport(w.conversation, reports, local) : undefined;
+  const nativeOrigin = w ? nativeSessionOriginAttempt(w.conversation, reports) !== null : false;
   const timing = report && w ? timingFor(report, w.conversation.messageTimings ?? []) : undefined;
   const folderWaiting = model.folderAccessScope?.() != null;
   const derived = w ? deriveWaitingView({ conversation: w.conversation, report, timing, local, now: local ? model.waitClock.now() : 0,
@@ -46,18 +48,18 @@ function useWaiting(model: WorkspaceDevModel) {
   useEffect(() => { if (derived?.nextWakeMs == null) return;
     const timer = setTimeout(() => wake(value => value + 1), derived.nextWakeMs); return () => clearTimeout(timer);
   }, [local, derived?.phase, derived?.hint, derived?.nextWakeMs]);
-  return { local, view, w, report, derived, folderWaiting, requestPending };
+  return { local, view, w, report, derived, folderWaiting, requestPending, nativeOrigin };
 }
 export function WorkspaceOptimisticMessage({ model, t }: { model: WorkspaceDevModel; t: T }) {
   const text = useSyncExternalStore(model.subscribeWaitTiming, model.getOptimisticMessage, noPreview);
   return text ? <div className="hs-msg me wsd-message is-user wsd-optimistic"><div className="hs-bub wsd-bubble">{text}<small>{t("ws.wait.sending")}</small></div></div> : null;
 }
-export function compactFailureHandled(c: WaitConversation, report?: RuntimeStageReport, providerFailure = false): boolean {
-  return Boolean((report?.errorKind || providerFailure) && ["error", "blocked", "needs_recovery"].includes(c.state)
+export function compactFailureHandled(c: WaitConversation, report?: RuntimeStageReport, providerFailure = false, nativeOrigin = false): boolean {
+  return Boolean(!nativeOrigin && (report?.errorKind || providerFailure) && ["error", "blocked", "needs_recovery"].includes(c.state)
     && c.nativeSession?.status !== "recovery_needed" && c.nativeSession?.status !== "new_session_required");
 }
 export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings, onExportStage, mascot = false }: { model: WorkspaceDevModel; t: T; name: string; runtime: string; disabled: boolean; onSettings(action: TimingAction): void; onExportStage?: (report: RuntimeStageReport) => Promise<RuntimeDiagnosticReceipt>; /** Main Hara only: show the 24px mascot face as the status mark. */ mascot?: boolean }) {
-  const { local, view, w, report, derived, folderWaiting, requestPending } = useWaiting(model);
+  const { local, view, w, report, derived, folderWaiting, requestPending, nativeOrigin } = useWaiting(model);
   const trace = useWorkspaceLiveTrace(model);
   const [newSession, setNewSession] = useState(false), dialog = useRef<HTMLDialogElement>(null);
   const [cooldownNow, setCooldownNow] = useState(Date.now);
@@ -76,7 +78,7 @@ export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings
   if (trace && !disabled && busy && !view.pendingUnknown && trace.phase !== "settled") return <WorkspaceTraceStatus key={trace.report.attemptId}
     trace={trace} runtime={runtime} t={t} waitingForFolder={folderWaiting} canStop={canStop} stop={() => act("stop")} />;
   const provider = currentProviderFailure(w.conversation, model.supportsProviderOutcome?.() === true, requestPending);
-  const failure = !requestPending && compactFailureHandled(w.conversation, report, Boolean(provider));
+  const failure = !requestPending && compactFailureHandled(w.conversation, report, Boolean(provider), nativeOrigin);
   const failureKind = waitFailureKind(report);
   const canRetry = !busy && !view.pendingUnknown && !view.runtimeBlocked && w.conversation.resumeAdmission?.allowed === true;
   const providerAction = provider && (["subscription", "subscription_or_billing", "billing", "auth", "invalid_request"].includes(provider.kind)

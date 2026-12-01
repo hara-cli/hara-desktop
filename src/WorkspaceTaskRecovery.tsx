@@ -7,7 +7,7 @@ import type { Key, makeT } from "./i18n";
 import { useEffect, useState, type ReactNode } from "react";
 import { copyRuntimeDiagnostic, RUNTIME_FAILURE_MARKER, retryRuntimeFailure, runtimeCooldownRemaining, runtimeDiagnosticSummary, runtimeLoginCommand, type RuntimeFailureDiagnostic } from "./runtime-failure";
 import type { WorkspaceDevSnapshot } from "./workspace-dev-state";
-import { connectionRecoveryReason, runtimeTurnFailure, workspaceConversationReplying, workspaceRecoveryPromptVisible, workspaceRecoveryState } from "./workspace-resume";
+import { connectionRecoveryReason, nativeSessionOriginAttempt, runtimeTurnFailure, workspaceConversationReplying, workspaceRecoveryPromptVisible, workspaceRecoveryState } from "./workspace-resume";
 
 export function WorkspaceTaskActivity({ conversation, name, t, children }: {
   conversation: WorkspaceDevSnapshot["conversation"]; name: string; t: ReturnType<typeof makeT>; children?: ReactNode;
@@ -91,6 +91,17 @@ export function WorkspaceTaskRecovery({ conversation, t, disabled, continueDisab
         {onDismiss ? <button type="button" className="hs-btn ghost" data-recovery-dismiss="true" onClick={onDismiss}
           disabled={disabled}>{t("ws.resume.dismiss")}</button> : null}
       </div>
+    </section>;
+  }
+  if (nativeSessionOriginAttempt(conversation, runtimeStages ?? [])) {
+    const detail = typeof conversation.blockReason === "string" ? conversation.blockReason.trim() : "";
+    return <section className="wsd-resume"
+      aria-labelledby="workspace-recovery-title" data-recovery="native-origin">
+      <strong id="workspace-recovery-title">{t("ws.native.recoveryTitle")}</strong>
+      <p role="alert">{detail || t("ws.native.newHint")}</p>
+      <div className="wsd-resume-actions">{onNewSession
+        ? <button type="button" className="hs-btn pri" data-new-native-session="true" onClick={onNewSession} disabled={disabled}>{t("ws.native.new")}</button>
+        : <p>{t("ws.native.updateRequired")}</p>}</div>
     </section>;
   }
   const contextFull = conversation.nativeSession?.status === "new_session_required";

@@ -1,4 +1,6 @@
 import { parseRuntimeFailure, RUNTIME_FAILURE_KINDS, RUNTIME_FAILURE_MARKER, type RuntimeFailureKind, type RuntimeFailureDiagnostic } from "./runtime-failure.ts";
+import { currentWaitReport } from "./wait-timing.ts";
+import type { RuntimeStageReport } from "./runtime-stage-events.ts";
 import type { WorkspaceDevSnapshot } from "./workspace-dev-state";
 type Conversation = WorkspaceDevSnapshot["conversation"];
 const STOPPED_TASKS = new Set(["blocked", "error", "failed", "paused", "awaiting_user", "awaiting_review", "completed", "cancelled", "interrupted"]);
@@ -65,6 +67,20 @@ export function connectionRecoveryReason(conversation: Pick<WorkspaceDevSnapshot
   if (/^401\b|^403\b/.test(error)) return "connection_auth_required";
   if (/^404\b|model.{0,60}(?:does not support|not supported|not found|unsupported)/i.test(error)) return "connection_model_unavailable";
   return null;
+}
+
+/** The typed hint applies only to the latest closed Codex attempt in this conversation. */
+export function nativeSessionOriginAttempt(conversation: Conversation, reports: readonly RuntimeStageReport[]): string | null {
+  const { nativeSessionFailure: value, nativeSession } = conversation;
+  if (conversation.state !== "blocked" || conversation.pendingQuestion || conversation.pendingInteractions?.length
+    || nativeSession?.runtimeId !== "codex" || nativeSession.status === "empty"
+    || !value || typeof value !== "object" || Array.isArray(value)) return null;
+  const { kind, runId, attemptId, action } = value as Record<string, unknown>;
+  if (kind !== "runtime_session_origin_mismatch" || action !== "new_native_session"
+    || typeof runId !== "string" || !runId || runId !== conversation.runId || typeof attemptId !== "string" || !attemptId) return null;
+  const report = currentWaitReport(conversation, reports, null);
+  return report?.attemptId === attemptId && report.state === "error" && report.runtime.id === "codex"
+    && report.events.every(event => event.kind === "queued" || event.kind === "complete") ? attemptId : null;
 }
 
 /** Stable identity for one unfinished run so dismiss/clear can suppress its resume card. */

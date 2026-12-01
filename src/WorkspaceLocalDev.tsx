@@ -49,7 +49,7 @@ import { useStableWorkspaceTheme } from "./WorkspaceSettingsPanels";
 import { Avatar, ColleaguesPage, ShellDialog, WorkspaceConversationCapsule } from "./WorkspaceShell";
 import { WorkspaceConversationPill } from "./WorkspaceConversationPill";
 import { workspaceQuestionDetails } from "./workspace-question-details";
-import { workspaceRecoveryPromptVisible } from "./workspace-resume";
+import { nativeSessionOriginAttempt, workspaceRecoveryPromptVisible } from "./workspace-resume";
 import { useWorkspaceLocale, useWorkspaceOverview, workspacePlatform } from "./workspace-shell-hooks";
 import { conversationTimeline, normalizeShellRoute, pendingApprovals, transcriptBlocks, type AwaitItem } from "./workspace-shell-state";
 import { captureWorkspaceReadingPosition } from "./workspace-chat-scroll";
@@ -738,7 +738,8 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
     ? currentWaitReport(workspace.conversation, stageReports, timingForRun(workspace.conversation, localWait))
     : undefined;
   const providerFailure = workspace ? currentProviderFailure(workspace.conversation, model.supportsProviderOutcome?.() === true, failurePending) : null;
-  const compactWaitFailure = Boolean(workspace && !failurePending && compactFailureHandled(workspace.conversation, waitReport, Boolean(providerFailure)));
+  const nativeOriginAttempt = workspace ? nativeSessionOriginAttempt(workspace.conversation, stageReports) : null;
+  const compactWaitFailure = Boolean(workspace && !failurePending && compactFailureHandled(workspace.conversation, waitReport, Boolean(providerFailure), nativeOriginAttempt !== null));
   const rateLimitCard = compactWaitFailure && (providerFailure ? providerFailure.kind === "rate_limited" : waitFailureKind(waitReport) === "runtime_rate_limit");
   const visibleQuestion = question ?? (!view.freshTask && workspace && workspaceRecoveryPromptVisible(workspace.conversation, view.dismissedRecoveryIdentity) ? retainedQuestion : null);
   const capsule = {
@@ -835,7 +836,8 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
               runtimeVersion={runtimeVersionFor(workspace.runtimes?.options, agent?.runtime.id)}
               runtimeId={agent?.runtime.id} loginSource={workspace.runtimes?.options.find(row => row.runtimeId === agent?.runtime.id)?.loginSource} onLogin={() => openSettingsPage("runtimes")} onRescan={() => void model.detectRuntimes().catch(() => {})}
               onRuntimeSettings={() => openSettingsPage("runtimes")}
-              onNewSession={model.supportsNativeSessions() && workspace.conversation.nativeSession ? () => void model.newNativeSession() : undefined}
+              onNewSession={model.supportsNativeSessions() && workspace.conversation.nativeSession
+                ? () => void model.newNativeSession(nativeOriginAttempt ? { snapshot: workspace, attemptId: nativeOriginAttempt } : undefined) : undefined}
               continueDisabled={!hasConnection || view.runtimeBlocked || busy} dismissedIdentity={view.dismissedRecoveryIdentity}
               onContinue={() => void model.send(true)} onRepair={() => { setSettingsPage("connections");setSettings(true); }}
               runtimeUpdate={(() => { const row = workspace.runtimes?.options.find(item => item.runtimeId === agent?.runtime.id);

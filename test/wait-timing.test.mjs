@@ -70,6 +70,11 @@ function modelFixture(){
  const calls=[];let snapshotGate=null;let sendError=null;
  const rpc={supportsCapability:()=>true,async request(method,params){calls.push({method,params});if(method==="workspace.list")return{revision:1,syntheticOnly:true,activeWorkspaceId:ids.workspaceId,workspaces:[{workspaceId:ids.workspaceId,label:"Fixture",active:true,role:"OWNER"}]};
  if(method==="workspace.session.send"){if(sendError)throw sendError;snapshot={...snapshot,conversation:c({runtimeStages:[report()],messageTimings:[timing()]})};return{runId:ids.runId};}
+ if(method==="workspace.session.new"){
+  snapshot={...snapshot,conversation:{...snapshot.conversation,revision:snapshot.conversation.revision+1,nativeSessionFailure:undefined,
+    nativeSession:{...snapshot.conversation.nativeSession,revision:4,status:"empty",lastResetRequestId:params.requestId}}};
+  return {requestId:params.requestId,revision:4};
+ }
  if(method==="workspace.snapshot"&&snapshotGate)return snapshotGate();return structuredClone(snapshot);}};
  const model=new WorkspaceDevModel(rpc,()=>uuid(9));return{model,calls,set:value=>{snapshot=value;},get:()=>snapshot,gate:value=>{snapshotGate=value;},failSend:error=>{sendError=error;},ready:()=>model.selectWorkspace(ids.workspaceId)};
 }
@@ -293,4 +298,41 @@ test("an unknown send leaves one Stop for a confirmed scheduled run and a separa
  }]);
  assert.equal(f.calls.filter(call => call.method === "workspace.session.send").length, 1);
  assert.equal(f.model.getSnapshot().pendingUnknown, true);
+});
+
+test("typed Codex origin refusal replaces the generic failure and resets only the current run", async t => {
+ t.mock.method(React, "useSyncExternalStore", (_subscribe, getSnapshot) => getSnapshot());
+ const f = modelFixture();
+ await f.ready();
+ const terminal = report({state:"error", durationMs:148,errorKind:"runtime_failed",
+  events:[event({kind:"queued",phase:"start",call:null}),
+    event({seq:2,kind:"complete",phase:"mark",offsetMs:148,durationMs:148,call:null,outcome:"error",errorKind:"runtime_failed"})]});
+ const failure = {kind:"runtime_session_origin_mismatch",runId:ids.runId,attemptId:ids.attemptId,action:"new_native_session"};
+ f.set({...f.get(), agents:f.get().agents.map(agent=>({...agent,runtime:{...agent.runtime,id:"codex"}})),
+  conversation:c({state:"blocked",revision:7,runtimeStages:[terminal],nativeSessionFailure:failure,
+   blockReason:"Synthetic localized Codex source mismatch",
+   nativeSession:{runtimeId:"codex",revision:3,status:"ready",lastResetRequestId:null}})});
+ await f.model.refresh();
+ assert.equal(f.model.runtimeStageReports().length,1);
+ const current = f.model.getSnapshot().workspace;
+ const html = renderToStaticMarkup(React.createElement(module.exports.WorkspaceWaiting, {
+  model:f.model,t:makeT("en"),name:"Colleague",runtime:"Codex",disabled:false,onSettings() {},
+ }));
+ assert.doesNotMatch(html,/data-wait-failure|wsd-wait-stop/);
+
+ await f.model.newNativeSession({snapshot:current,attemptId:uuid(91)});
+ await f.model.newNativeSession({snapshot:{...current,selectedAgentId:"other"},attemptId:ids.attemptId});
+ await f.model.newNativeSession({snapshot:{...current,conversation:{...current.conversation,revision:6}},attemptId:ids.attemptId});
+ assert.ok(!f.calls.some(call=>call.method==="workspace.session.new"));
+
+ f.model.setDraft("Send this manually after reset");
+ await f.model.newNativeSession({snapshot:current,attemptId:ids.attemptId});
+ const writes = f.calls.filter(call=>call.method==="workspace.session.new");
+ assert.equal(writes.length,1);
+ assert.deepEqual(writes[0].params,{workspaceId:ids.workspaceId,expectedGeneration:ids.resourceGeneration,agentId:ids.agentId,
+  expectedRevision:7,expectedNativeRevision:3,requestId:uuid(9),approved:true});
+ assert.equal(f.model.getSnapshot().draft,"Send this manually after reset");
+ assert.equal(f.model.getSnapshot().syncNotice,"ws.native.newReady");
+ assert.equal(f.model.getSnapshot().workspace.conversation.nativeSessionFailure,undefined);
+ assert.ok(!f.calls.some(call=>["workspace.session.send","workspace.session.resume"].includes(call.method)));
 });
