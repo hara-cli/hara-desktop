@@ -199,6 +199,8 @@ dialog.wss-action-dialog .wsd-card-actions{
 }
 .hs.wss-app .wss-action-dialog button.wsd-primary:disabled{border-color:var(--control)}
 .hs.wss-app .wss-action-result{padding:var(--hara-space-3) var(--hara-space-4);border:1px solid var(--hara-border-default);border-radius:var(--hara-radius-md);background:var(--hara-success-soft);color:var(--hara-text-primary);overflow-wrap:anywhere;scroll-margin-block:var(--hara-space-4)}
+.hs.wss-app .wss-action-result.is-neutral{background:var(--hara-bg-content)}
+.hs.wss-app .wss-connections-scope{margin:0;color:var(--hara-text-secondary)}
 .hs.wss-app .wss-action-result.is-error{background:var(--hara-danger-soft);border-color:var(--hara-danger)}
 
 dialog.wss-action-dialog:not([open]){display:none}

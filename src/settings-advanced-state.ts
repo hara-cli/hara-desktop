@@ -42,15 +42,33 @@ export interface SettingsAttentionInput {
   /** Current workspace's model connections, when loaded. */
   connections?: ConnectionAttentionSource;
 }
-export interface ConnectionAttentionSource {
+type ConnectionAttentionRow = {
+  id?: string; status?: string; keyState?: string; keySaved?: boolean; credentialRequired?: boolean; cleanupPending?: boolean;
+};
+export interface ConnectionAttentionSource<Row extends ConnectionAttentionRow = ConnectionAttentionRow> {
+  activeConnectionId?: string | null; defaultConnectionId?: string | null;
   migrationPending?: boolean; recovered?: boolean;
-  connections: { status?: string; keyState?: string; credentialRequired?: boolean; cleanupPending?: boolean }[];
+  connections: readonly Row[];
 }
-/** Same conditions as the pinned bars on the connections page: migration to confirm, invalid or missing key, cleanup pending. */
+export function currentConnectionId(value: ConnectionAttentionSource): string | null {
+  return value.activeConnectionId ?? value.defaultConnectionId ?? null;
+}
+export function connectionKeyIssue(row: ConnectionAttentionRow): "missing" | "invalid" | null {
+  if (row.credentialRequired || row.keySaved === false) return "missing";
+  return row.keyState === "invalid" ? "invalid" : null;
+}
+/** Only the current connection is projected by this Core. Other key issues stay on their rows. */
+export function currentConnectionKeyIssue<Row extends ConnectionAttentionRow>(value: ConnectionAttentionSource<Row>): Row | undefined {
+  const id = currentConnectionId(value);
+  if (!id || value.migrationPending) return undefined;
+  return value.connections.find(row => row.id === id && row.status === "active" && connectionKeyIssue(row));
+}
+
+/** Pinned bars for migration, the current connection's key and pending credential cleanup. */
 export function connectionsNeedAttention(value: ConnectionAttentionSource | undefined): boolean {
   if (!value) return false;
-  if (value.migrationPending && !value.recovered) return true;
-  return value.connections.some(row => row.cleanupPending || !value.migrationPending && row.status === "active" && (row.keyState === "invalid" || row.credentialRequired));
+  return Boolean(value.migrationPending && !value.recovered || currentConnectionKeyIssue(value)
+    || value.connections.some(row => row.cleanupPending));
 }
 
 /** Pages whose nav item (and overview card) carry an attention dot. */

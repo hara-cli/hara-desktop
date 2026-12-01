@@ -34,7 +34,7 @@ const page = (ws, locale) => render(createElement(module.exports.WorkspaceConnec
 for (const locale of ["zh-Hans", "en", "zh-Hant"]) test(`connection rows keep the main task visible and move URLs and long notes into Advanced (${locale})`, () => {
   const t = settingsTranslator(makeT(locale)), html = page(workspace([row("one"), row("two")]), locale);
   const fold = html.indexOf('data-settings-advanced="connections"'), before = html.slice(0, fold), inside = html.slice(fold);
-  for (const text of ["OpenRouter", t("ws.connections.setCurrent"), t("ws.connections.add")]) assert.ok(before.includes(text), text);
+  for (const text of ["OpenRouter", t("ws.connections.setCurrent"), t("ws.connections.add"), t("ws.connections.currentSemantics")]) assert.ok(before.includes(text), text);
   assert.equal(before.includes("one.example.invalid"), false, "service URL is not shown on the row");
   assert.ok(inside.includes("https://one.example.invalid/v1") && inside.includes("https://two.example.invalid/v1"), "URLs remain readable under Advanced");
   assert.ok(inside.includes(esc(t("ws.connections.keyNote"))) && inside.includes(esc(t("ws.connections.scopeNote"))));
@@ -60,15 +60,31 @@ for (const locale of ["zh-Hans", "en", "zh-Hant"]) test(`states that need the us
   assert.equal(page(workspace([row("one")]), locale).includes("wss-attention"), false, "no bar when nothing needs the user");
 });
 
+for (const locale of ["zh-Hans", "en", "zh-Hant"]) test(`a non-current connection's missing key stays on its row (${locale})`, () => {
+  const t = makeT(locale);
+  const needsKey = row("two", { keyState: "pending", keySaved: false, credentialRequired: true });
+  const rows = [row("one"), needsKey];
+  const html = page(workspace(rows, { activeConnectionId: "one" }), locale);
+  assert.equal(html.includes('data-settings-attention="key-two"'), false);
+  const localRow = html.slice(html.indexOf("<strong>Local</strong>"), html.indexOf('data-settings-advanced="connections"'));
+  assert.ok(localRow.includes(t("ws.connections.missingKey")));
+  assert.ok(localRow.includes(`>${t("ws.connections.addKey")}</button>`));
+  const currentMissing = page(workspace(rows, { activeConnectionId: "two", defaultConnectionId: null }), locale);
+  assert.ok(currentMissing.includes('data-settings-attention="key-two"'));
+  assert.ok(currentMissing.includes(t("ws.connections.attention.keyRequired", { name: "Local" })));
+});
+
 test("nav dot for connections uses the same conditions as the bars", () => {
   assert.equal(connectionsNeedAttention(undefined), false);
   assert.equal(connectionsNeedAttention({ connections: [row("one")] }), false);
-  assert.equal(connectionsNeedAttention({ connections: [row("one", { keyState: "invalid" })] }), true);
-  assert.equal(connectionsNeedAttention({ connections: [row("one", { credentialRequired: true })] }), true);
+  assert.equal(connectionsNeedAttention({ defaultConnectionId: "one", connections: [row("one", { keyState: "invalid" })] }), true);
+  assert.equal(connectionsNeedAttention({ activeConnectionId: "one", defaultConnectionId: null, connections: [row("one", { credentialRequired: true })] }), true);
+  assert.equal(connectionsNeedAttention({ activeConnectionId: "one", connections: [row("one"), row("two", { credentialRequired: true })] }), false);
+  assert.equal(connectionsNeedAttention({ activeConnectionId: "one", connections: [row("one"), row("two", { keyState: "invalid" })] }), false);
   assert.equal(connectionsNeedAttention({ connections: [row("one", { status: "deleted", cleanupPending: true })] }), true);
   assert.equal(connectionsNeedAttention({ migrationPending: true, connections: [] }), true);
   assert.equal(connectionsNeedAttention({ migrationPending: true, recovered: true, connections: [row("one", { keyState: "invalid" })] }), false, "read-only recovered store has nothing to act on");
-  assert.deepEqual([...settingsAttentionPages({ updateAttention: false, connections: { connections: [row("one", { keyState: "invalid" })] } })], ["connections"]);
+  assert.deepEqual([...settingsAttentionPages({ updateAttention: false, connections: { defaultConnectionId: "one", connections: [row("one", { keyState: "invalid" })] } })], ["connections"]);
 });
 
 test("the add/edit form keeps one short key line; the long notes live under Advanced; legacy import opens itself when there is no connection", () => {

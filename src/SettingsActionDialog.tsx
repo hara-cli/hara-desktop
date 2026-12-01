@@ -64,12 +64,12 @@ export function SettingsActionDialog({ label, closeLabel, pending = false, initi
 }
 
 /** Results stay visible near the completed action instead of depending on the list's scroll position. */
-export function SettingsActionResult({ text, error = false }: { text: string; error?: boolean }) {
+export function SettingsActionResult({ text, error = false, neutral = false }: { text: string; error?: boolean; neutral?: boolean }) {
   const status = useRef<HTMLParagraphElement>(null), alert = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => { if (text) (error ? alert : status).current?.scrollIntoView({ block: "nearest", behavior: "instant" }); }, [text, error]);
   // Keep both regions mounted and exposed before their text changes (WebKit/VoiceOver).
   return <>
-    <p ref={status} className={text && !error ? "wss-action-result" : "wss-action-empty"} role="status" aria-live="polite" aria-atomic="true">{error ? "" : text}</p>
+    <p ref={status} className={text && !error ? (neutral ? "wss-action-result is-neutral" : "wss-action-result") : "wss-action-empty"} role="status" aria-live="polite" aria-atomic="true">{error ? "" : text}</p>
     <p ref={alert} className={text && error ? "wss-action-result is-error" : "wss-action-empty"} role="alert" aria-atomic="true">{error ? text : ""}</p>
   </>;
 }

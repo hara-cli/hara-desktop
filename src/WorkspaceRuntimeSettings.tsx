@@ -109,14 +109,14 @@ function IsolatedLoginChoice({ runtimeId, loginSource, children }: { runtimeId: 
 }
 
 /** `firstKey`: no connection in this workspace has saved a key yet, so macOS may show a Keychain prompt on save (review of #76, L3). */
-export function WorkspaceConnectionForm({ model, existing, firstKey = false, settingsModels, keyNote, onSaved, onCancel, onDirty, onPending }: { model: WorkspaceDevModel; existing?: WorkspaceModelConnection; firstKey?: boolean; settingsModels?: WorkspaceDevSnapshot; keyNote?: string; onSaved?: () => void; onCancel?: () => void; onDirty?: (value: boolean) => void; onPending?: (value: boolean) => void }) {
+export function WorkspaceConnectionForm({ model, existing, firstKey = false, settingsModels, keyNote, onSaved, onCancel, onDirty, onPending }: { model: WorkspaceDevModel; existing?: WorkspaceModelConnection; firstKey?: boolean; settingsModels?: WorkspaceDevSnapshot; keyNote?: string; onSaved?: (receipt: { label: string; keySaved: boolean }) => void; onCancel?: () => void; onDirty?: (value: boolean) => void; onPending?: (value: boolean) => void }) {
   const { t } = useWorkspaceLocale();
   const [label, setLabel] = useState(existing?.label ?? ""), [provider, setProvider] = useState<"openai" | "anthropic">(existing?.provider ?? "openai");
   const [baseURL, setBaseURL] = useState(existing?.baseURL ?? ""), [defaultModel, setDefaultModel] = useState(existing?.defaultModel ?? ""), [apiKey, setKey] = useState("");
   const [saving, setSaving] = useState(false), [unknown, setUnknown] = useState(false), [reloadFailed, setReloadFailed] = useState(false);
   const saveFence = useRef(false), mounted = useRef(false);
   const saveReasonId = useId();
-  const keyRequired = !existing || existing.credentialRequired;
+  const keyRequired = !existing || existing.credentialRequired || existing.keySaved === false;
   const missingField = Boolean(settingsModels) && (!label.trim() || !baseURL.trim() || !defaultModel.trim() || keyRequired && !apiKey.trim());
   const dirty = label !== (existing?.label ?? "") || provider !== (existing?.provider ?? "openai")
     || baseURL !== (existing?.baseURL ?? "") || defaultModel !== (existing?.defaultModel ?? "") || apiKey !== "";
@@ -138,7 +138,7 @@ export function WorkspaceConnectionForm({ model, existing, firstKey = false, set
     const input = { label, provider, baseURL, defaultModel, apiKey };
     setSaving(true); onPending?.(true); void (existing ? model.editConnection(existing.id, input) : model.configureConnection(input)).then(saved => {
       if (!mounted.current) return;
-      if (saved) { setKey(""); onDirty?.(false); onSaved?.(); }
+      if (saved) { setKey(""); onDirty?.(false); onSaved?.({ label: label.trim(), keySaved: apiKey.trim() !== "" }); }
       else setUnknown(true);
     }).catch(() => { if (mounted.current) setUnknown(true); }).finally(() => {
       if (mounted.current) { saveFence.current = false; setSaving(false); onPending?.(false); }
@@ -148,7 +148,7 @@ export function WorkspaceConnectionForm({ model, existing, firstKey = false, set
     <label>{t("ws.connections.baseURL")}<input type="url" value={baseURL} disabled={saving || unknown} onChange={event => setBaseURL(event.target.value)} placeholder="https://…" autoComplete="off" required /></label>
     {settingsModels ? <SettingsConnectionModelField model={model} workspace={settingsModels} existing={existing} draft={{ provider, baseURL, keyEdited: apiKey !== "" }} value={defaultModel} disabled={saving || unknown} onChange={setDefaultModel} />
       : <label>{t("ws.connections.model")}<input value={defaultModel} disabled={saving || unknown} onChange={event => setDefaultModel(event.target.value)} autoComplete="off" required /></label>}
-    <label>{t("ws.connections.apiKey")}{existing && !existing.credentialRequired ? t("ws.connections.keepKey") : ""}<input type="password" value={apiKey} disabled={saving || unknown} onChange={event => setKey(event.target.value)} autoComplete="new-password" spellCheck={false} required={keyRequired} /></label>
+    <label>{t("ws.connections.apiKey")}{!keyRequired ? t("ws.connections.keepKey") : ""}<input type="password" value={apiKey} disabled={saving || unknown} onChange={event => setKey(event.target.value)} autoComplete="new-password" spellCheck={false} required={keyRequired} /></label>
     <small>{keyNote ?? t(firstKey && !existing && settingsDevicePlatform() === "mac" ? "ws.connections.keyNoteFirst" : "ws.connections.keyNoteShort")}</small>
     <SettingsActionResult text={reloadFailed ? t("ws.connections.reloadFailed") : unknown ? t(existing ? "ws.connections.editUnknown" : "ws.connections.saveUnknown") : ""} error />
     <div className="wsd-card-actions">

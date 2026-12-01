@@ -1,3 +1,4 @@
+import { connectionKeyIssue, currentConnectionId, currentConnectionKeyIssue } from "./settings-advanced-state";
 import { SettingsActionDialog, SettingsActionResult } from "./SettingsActionDialog";
 import { useEffect, useRef, useState } from "react";
 import { ToggleSwitch } from "./ToggleSwitch";
@@ -87,6 +88,7 @@ export function WorkspaceConnections({ model, workspace, onDirty }: { model: Wor
   const [editing, setEditing] = useState<WorkspaceModelConnection | null>(null), [adding, setAdding] = useState(false);
   const [legacy, setLegacy] = useState<LegacyConnectionPreview[]>([]), [confirmImport, setConfirmImport] = useState<LegacyConnectionPreview | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<WorkspaceModelConnection | null>(null), [notice, setNotice] = useState<"" | Key>("");
+  const [savedKeyLabel, setSavedKeyLabel] = useState("");
   const [pending, setPending] = useState(false), fence = useRef(false);
   const migrationPending = workspace.connections.migrationPending === true, unavailable = workspace.connections.unavailable === true;
   const readOnly = workspace.connections.readOnly === true || migrationPending || unavailable;
@@ -102,33 +104,55 @@ export function WorkspaceConnections({ model, workspace, onDirty }: { model: Wor
     await model.workspaceRequest("workspace.connection.migration.retry", { expectedRevision: workspace.connections.revision, approved: true }); await model.refresh();
   });
   const cleanup = (connection: WorkspaceModelConnection) => void perform(async () => { await model.workspaceRequest("workspace.connection.cleanup", { connectionId: connection.id, expectedRevision: workspace.connections.revision, approved: true }); await model.refresh(); });
+  const currentId = currentConnectionId(workspace.connections);
+  const currentProblem = currentConnectionKeyIssue(workspace.connections);
+  const currentKeyInvalid = currentProblem && connectionKeyIssue(currentProblem) === "invalid";
   const edit = (connection: WorkspaceModelConnection) => { setNotice(""); setEditing(connection); setAdding(false); };
   // States that need the user are pinned on top with their one action (settings IA audit, connections).
   const attention: SettingsAttentionItem[] = [
     ...(migrationPending && !workspace.connections.recovered ? [{ id: "migration", text: t("ws.connections.migrationPending"), action: { disabled: pending, onClick: retryMigration,
       label: workspace.connections.connections.some(row => row.keySaved === false) ? t("ws.connections.confirmMigrate", { n: workspace.connections.connections.filter(row => !row.credentialRequired).length, workspace: workspace.label }) : t("ws.connections.retryMigration") } }] : []),
-    ...(migrationPending ? [] : active.filter(row => row.keyState === "invalid" || row.credentialRequired).map(connection => ({ id: `key-${connection.id}`,
-      text: t(connection.keyState === "invalid" ? "ws.connections.attention.invalidKey" : "ws.connections.attention.keyRequired", { name: connection.label }),
-      action: { label: t("ws.connections.attention.updateKey"), disabled: pending || readOnly, onClick: () => edit(connection) } }))),
+    ...(currentProblem ? [{ id: `key-${currentProblem.id}`,
+      text: t(currentKeyInvalid ? "ws.connections.attention.invalidKey" : "ws.connections.attention.keyRequired", { name: currentProblem.label }),
+      action: { label: t(currentKeyInvalid ? "ws.connections.attention.updateKey" : "ws.connections.addKey"),
+        disabled: pending || readOnly, onClick: () => edit(currentProblem) } }] : []),
     ...workspace.connections.connections.filter(row => row.cleanupPending).map(connection => ({ id: `cleanup-${connection.id}`, text: t("ws.connections.attention.cleanup", { name: connection.label }),
       action: { label: t("ws.connections.cleanup"), disabled: pending || readOnly, onClick: () => cleanup(connection) } })),
   ];
+  const keySavedNotice = notice === "ws.connections.keySavedUntested";
+  const result = !confirmImport && !confirmDelete && !editing && !adding && notice
+    ? (keySavedNotice ? t("ws.connections.keySavedUntested", { name: savedKeyLabel }) : t(notice)) : "";
   return <section aria-label={t("ws.connections.title")}><SettingsAttention items={attention} /><h3>{t("ws.connections.heading")}</h3>
     {readOnly && !(migrationPending && !workspace.connections.recovered) ? <p role="alert">{migrationPending ? t("ws.connections.migrationPending")
       : unavailable ? t("ws.connections.unavailable") : workspace.connections.recovered ? t("ws.connections.recovered") : t("ws.connections.newerStore")}</p> : null}
-    <SettingsActionResult text={!confirmImport && !confirmDelete && !editing && !adding && notice ? t(notice) : ""} error={notice === "ws.connections.unknown"} />
-    {active.map(connection => <div className="wsd-connection wsd-connection-row" key={connection.id}>
-      <div className="wsd-connection-main"><strong>{connection.label}{connection.id === (workspace.connections.activeConnectionId ?? workspace.connections.defaultConnectionId) ? <span className="wsd-pill">{t(migrationPending || connection.credentialRequired ? "ws.connections.originalPending" : "ws.connections.current")}</span> : null}</strong>
-      <small>{t(connection.provider === "anthropic" ? "ws.connections.anthropic" : "ws.connections.openai")} · {connection.defaultModel}</small><small>{t("ws.connections.mask", { state: t(connection.keyState === "invalid" ? "ws.connections.invalidKey" : connection.credentialRequired ? "ws.connections.keyRequired" : connection.keySaved === false || migrationPending ? "ws.connections.pending" : "ws.connections.savedKey") })}</small></div>
-      <div className="wsd-card-actions"><button disabled={pending || readOnly || connection.id === workspace.connections.defaultConnectionId} onClick={() => void perform(() => model.changeConnection(connection.id))}>{t("ws.connections.setCurrent")}</button>
-        <SettingsRowMenu label={connection.label} disabled={pending || readOnly} items={[{ id: "edit", label: t("ws.connections.edit"), onSelect: () => edit(connection) },
-          { id: "delete", label: t("ws.connections.deleteMenu"), danger: true, onSelect: () => { setNotice(""); setConfirmDelete(connection); } }]} /></div>
-    </div>)}
+    <p className="wss-connections-scope">{t("ws.connections.currentSemantics")}</p>
+    <SettingsActionResult text={result} error={notice === "ws.connections.unknown"} neutral={keySavedNotice} />
+    {active.map(connection => {
+      const keyIssue = connectionKeyIssue(connection);
+      return <div className="wsd-connection wsd-connection-row" key={connection.id}>
+        <div className="wsd-connection-main">
+          <strong>{connection.label}{connection.id === currentId ? <span className="wsd-pill">{t(migrationPending || keyIssue === "missing" ? "ws.connections.originalPending" : "ws.connections.current")}</span> : null}</strong>
+          <small>{t(connection.provider === "anthropic" ? "ws.connections.anthropic" : "ws.connections.openai")} · {connection.defaultModel}</small>
+          <small>{keyIssue === "missing" && !migrationPending ? t("ws.connections.missingKey") : t("ws.connections.mask", { state: t(keyIssue === "invalid" ? "ws.connections.invalidKey" : migrationPending ? "ws.connections.pending" : "ws.connections.savedKey") })}</small>
+        </div>
+        <div className="wsd-card-actions">
+          {keyIssue === "missing" && connection.id !== currentId && !migrationPending
+            ? <button disabled={pending || readOnly} onClick={() => edit(connection)}>{t("ws.connections.addKey")}</button> : null}
+          <button disabled={pending || readOnly || connection.id === workspace.connections.defaultConnectionId} onClick={() => void perform(() => model.changeConnection(connection.id))}>{t("ws.connections.setCurrent")}</button>
+          <SettingsRowMenu label={connection.label} disabled={pending || readOnly} items={[{ id: "edit", label: t("ws.connections.edit"), onSelect: () => edit(connection) },
+            { id: "delete", label: t("ws.connections.deleteMenu"), danger: true, onSelect: () => { setNotice(""); setConfirmDelete(connection); } }]} />
+        </div>
+      </div>;
+    })}
     <button disabled={pending || readOnly} onClick={() => { setNotice(""); setAdding(current => !current); setEditing(null); }}>{t("ws.connections.add")}</button>
     {!readOnly && (adding || editing) ? <SettingsActionDialog closeLabel={t("ws.close")} key={editing?.id ?? "new"} label={t(editing ? "ws.connections.edit" : "ws.connections.add")} pending={pending} initialFocus="field" onClose={() => { if (!pending && !fence.current) { setEditing(null); setAdding(false); } }}>
       <h3>{t(editing ? "ws.connections.edit" : "ws.connections.add")}</h3>
       <WorkspaceConnectionForm model={model} existing={editing ?? undefined} settingsModels={workspace} keyNote={t(!editing && !workspace.connections.connections.some(connection => connection.keySaved) ? "ws.connections.keyNoteFirst" : "ws.connections.keyNoteShort")} firstKey={!workspace.connections.connections.some(connection => connection.keySaved)} onDirty={onDirty} onPending={value => { fence.current = value; setPending(value); }}
-        onCancel={() => { fence.current = false; setEditing(null); setAdding(false); setPending(false); }} onSaved={() => { fence.current = false; setEditing(null); setAdding(false); setPending(false); setNotice("ws.connections.updated"); }} />
+        onCancel={() => { fence.current = false; setEditing(null); setAdding(false); setPending(false); }} onSaved={({ keySaved, label }) => {
+          fence.current = false; setEditing(null); setAdding(false); setPending(false);
+          setSavedKeyLabel(keySaved ? label : "");
+          setNotice(keySaved ? "ws.connections.keySavedUntested" : "ws.connections.updated");
+        }} />
     </SettingsActionDialog> : null}
     {legacy.length ? <details className="wsd-legacy-import" open={active.length === 0}><summary>{t("ws.connections.legacyFound")}</summary><p>{t("ws.connections.importNote")}</p>
       {legacy.map(row => <div className="wsd-connection" key={row.id}><strong>{row.label}</strong><small>{row.provider} · {row.defaultModel}</small><code>{row.baseURL}</code><small>{t("ws.connections.mask", { state: t("ws.connections.pending") })}</small>
