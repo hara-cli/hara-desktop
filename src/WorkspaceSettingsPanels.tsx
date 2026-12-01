@@ -1,4 +1,4 @@
-import { connectionKeyIssue, currentConnectionId, currentConnectionKeyIssue } from "./settings-advanced-state";
+import { connectionKeyIssue, currentConnectionId, currentConnectionKeyIssue, knownConnectionPlan } from "./settings-advanced-state";
 import { SettingsActionDialog, SettingsActionResult } from "./SettingsActionDialog";
 import { useEffect, useRef, useState } from "react";
 import { ToggleSwitch } from "./ToggleSwitch";
@@ -132,17 +132,20 @@ export function WorkspaceConnections({ model, workspace, onDirty }: { model: Wor
     {active.map(connection => {
       const keyIssue = connectionKeyIssue(connection);
       const probe = model.supportsConnectionProbe?.() ? connectionProbeScope(workspace, connection.id) : null;
+      const plan = knownConnectionPlan(connection.baseURL);
+      const protocol = t(connection.provider === "anthropic" ? "ws.connections.anthropic" : "ws.connections.openai");
       return <div className="wsd-connection wsd-connection-row" key={connection.id}>
         <div className="wsd-connection-main">
           <strong>{connection.label}{connection.id === currentId ? <span className="wsd-pill">{t(migrationPending || keyIssue === "missing" ? "ws.connections.originalPending" : "ws.connections.current")}</span> : null}</strong>
-          <small>{t(connection.provider === "anthropic" ? "ws.connections.anthropic" : "ws.connections.openai")} · {connection.defaultModel}</small>
+          <small>{plan ? t("ws.connections.detectedPlan", { plan: t(`ws.connections.plan.${plan}`) })
+            : `${t("ws.connections.customType")} · ${protocol}`} · {connection.defaultModel}</small>
           <small>{keyIssue === "missing" && !migrationPending ? t("ws.connections.missingKey") : t("ws.connections.mask", { state: t(keyIssue === "invalid" ? "ws.connections.invalidKey" : migrationPending ? "ws.connections.pending" : "ws.connections.savedKey") })}</small>
         </div>
         <div className="wsd-card-actions">
           {keyIssue === "missing" && connection.id !== currentId && !migrationPending
             ? <button disabled={pending || readOnly} onClick={() => edit(connection)}>{t("ws.connections.addKey")}</button> : null}
           <button disabled={pending || readOnly || connection.id === workspace.connections.defaultConnectionId} onClick={() => void perform(() => model.changeConnection(connection.id))}>{t("ws.connections.setCurrent")}</button>
-          {probe ? <WorkspaceConnectionProbe key={connectionProbeKey(probe)} model={model} scope={probe} label={connection.label} locale={locale} disabled={pending} /> : null}
+          {probe ? <WorkspaceConnectionProbe key={connectionProbeKey(probe)} model={model} scope={probe} label={connection.label} locale={locale} disabled={pending} onChangeKey={() => edit(connection)} /> : null}
           <SettingsRowMenu label={connection.label} disabled={pending || readOnly} items={[{ id: "edit", label: t("ws.connections.edit"), onSelect: () => edit(connection) },
             { id: "delete", label: t("ws.connections.deleteMenu"), danger: true, onSelect: () => { setNotice(""); setConfirmDelete(connection); } }]} />
         </div>

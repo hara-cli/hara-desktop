@@ -8,13 +8,20 @@ function probeMessage(receipt: ConnectionProbeResult, t: ReturnType<typeof makeT
   switch (outcome.kind) {
     case "available": return t("ws.connections.probe.available");
     case "model_unavailable": return t("ws.connections.probe.modelUnavailable");
-    case "auth": return t(outcome.httpStatus === 403 ? "ws.connections.probe.forbidden" : "ws.connections.probe.auth");
-    default: return t(`ws.wait.provider.${outcome.kind}`);
+    case "auth": return t("ws.connections.probe.auth");
+    case "subscription": return t("ws.connections.probe.subscription");
+    case "billing": return t("ws.connections.probe.billing");
+    case "invalid_request": return t("ws.connections.probe.invalidRequest");
+    case "network": return t("ws.connections.probe.network");
+    case "rate_limited":
+    case "server": return t("ws.connections.probe.unavailable");
+    case "timeout":
+    case "unknown": return t("ws.connections.probe.uncertain");
   }
 }
 
-export function WorkspaceConnectionProbe({ model, scope, label, locale, disabled }: {
-  model: WorkspaceDevModel; scope: ConnectionProbeScope; label: string; locale: Locale; disabled: boolean;
+export function WorkspaceConnectionProbe({ model, scope, label, locale, disabled, onChangeKey }: {
+  model: WorkspaceDevModel; scope: ConnectionProbeScope; label: string; locale: Locale; disabled: boolean; onChangeKey(): void;
 }) {
   const t = makeT(locale);
   const [state, setState] = useState<ConnectionProbeResult | "pending" | "failed" | null>(null);
@@ -35,14 +42,20 @@ export function WorkspaceConnectionProbe({ model, scope, label, locale, disabled
     }
   };
   const receipt = typeof state === "object" ? state : null;
-  const buttonLabel = t(receipt || state === "failed" ? "ws.connections.probe.again" : "ws.connections.probe.start");
+  const outcome = receipt?.outcome;
+  const changeKey = outcome?.kind === "auth" && outcome.httpStatus === 401;
+  const detail = outcome?.kind === "auth" && outcome.httpStatus === 403 ? t("ws.connections.probe.forbidden")
+    : outcome?.kind === "timeout" ? t("ws.connections.probe.timeoutNote")
+    : outcome?.kind === "unknown" ? t("ws.connections.probe.thinkingNote") : null;
+  const buttonLabel = t(changeKey ? "ws.connections.probe.changeKey"
+    : receipt || state === "failed" ? "ws.connections.probe.again" : "ws.connections.probe.start");
   return <div>
-    <button type="button" disabled={disabled || state === "pending"} onClick={() => void test()} aria-label={`${buttonLabel} · ${label}`}>{buttonLabel}</button>
+    <button type="button" disabled={disabled || state === "pending"} onClick={changeKey ? onChangeKey : () => void test()} aria-label={`${buttonLabel} · ${label}`}>{buttonLabel}</button>
     <small role="status">
       {state === null ? t("ws.connections.probe.unchecked") : state === "pending" ? t("ws.connections.probe.pending") : state === "failed" ? t("ws.connections.probe.failed") : null}
       {receipt ? <>{probeMessage(receipt, t)} · <time dateTime={receipt.checkedAt}>
         {new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(receipt.checkedAt))}
-      </time></> : null}
+      </time>{detail ? <> · {detail}</> : null}</> : null}
     </small>
   </div>;
 }

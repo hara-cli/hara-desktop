@@ -50,6 +50,25 @@ test("saved-connection testing appears only with the capability and a testable s
  connection.keySaved = false;
  assert.doesNotMatch(render("WorkspaceConnections", { model, workspace }), /測試連接/);
 });
+test("the connection list identifies only exact official plan addresses and labels the source", () => {
+ const workspace = snapshot("A");
+ const connection = workspace.connections.connections[0];
+ for (const [route, plan] of [["plan", "Agent Plan"], ["coding", "Coding Plan"]]) {
+  const url = `https://ark.cn-beijing.volces.com/api/${route}/v3`;
+  connection.baseURL = url;
+  const html = render("WorkspaceConnections", { model: {}, workspace });
+  assert.ok(html.includes(`依地址辨識：火山方舟 · ${plan}`));
+  for (const similar of [url + "/", url + "?extra=1", url.replace("https:", "http:"), url.replace(".com/", ".com.example.invalid/"), url.toUpperCase()]) {
+   connection.baseURL = similar;
+   const custom = render("WorkspaceConnections", { model: {}, workspace });
+   assert.match(custom, /自訂 · OpenAI 相容/);
+   assert.doesNotMatch(custom, /依地址辨識/);
+  }
+ }
+ connection.baseURL = "https://api.anthropic.com";
+ connection.provider = "anthropic";
+ assert.match(render("WorkspaceConnections", { model: {}, workspace }), /自訂 · Anthropic 相容/);
+});
 test("pending connection migration is read-only without losing the space or displaying a damaged-data claim",()=>{
  const workspace=snapshot("A");workspace.connections={revision:0,defaultConnectionId:null,connections:[],readOnly:true,migrationPending:true,recovered:false};
  const html=render("WorkspaceConnections",{model:{},workspace});assert.match(html,/連線升級待確認/);assert.match(html,/歷史記錄與其他空間功能可繼續使用/);

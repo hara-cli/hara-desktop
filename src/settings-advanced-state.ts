@@ -50,6 +50,14 @@ export interface ConnectionAttentionSource<Row extends ConnectionAttentionRow = 
   migrationPending?: boolean; recovered?: boolean;
   connections: readonly Row[];
 }
+/** These plan names identify the saved address only (Core providers/volcengine.ts). */
+export function knownConnectionPlan(baseURL: string | undefined): "agentPlan" | "codingPlan" | null {
+  switch (baseURL) {
+    case "https://ark.cn-beijing.volces.com/api/plan/v3": return "agentPlan";
+    case "https://ark.cn-beijing.volces.com/api/coding/v3": return "codingPlan";
+    default: return null;
+  }
+}
 export function currentConnectionId(value: ConnectionAttentionSource): string | null {
   return value.activeConnectionId ?? value.defaultConnectionId ?? null;
 }
