@@ -3,14 +3,14 @@ import { closedInteractions } from "./workspace-interaction-lifecycle";
 import { userVisibleText } from "./user-visible-text";
 
 import { useComposerAutoSize } from "./ComposerInputRow";
-import { WorkspaceUserQuestion } from "./WorkspaceUserQuestion";
+import { WorkspaceAsyncQuestions, WorkspaceUserQuestion } from "./WorkspaceUserQuestion";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { HashtagIcon, MagnifyingGlassIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { PaperAirplaneIcon, StopIcon } from "@heroicons/react/24/solid";
 import type { makeT } from "./i18n";
 import { Avatar, ShellDialog } from "./WorkspaceShell";
-import type { WorkspaceDevAgent, WorkspaceDevApproval, WorkspaceDevMessage } from "./workspace-dev-state";
-import { channelMentionQuery, insertChannelMention, type LocalChannelsView, type LocalChannelSnapshot, type WorkspaceLocalChannelsModel } from "./workspace-local-channels";
+import { workspaceAsyncAsks, type WorkspaceDevAgent, type WorkspaceDevApproval, type WorkspaceDevMessage } from "./workspace-dev-state";
+import { channelMentionQuery, insertChannelMention, type ChannelQuestionTarget, type LocalChannelsView, type LocalChannelSnapshot, type WorkspaceLocalChannelsModel } from "./workspace-local-channels";
 import { channelHistoryPage } from "./workspace-channel-history";
 import "./workspace-local-channels.css";
 import { isImeCompositionKey, sendsOnEnter } from "./ime";
@@ -121,7 +121,7 @@ export function channelHistoryRows(snapshot: LocalChannelSnapshot): ChannelHisto
 }
 export function LocalChannelThread({ view, colleagues, t, retry, transcript, approval, model, scrollRoot, onFollowChange, onRepair, onTypeAnswer, disabled = false }: { view: LocalChannelsView; colleagues: WorkspaceDevAgent[]; t: Translate; retry: () => void;
   transcript: (messages: WorkspaceDevMessage[], agent?: WorkspaceDevAgent, previousMessageAt?: string) => ReactNode; approval: (card: WorkspaceDevApproval) => ReactNode;
-  model?: Pick<WorkspaceLocalChannelsModel, "setHistoryAnchor"> & Partial<Pick<WorkspaceLocalChannelsModel, "answer" | "pauseQuestion" | "supportsUserQuestions" | "supportsInteractionLifecycle" | "supportsPass" | "supportsQueue" | "supportsAutonomy" | "speakPassed">>; onRepair?: () => void; onTypeAnswer?(agentId: string, questionId: string): void; disabled?: boolean; scrollRoot?: RefObject<HTMLDivElement | null>; onFollowChange?: (following: boolean) => void }) {
+  model?: Pick<WorkspaceLocalChannelsModel, "setHistoryAnchor"> & Partial<Pick<WorkspaceLocalChannelsModel, "answer" | "answerAsync" | "pauseQuestion" | "supportsAsyncQuestions" | "supportsUserQuestions" | "supportsInteractionLifecycle" | "supportsPass" | "supportsQueue" | "supportsAutonomy" | "speakPassed">>; onRepair?: () => void; onTypeAnswer?(target: ChannelQuestionTarget): void; disabled?: boolean; scrollRoot?: RefObject<HTMLDivElement | null>; onFollowChange?: (following: boolean) => void }) {
   const channel = view.channel, rows = useMemo(() => channel ? channelHistoryRows(channel) : [], [channel]);
   const anchor = view.historyAnchor ?? null, page = useMemo(() => channelHistoryPage(rows, anchor), [rows, anchor]);
   const colleaguesById = useMemo(() => new Map(colleagues.map(row => [row.agentId, row])), [colleagues]);
@@ -183,6 +183,10 @@ export function LocalChannelThread({ view, colleagues, t, retry, transcript, app
   const renderClosed = (row: (typeof closed)[number]) => <div key={row.requestId}><WorkspaceClosedInteraction row={row} t={t}
     name={row.agentId ? colleaguesById.get(row.agentId)?.identity.displayName : undefined} /></div>;
   const slotScope = JSON.stringify([view.scope, channel?.channel.id]);
+  const focusAnswer = (target: ChannelQuestionTarget) => {
+    onTypeAnswer?.(target);
+    container.current?.closest(".hs-chat")?.querySelector<HTMLTextAreaElement>(".hs-channel-compose textarea")?.focus();
+  };
   const questionSlots = useInteractionSlots(slotScope, [...closed.filter(row => row.kind === "ask_user_question").map(renderClosed),
     ...(channel?.questions ?? []).filter(row => {
       const question = row.conversation.pendingQuestion;
@@ -192,11 +196,16 @@ export function LocalChannelThread({ view, colleagues, t, retry, transcript, app
       <WorkspaceUserQuestion conversation={row.conversation} t={t} lifecycle={lifecycle} disabled={disabled || view.saving || Boolean(view.pending) || Boolean(view.queueAction) || view.queueUnknown === true || ["running", "draining"].includes(channel?.state ?? "")}
         onTypeAnswer={onTypeAnswer ? () => {
           const questionId = row.conversation.pendingQuestion?.id;
-          if (questionId) onTypeAnswer(row.agentId, questionId);
-          container.current?.closest(".hs-chat")?.querySelector<HTMLTextAreaElement>(".hs-channel-compose textarea")?.focus();
+          if (questionId) focusAnswer({ agentId: row.agentId, questionId, delivery: "sync" });
         } : undefined}
         supported={model?.supportsUserQuestions?.() === true} onAnswer={(questionId, answer) => void model?.answer?.(row.agentId, questionId, answer)} onPause={questionId => void model?.pauseQuestion?.(row.agentId, questionId)} onRepair={onRepair ?? (() => {})} />
-    </div>)]);
+    </div>),
+    ...(model?.supportsAsyncQuestions?.() === true ? (channel?.questions ?? []).flatMap(row => workspaceAsyncAsks(row.conversation)
+      .filter(ask => !closedIds.has(ask.requestId)).map(ask => <div key={ask.requestId} data-question-agent={row.agentId}><strong>{row.displayName}</strong>
+        <WorkspaceAsyncQuestions asks={[ask]} t={t} lifecycle disabled={Boolean(disabled) || channel?.state === "draining"}
+          onTypeAnswer={onTypeAnswer ? questionId => focusAnswer({ agentId: row.agentId, questionId, delivery: "async" }) : undefined}
+          onAnswer={(questionId, answer) => void model.answerAsync?.(row.agentId, questionId, answer)} />
+      </div>)) : [])]);
   const approvalSlots = useInteractionSlots(slotScope, [...closed.filter(row => row.kind === "permission").map(renderClosed),
     ...(channel?.approvals ?? []).filter(card => !closedIds.has(card.id)).map(card => <div key={card.id}>{approval(card)}</div>)]);
   if (!channel) return <section className="hs-col hs-channel-empty"><HashtagIcon className="hico" /><p role="status">{t(view.loading ? "common.loading" : view.error ? "ws.channels.loadFailed" : "ws.channels.unavailable")}</p>
@@ -252,7 +261,7 @@ export function LocalChannelAutonomyControls({ view, model, colleagues, t, disab
 }
 
 export function LocalChannelComposer({ view, model, colleagues, t, disconnected, hasConnection, configure, typedAnswer, clearTypedAnswer, showAutonomy = true }: { view: LocalChannelsView; model: WorkspaceLocalChannelsModel; colleagues: WorkspaceDevAgent[];
-  t: Translate; disconnected: boolean; hasConnection: boolean; configure: () => void; showAutonomy?: boolean; typedAnswer?: { agentId: string; questionId: string }; clearTypedAnswer?(): void }) {
+  t: Translate; disconnected: boolean; hasConnection: boolean; configure: () => void; showAutonomy?: boolean; typedAnswer?: ChannelQuestionTarget; clearTypedAnswer?(): void }) {
   const input = useRef<HTMLTextAreaElement>(null), channel = view.channel;
   const [recipientSearch, setRecipientSearch] = useState("");
   const recipients = view.recipientIds ?? channel?.channel.memberIds ?? [];
@@ -272,14 +281,22 @@ export function LocalChannelComposer({ view, model, colleagues, t, disconnected,
   useEffect(() => { setRecipientSearch(""); input.current?.focus(); }, [view.channelId]);
   useComposerAutoSize(input, view.draft, JSON.stringify([view.scope, view.channelId, Boolean(channel)]));
   if (!channel) return null;
-  const canAnswerTyped = typedAnswer && channel.questions?.some(row => row.agentId === typedAnswer.agentId && row.conversation.pendingQuestion?.id === typedAnswer.questionId)
+  const asyncTyped = typedAnswer?.delivery === "async";
+  const typedConversation = channel.questions?.find(row => row.agentId === typedAnswer?.agentId)?.conversation;
+  const canAnswerTyped = typedAnswer && (asyncTyped
+    ? workspaceAsyncAsks(typedConversation).some(ask => ask.requestId === typedAnswer.questionId)
+    : typedConversation?.pendingQuestion?.id === typedAnswer.questionId)
     && !closedInteractions(channel.closedInteractions, channel.channel.memberIds).some(row => row.requestId === typedAnswer.questionId);
   const answering = Boolean(typedAnswer) || (channel.questions ?? []).some(row => recipients.includes(row.agentId));
   const busy = ["running", "draining"].includes(channel.state), needsConnection = (recipients.length > 0 || Boolean(typedAnswer)) && !hasConnection;
   const queueSupported = model.supportsQueue?.() === true && channel.pendingCount !== undefined && typeof channel.queueNeedsResume === "boolean";
   const pendingCount = queueSupported ? channel.pendingCount! : 0, willQueue = queueSupported && (busy || pendingCount > 0 || channel.queueNeedsResume);
   const actionLocked = disconnected || view.saving || Boolean(view.pending) || Boolean(view.queueAction) || view.queueUnknown === true;
-  const canSend = (!typedAnswer || canAnswerTyped) && !!view.draft.trim() && view.draft.trim().length <= 4000 && !actionLocked && (!busy || queueSupported && !answering) && pendingCount < 5 && !needsConnection;
+  const body = view.draft.trim();
+  const canSend = Boolean((!typedAnswer || canAnswerTyped) && body && !disconnected && (asyncTyped
+    ? body.length <= 2000 && body !== "/continue" && channel.state !== "draining"
+    : body.length <= 4000 && !actionLocked && (!busy || queueSupported && !answering) && pendingCount < 5 && !needsConnection));
+  const queueSend = willQueue && !typedAnswer;
   return <footer className="hs-compose hs-channel-compose">
     {needsConnection ? <p className="hs-channel-status">{t("ws.connection.body")} <button className="hs-btn sec" onClick={configure}>{t("ws.connection.configure")}</button></p> : null}
     {view.error ? <p className="wsd-notice is-error" role="alert">{t(view.error as Parameters<Translate>[0])}</p> : null}
@@ -309,7 +326,7 @@ export function LocalChannelComposer({ view, model, colleagues, t, disconnected,
       onChange={event => model.setDraft(event.target.value)} onKeyDown={event => { if (sendsOnEnter(event.nativeEvent)) { event.preventDefault(); if (canSend) void model.submitDraft(recipients, typedAnswer); } }} />
       <div className="hd-composer-send-actions">{busy ? <button type="button" className="hs-stop" title={queueSupported ? t("ws.channels.queueCancelHint") : undefined} onClick={() => void model.cancel()} disabled={disconnected || channel.state === "draining"}><StopIcon className="hico" />{t("ws.composer.stop")}</button> : null}
       {view.pending?.state === "unknown" ? <button className="hs-btn sec" onClick={() => void model.verifyPending()} disabled={disconnected}>{t("ws.composer.verify")}</button>
-        : <button type="button" className="hs-send" data-channel-submit={willQueue ? "queue" : "send"} aria-label={t(willQueue ? "ws.channels.enqueue" : "ws.composer.send")} title={t(willQueue ? "ws.channels.enqueue" : "ws.composer.send")} disabled={!canSend} onClick={() => void model.submitDraft(recipients, typedAnswer)}><PaperAirplaneIcon className="hico" />{willQueue ? <span>{t("ws.channels.enqueue")}</span> : null}</button>}
+        : <button type="button" className="hs-send" data-channel-submit={queueSend ? "queue" : "send"} aria-label={t(typedAnswer ? "ws.question.async.send" : queueSend ? "ws.channels.enqueue" : "ws.composer.send")} title={t(queueSend ? "ws.channels.enqueue" : "ws.composer.send")} disabled={!canSend} onClick={() => void model.submitDraft(recipients, typedAnswer)}><PaperAirplaneIcon className="hico" />{queueSend ? <span>{t("ws.channels.enqueue")}</span> : null}</button>}
       </div>
     </div><p className="hs-hint"><span>{t(answering ? "ws.question.composerHint" : "ws.channels.localNote")}</span><span>{t("ws.composer.hint.keys")}</span></p>
   </footer>;

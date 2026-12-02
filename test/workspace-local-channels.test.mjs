@@ -17,12 +17,13 @@ test("peer collaboration follows the Core capability and @mention editing keeps 
 import { normalizeShellRoute } from "../src/workspace-shell-state.ts";
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 const member = `ag_${randomUUID()}`, otherMember = `ag_${randomUUID()}`;
-function fixture({ preferences, catalogs: savedCatalogs, messages: savedMessages, userQuestions = false } = {}) {
+function fixture({ preferences, catalogs: savedCatalogs, messages: savedMessages, userQuestions = false, interactionLifecycle = false } = {}) {
   const calls = [], handlers = {}, catalogs = savedCatalogs ?? new Map(), messages = savedMessages ?? new Map();
   if (!savedCatalogs) for (const id of ["A", "B"]) catalogs.set(id, { workspaceId: id, resourceGeneration: `g-${id}`, revision: 0, channels: [] });
   const snapshot = (workspaceId, channelId) => ({ workspaceId, resourceGeneration: `g-${workspaceId}`, channel: catalogs.get(workspaceId).channels.find(row => row.id === channelId),
     revision: 1, state: "idle", messages: messages.get(channelId) ?? [], approvals: [], turns: [] });
-  const model = new WorkspaceLocalChannelsModel({ supportsUserQuestions: () => userQuestions, supportsLocalChannels: () => true, async localChannelRequest(method, params) {
+  const model = new WorkspaceLocalChannelsModel({ supportsUserQuestions: () => userQuestions, supportsAsyncQuestions: () => interactionLifecycle,
+    supportsInteractionLifecycle: () => interactionLifecycle, supportsLocalChannels: () => true, async localChannelRequest(method, params) {
     calls.push({ method, params: structuredClone(params) }); if (handlers[method]) return handlers[method](params);
     const catalog = catalogs.get(params.workspaceId);
     if (method === "workspace.channels.list") return structuredClone(catalog);
@@ -392,7 +393,7 @@ test("the channel composer answers the one pending responder and refuses an ambi
 test("typing a group answer targets the chosen question and cannot fall through after it closes", async () => {
   const f = fixture({ userQuestions: true }); await f.model.bind("A", "g-A");
   const id = await create(f);
-  const target = { agentId: member, questionId: "question-1" };
+  const target = { agentId: member, questionId: "question-1", delivery: "sync" };
   const pending = (agentId, questionId) => ({ agentId, displayName: "Fixture", conversation: {
     state: "awaiting_user", pendingQuestion: { id: questionId } } });
   let questions = [pending(member, target.questionId), pending(otherMember, "other")];
@@ -407,6 +408,30 @@ test("typing a group answer targets the chosen question and cannot fall through 
   await f.model.submitDraft([member], target);
   assert.equal(calls().length, 1);
   assert.equal(f.model.getSnapshot().draft, "Draft for the closed question");
+  assert.equal(f.model.getSnapshot().error, "ws.question.stale");
+});
+
+test("a restored async group answer uses its own scoped RPC and terminal receipts fence it", async () => {
+  const f = fixture({ interactionLifecycle: true }); await f.model.bind("A", "g-A");
+  const channelId = await create(f);
+  const target = { agentId: member, questionId: randomUUID(), delivery: "async" };
+  const ask = { requestId: target.questionId, kind: "ask_user_question", delivery: "async",
+    metadata: { runId: "run", taskId: "task", reason: "explicit" }, questions: [{ question: "Which target?", options: [] }] };
+  let closedInteractions = [];
+  f.handlers["workspace.channels.snapshot"] = () => ({ ...f.snapshot("A", channelId), state: "interrupted", closedInteractions,
+    questions: [{ agentId: member, displayName: "Fixture", conversation: { pendingQuestion: null, pendingInteractions: [ask] } }] });
+  f.handlers["workspace.channels.answer-async"] = () => ({ accepted: true });
+  await f.model.refresh(); f.model.setDraft("Use the restored answer");
+  await f.model.submitDraft([otherMember], target);
+  const calls = () => f.calls.filter(row => /workspace\.channels\.(send|answer(?:-async)?)$/.test(row.method));
+  assert.deepEqual(calls(), [{ method: "workspace.channels.answer-async", params: { channelId, workspaceId: "A",
+    expectedGeneration: "g-A", agentId: member, questionId: target.questionId, message: "Use the restored answer" } }]);
+  assert.equal(f.model.getSnapshot().draft, "");
+  closedInteractions = [{ kind: "ask_user_question", requestId: target.questionId, agentId: member, runId: "run", taskId: "task", outcome: "aborted" }];
+  await f.model.refresh(); f.model.setDraft("Preserve this answer");
+  await f.model.submitDraft([otherMember], target);
+  assert.equal(calls().length, 1);
+  assert.equal(f.model.getSnapshot().draft, "Preserve this answer");
   assert.equal(f.model.getSnapshot().error, "ws.question.stale");
 });
 

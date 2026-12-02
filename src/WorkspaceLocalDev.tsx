@@ -57,7 +57,7 @@ import { useWorkspaceLocale, useWorkspaceOverview, workspacePlatform } from "./w
 import { conversationTimeline, normalizeShellRoute, pendingApprovals, transcriptBlocks, type AwaitItem } from "./workspace-shell-state";
 import { captureWorkspaceReadingPosition } from "./workspace-chat-scroll";
 import { colleagueUsageView } from "./workspace-account-usage";
-import { WorkspaceLocalChannelsModel } from "./workspace-local-channels";
+import { WorkspaceLocalChannelsModel, type ChannelQuestionTarget } from "./workspace-local-channels";
 import { LocalChannelComposer, LocalChannelDialog, LocalChannelThread } from "./WorkspaceLocalChannels";
 import "./workspace-entry.css";
 import "./workspace-local-dev.css";
@@ -511,7 +511,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
     && view.draft.trim() && !view.sending && !view.runtimeChanging && !busy && !view.pendingUnknown && !disconnected);
   // A retained answer, a new task and the normal composer use the same input.
   const asyncAsks = workspace && model.supportsAsyncQuestions?.() === true ? workspaceAsyncAsks(workspace.conversation).filter(ask => !closedIds.has(ask.requestId)) : [];
-  const [channelReply, setChannelReply] = useState<{ scope: string; channelId: string; agentId: string; questionId: string } | null>(null);
+  const [channelReply, setChannelReply] = useState<(ChannelQuestionTarget & { scope: string; channelId: string }) | null>(null);
   const channelTypedAnswer = channelReply?.scope === scope && channelReply.channelId === channelView.channelId ? channelReply : undefined;
   const [typedReply, setTypedReply] = useState<{ scope: string; sessionId: string; questionId: string; delivery: "sync" | "async" } | null>(null);
   const boundReply = !view.freshTask && typedReply?.scope === scope && typedReply?.sessionId === workspace?.conversation.sessionId ? typedReply : null;
@@ -867,7 +867,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
         {route.section === "workspace" && workspace ? <WorkspaceOverview shell={shell} agents={colleagues} t={t} onOpen={id => void openAgent(id)} />
           : inChannel && workspace ? <LocalChannelThread key={`${scope}:${channelView.channelId}`} view={channelView} colleagues={agents} t={t} retry={() => { if (route.channelId) void channels.select(route.channelId); }}
           transcript={renderChannelTranscript} model={channels} disabled={Boolean(disconnected)}
-          onTypeAnswer={(agentId, questionId) => { if (channelView.channelId) setChannelReply({ scope, channelId: channelView.channelId, agentId, questionId }); }} scrollRoot={scroll} onFollowChange={channelFollowing} onRepair={() => { setSettingsPage("connections"); setSettings(true); }}
+          onTypeAnswer={target => { if (channelView.channelId) setChannelReply({ ...target, scope, channelId: channelView.channelId }); }} scrollRoot={scroll} onFollowChange={channelFollowing} onRepair={() => { setSettingsPage("connections"); setSettings(true); }}
           approval={card => <ApprovalCard card={card} model={channelApprovalActions} t={t} locale={locale} lifecycle={lifecycle} disabled={!!disconnected} />} />
           : route.section === "colleagues" && workspace ? <ColleaguesPage shell={shell} agents={colleagues} tab={route.tab} setTab={tab => navigate("colleagues", tab)} t={t} openAgent={id => void openAgent(id)} openItem={item => openItem(item)} discuss={() => void discuss()}
             onContextMenu={(event, target) => { event.preventDefault(); setRosterMenu({ workspaceId: workspace.workspaceId, agentId: target.agentId, x: event.clientX, y: event.clientY }); }} />

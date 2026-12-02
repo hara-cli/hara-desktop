@@ -1,6 +1,7 @@
 import { approvalExpired, closedInteractions } from "./workspace-interaction-lifecycle.ts";
-import type { WorkspaceDevApproval, WorkspaceDevMessage, WorkspaceDevModel, WorkspaceQuestionConversation } from "./workspace-dev-state";
+import { workspaceAsyncAsks, type WorkspaceDevApproval, type WorkspaceDevMessage, type WorkspaceDevModel, type WorkspaceQuestionConversation } from "./workspace-dev-state.ts";
 import { createLocalChannelPreferencesStore, emptyChannelPreferences, type LocalChannelCreation, type LocalChannelPreferences, type LocalChannelPreferencesStore } from "./workspace-local-channel-preferences.ts";
+export type ChannelQuestionTarget = { agentId: string; questionId: string; delivery: "sync" | "async" };
 export interface LocalChannelAutonomy { schemaVersion: 1; mode: "off" | "mention" | "ambient"; mutedAgentIds: string[]; pausedUntil?: string; cooldownMs: 600000 }
 export interface LocalChannelAutonomyPatch { mode?: "off" | "mention"; mutedAgentIds?: string[]; pausedUntil?: string | null }
 export interface LocalChannel { id: string; name: string; memberIds: string[]; createdAt: string; autonomy?: LocalChannelAutonomy; lastMessageAt?: string; preview?: string; messageCount?: number; activityAvailable?: boolean }
@@ -60,15 +61,16 @@ export class WorkspaceLocalChannelsModel {
   private pausing = new Set<string>();
   private creation = new Map<string, Creation>();
   private approvals = new Set<string>();
+  private asyncAnswers = new Set<string>();
   private queueActions = new Map<string, { action: "resume" | "clear"; state: "sending" | "unknown" }>();
   private queued = new Map<string, { requestId: string; position: number }>();
   private autonomyWrites = new Map<string, AutonomyWrite>();
   private refreshing: { promise: Promise<void>; dirty: boolean } | null = null;
   private saved = new Map<string, LocalChannelPreferences>();
-  private readonly model: Pick<WorkspaceDevModel, "localChannelRequest" | "supportsLocalChannels"> & Partial<Pick<WorkspaceDevModel, "supportsUserQuestions" | "supportsInteractionLifecycle" | "supportsLocalChannelPeers" | "supportsLocalChannelPass" | "supportsLocalChannelQueue" | "supportsLocalChannelAutonomy">>;
+  private readonly model: Pick<WorkspaceDevModel, "localChannelRequest" | "supportsLocalChannels"> & Partial<Pick<WorkspaceDevModel, "supportsUserQuestions" | "supportsAsyncQuestions" | "supportsInteractionLifecycle" | "supportsLocalChannelPeers" | "supportsLocalChannelPass" | "supportsLocalChannelQueue" | "supportsLocalChannelAutonomy">>;
   private readonly nonce: () => string;
   private readonly preferences: LocalChannelPreferencesStore | null;
-  constructor(model: Pick<WorkspaceDevModel, "localChannelRequest" | "supportsLocalChannels"> & Partial<Pick<WorkspaceDevModel, "supportsUserQuestions" | "supportsInteractionLifecycle" | "supportsLocalChannelPeers" | "supportsLocalChannelPass" | "supportsLocalChannelQueue" | "supportsLocalChannelAutonomy">>, nonce = () => crypto.randomUUID(),
+  constructor(model: Pick<WorkspaceDevModel, "localChannelRequest" | "supportsLocalChannels"> & Partial<Pick<WorkspaceDevModel, "supportsUserQuestions" | "supportsAsyncQuestions" | "supportsInteractionLifecycle" | "supportsLocalChannelPeers" | "supportsLocalChannelPass" | "supportsLocalChannelQueue" | "supportsLocalChannelAutonomy">>, nonce = () => crypto.randomUUID(),
     preferences: LocalChannelPreferencesStore | null = createLocalChannelPreferencesStore()) { this.model = model; this.nonce = nonce; this.preferences = preferences; }
   getSnapshot = () => this.view;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -314,6 +316,7 @@ export class WorkspaceLocalChannelsModel {
     finally { if (this.key() === key) this.update({}); }
   }
   supportsInteractionLifecycle(): boolean { return this.model.supportsInteractionLifecycle?.() === true; }
+  supportsAsyncQuestions(): boolean { return this.supportsInteractionLifecycle() && this.model.supportsAsyncQuestions?.() === true; }
   supportsUserQuestions(): boolean { return this.model.supportsUserQuestions?.() === true; }
   supportsPeers(): boolean { return this.model.supportsLocalChannelPeers?.() === true; }
   supportsPass(): boolean { return this.model.supportsLocalChannelPass?.() === true; }
@@ -389,10 +392,31 @@ export class WorkspaceLocalChannelsModel {
     if (pending.conversation.resumeAdmission?.allowed === false) { this.update({ error: "ws.notice.resumeBudget" }); return; }
     return this.send([agentId], { questionId, body });
   }
+  async answerAsync(agentId: string, questionId: string, body: string, fromDraft = false): Promise<void> {
+    const { channel, channelId } = this.view, text = body.trim(), key = this.key();
+    if (!channel || !channelId || !text || text.length > 2000 || text === "/continue" || !this.supportsAsyncQuestions()) return;
+    const conversation = channel.questions?.find(row => row.agentId === agentId)?.conversation;
+    if (!workspaceAsyncAsks(conversation).some(row => row.requestId === questionId) || this.questionClosed(questionId)) {
+      this.update({ error: "ws.question.stale" }); return;
+    }
+    const flight = JSON.stringify([key, questionId]);
+    if (this.asyncAnswers.has(flight)) return;
+    this.asyncAnswers.add(flight);
+    try {
+      const result = await this.request<{ accepted: boolean }>("workspace.channels.answer-async", { channelId, agentId, questionId, message: text });
+      if (result?.accepted !== true) throw new Error("Invalid async answer receipt");
+      if (fromDraft && this.drafts.get(key)?.trim() === text) {
+        this.drafts.delete(key);
+        if (this.key() === key) this.update({ draft: "" });
+      }
+    } catch { if (this.key() === key) this.update({ error: "ws.question.async.unknown" }); }
+    finally { this.asyncAnswers.delete(flight); if (this.key() === key) await this.refresh(); }
+  }
   /** The channel composer is the only free-text input. Its draft answers the one pending question among
    * the chosen responders; with several such colleagues it refuses, so the user picks an option on a card
    * or narrows the responders to one. Without a pending responder it is an ordinary channel message. */
-  async submitDraft(recipientIds: string[], expectedQuestion?: { agentId: string; questionId: string }) {
+  async submitDraft(recipientIds: string[], expectedQuestion?: ChannelQuestionTarget) {
+    if (expectedQuestion?.delivery === "async") return this.answerAsync(expectedQuestion.agentId, expectedQuestion.questionId, this.view.draft, true);
     const waiting = (this.view.channel?.questions ?? []).filter(row => expectedQuestion
       ? row.agentId === expectedQuestion.agentId && row.conversation.pendingQuestion?.id === expectedQuestion.questionId
       : recipientIds.includes(row.agentId) && row.conversation.pendingQuestion);
