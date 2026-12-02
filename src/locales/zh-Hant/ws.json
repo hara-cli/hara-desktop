@@ -238,6 +238,7 @@
   "ws.connections.currentSemantics": "新的 Pi 任務、從設定或同事頁建立的定時任務使用目前連接。已開始的任務和從對話裡建立的定時任務沿用原連接。自行登入的引擎不受影響。",
   "ws.connections.service": "服務商",
   "ws.connections.responses": "Responses",
+  "ws.connections.codingModelRequired": "Coding Plan 請選 ark-code-latest 或指定模型。",
   "ws.connections.editImpact": "儲存變更後，使用這條連接的任務可能會停止。在對話中建立的定時任務可能需要重新設定。",
   "ws.connections.empty": "新增一條連接，讓 Pi 使用你的模型執行任務。",
   "ws.connections.moreAttention": "還有 {n} 項需要處理",

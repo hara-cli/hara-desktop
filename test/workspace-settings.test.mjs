@@ -82,10 +82,14 @@ test("official Responses presets are capability gated and require a Key while ed
  const row = { ...workspace.connections.connections[0], provider: "openai", baseURL: "https://ark.cn-beijing.volces.com/api/coding/v3" };
  const form = model => render("WorkspaceConnectionForm", { model, settingsModels: workspace, existing: row });
  assert.doesNotMatch(form({}), /<option value="codingPlan"/);
- const capable = form({ supportsConnectionResponses: () => true });
+ const model = { supportsConnectionResponses: () => true };
+ const capable = form(model);
  assert.match(capable, /<option value="codingPlan" selected="">/);
  assert.match(capable, /<option value="openai" selected="">Responses<\/option>/);
  assert.match(capable, /<input type="url"[^>]*readOnly/);
+ const auto = render("WorkspaceConnectionForm", { model, settingsModels: workspace, existing: {...row, defaultModel: "auto"} });
+ assert.match(auto, /Coding Plan 請選 ark-code-latest 或指定模型/);
+ assert.match(auto, /<button type="submit"[^>]*disabled=""/);
  workspace.connections.connections[0] = { ...row, provider: "anthropic" };
  const other = render("WorkspaceConnections", { model: { supportsConnectionResponses: () => true }, workspace });
  assert.match(other, /自訂 · Anthropic 相容/);

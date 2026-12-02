@@ -238,6 +238,7 @@
   "ws.connections.currentSemantics": "New Pi tasks and scheduled tasks created in Settings or on a colleague’s page use the current connection. Started tasks and schedules created in chat keep their original connection. Engines with their own sign-in are unaffected.",
   "ws.connections.service": "Service",
   "ws.connections.responses": "Responses",
+  "ws.connections.codingModelRequired": "Choose ark-code-latest or a specific model for Coding Plan.",
   "ws.connections.editImpact": "Saving changes can stop tasks using this connection. Scheduled tasks created in a chat may need to be set up again.",
   "ws.connections.empty": "Add a connection to let Pi run tasks with your model.",
   "ws.connections.moreAttention": "Other items to review: {n}",

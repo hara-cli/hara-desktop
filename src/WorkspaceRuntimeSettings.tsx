@@ -140,7 +140,9 @@ export function WorkspaceConnectionForm({ model, existing, firstKey = false, set
   const missingField = Boolean(settingsModels) && (!label.trim() || !baseURL.trim() || !defaultModel.trim() || keyRequired && !apiKey.trim());
   const dirty = !savedCheck && (label !== (existing?.label ?? "") || provider !== (existing?.provider ?? "openai")
     || baseURL !== (existing?.baseURL ?? "") || defaultModel !== (existing?.defaultModel ?? "") || apiKey !== "");
-  const saveReason = missingField ? "ws.connections.saveRequired" : existing && !dirty ? "ws.connections.saveUnchanged" : null;
+  const codingPlanAuto = responses && knownConnectionPlan(baseURL.trim(), provider) === "codingPlan" && defaultModel.trim().toLowerCase() === "auto";
+  const saveReason = missingField ? "ws.connections.saveRequired" : codingPlanAuto ? "ws.connections.codingModelRequired"
+    : existing && !dirty ? "ws.connections.saveUnchanged" : null;
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => { onDirty?.(dirty); return () => onDirty?.(false); }, [dirty, onDirty]);
   const reload = async () => {
