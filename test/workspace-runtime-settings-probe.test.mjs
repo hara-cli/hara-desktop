@@ -107,7 +107,7 @@ function formElements(node, type) {
 }
 
 test("ordinary Enter saves without probing; only Save and check sends a probe", async () => {
-  for (const intent of ["default Enter", "no submitter", "explicit check"]) {
+  for (const intent of ["default Enter", "no submitter", "explicit check", "saved without check scope"]) {
     const calls = [];
     const existing = { id: "fixture-connection", label: "Original", status: "active", provider: "openai",
       baseURL: "https://example.invalid/v1", defaultModel: "fixture-model", keySaved: true, revision: 2, credentialGeneration: "fixture-generation" };
@@ -119,7 +119,7 @@ test("ordinary Enter saves without probing; only Save and check sends a probe", 
     const model = {
       supportsConnectionProbe: () => true,
       async editConnection(id, input) { calls.push(["edit",id,input.label]); return true; },
-      async saveConnectionForProbe(input, id) { calls.push(["save for probe",id,input.label]); return { probeScope: scope }; },
+      async saveConnectionForProbe(input, id) { calls.push(["save for probe",id,input.label]); return { probeScope: intent === "saved without check scope" ? null : scope }; },
       async probeConnection(target) { calls.push(["probe",target]); return { checkedAt: "2026-12-02T00:00:00Z", outcome: { kind: "available" } }; },
     };
     const fixture = mount("en", "detected", false, { model, existing, settingsModels: workspace });
@@ -131,7 +131,7 @@ test("ordinary Enter saves without probing; only Save and check sends a probe", 
       assert.deepEqual(buttons.map(button => [button.props.value, Boolean(button.props.disabled)]), [[undefined, false], ["check", false]]);
       // A text field's implicit submit uses the form's first submit button.
       const submitter = intent === "no submitter" ? null : {
-        getAttribute: name => name === "value" ? buttons[intent === "explicit check" ? 1 : 0].props.value ?? null : null,
+        getAttribute: name => name === "value" ? buttons[intent === "explicit check" || intent === "saved without check scope" ? 1 : 0].props.value ?? null : null,
       };
       let prevented = false;
       form.props.onSubmit({ nativeEvent: { submitter }, preventDefault() { prevented = true; } });
@@ -139,7 +139,9 @@ test("ordinary Enter saves without probing; only Save and check sends a probe", 
       assert.equal(prevented, true);
       assert.deepEqual(calls, intent === "explicit check"
         ? [["save for probe", existing.id, "Edited"], ["probe", scope]]
+        : intent === "saved without check scope" ? [["save for probe", existing.id, "Edited"]]
         : [["edit", existing.id, "Edited"]], intent);
+      if (intent === "saved without check scope") assert.match(await fixture.flush(), /These saved settings haven’t been tested/);
     } finally { fixture.dispose(); }
   }
 });

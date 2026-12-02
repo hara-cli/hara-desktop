@@ -537,7 +537,17 @@ export class WorkspaceDevModel {
       const replacingKey = typeof input.apiKey === "string" && input.apiKey.trim() !== "";
       const fresh = scope && scope.revision > workspace.connections.revision && scope.connectionRevision === expectedRowRevision
         && (connectionId ? previous?.revision !== undefined && (!replacingKey || previous.credentialGeneration !== scope.credentialGeneration) : !previous);
-      return { probeScope: fresh ? scope : null };
+      // G8 keeps the row revision and credential generation on metadata-only edits. With no
+      // row version bump, require exactly one catalog write and the requested metadata.
+      const savedRow = this.view.workspace?.connections.connections.find(row => row.id === savedId);
+      const metadataOnly = connectionId && scope && previous && savedRow
+        && (input.apiKey === "" || input.apiKey === undefined)
+        && scope.revision === workspace.connections.revision + 1
+        && scope.connectionRevision === previous.revision && scope.credentialGeneration === previous.credentialGeneration
+        && savedRow.provider === previous.provider && savedRow.provider === input.provider
+        && savedRow.baseURL === previous.baseURL && savedRow.baseURL === input.baseURL
+        && savedRow.label === input.label && savedRow.defaultModel === input.defaultModel;
+      return { probeScope: fresh || metadataOnly ? scope : null };
     } catch {
       if (epoch === this.epoch) this.update({ error: connectionId ? "ws.connections.editUnknown" : "ws.connections.saveUnknown" });
       return null;

@@ -319,6 +319,7 @@
   "ws.connections.probe.modelUnavailable": "模型不能用",
   "ws.connections.probe.failed": "本次未能測試連接。",
   "ws.connections.probe.unchecked": "沒檢查過",
+  "ws.connections.probe.savedUnchecked": "儲存後的設定尚未檢查。",
   "ws.connections.probe.auth": "驗證沒通過",
   "ws.connections.probe.forbidden": "供應商拒絕存取，請檢查該帳號的權限。",
   "ws.connections.saveAndCheck": "保存並檢查",

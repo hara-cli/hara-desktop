@@ -171,6 +171,52 @@ test("edit must read back the new row revision and credential generation", async
   }
 });
 
+test("G8 metadata edits probe the saved row without rotating the original Key", async () => {
+  for (const defaultModel of ["model", "another-model"]) {
+    const { model, states, writes, calls, reply } = await fixture();
+    const { provider, baseURL } = draft;
+    Object.assign(states.A.connections.connections[0], { provider, baseURL });
+    await model.refresh();
+    calls.length = 0;
+    const edit = { ...draft, label: "Renamed", defaultModel, apiKey: "" };
+    writes["workspace.connection.edit"] = () => {
+      Object.assign(states.A.connections.connections[0], { label: edit.label, defaultModel });
+      states.A.connections.revision++;
+      return { edited: true };
+    };
+    const saved = await model.saveConnectionForProbe(edit, id);
+    assert.deepEqual(calls.map(call => call.method), ["workspace.connection.edit", "workspace.snapshot"]);
+    assert.ok(saved?.probeScope);
+    const pending = model.probeConnection(saved.probeScope);
+    assert.deepEqual(calls.at(-1).params, { workspaceId: "A", expectedGeneration: "generation-A", connectionId: id,
+      expectedRevision: 4, expectedConnectionRevision: 2, expectedCredentialGeneration: generation, approved: true });
+    reply({ ...available, revision: 4 });
+    assert.equal((await pending).outcome.kind, "available");
+  }
+});
+
+test("an unchanged row version never admits a probe for an ambiguous save", async () => {
+  for (const drift of ["extra-write", "label", "model", "endpoint", "provider", "generation", "key-replacement"]) {
+    const { model, states, writes, calls } = await fixture();
+    const { provider, baseURL } = draft;
+    const row = states.A.connections.connections[0];
+    Object.assign(row, { provider, baseURL });
+    await model.refresh();
+    const edit = { ...draft, label: "Renamed", apiKey: drift === "key-replacement" ? draft.apiKey : "" };
+    writes["workspace.connection.edit"] = () => {
+      states.A.connections.revision += drift === "extra-write" ? 2 : 1;
+      row.label = drift === "label" ? "Concurrent edit" : edit.label;
+      if (drift === "model") row.defaultModel = "Other model";
+      if (drift === "endpoint") row.baseURL = "https://another.invalid/v1";
+      if (drift === "provider") row.provider = "anthropic";
+      if (drift === "generation") row.credentialGeneration = newGeneration;
+      return { edited: true };
+    };
+    assert.deepEqual(await model.saveConnectionForProbe(edit, id), { probeScope: null }, drift);
+    assert.equal(calls.filter(call => call.method === "workspace.connection.probe").length, 0);
+  }
+});
+
 test("ordinary saves and lost acknowledgements never start a check", async () => {
   const { model, writes, calls } = await fixture();
   writes["workspace.connection.add"] = () => ({ configured: true, connectionId: newId });

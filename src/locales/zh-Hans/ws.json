@@ -319,6 +319,7 @@
   "ws.connections.probe.modelUnavailable": "模型用不了",
   "ws.connections.probe.failed": "本次未能测试连接。",
   "ws.connections.probe.unchecked": "没检查过",
+  "ws.connections.probe.savedUnchecked": "保存后的设置还未检查。",
   "ws.connections.probe.auth": "没通过验证",
   "ws.connections.probe.forbidden": "供应商拒绝访问，请检查该账号的权限。",
   "ws.connections.saveAndCheck": "保存并检查",

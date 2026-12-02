@@ -197,7 +197,7 @@ export function WorkspaceConnectionForm({ model, existing, firstKey = false, set
         : scope && currentKey === connectionProbeKey(scope)
           ? <WorkspaceConnectionProbe key={currentKey} model={model} scope={scope} label={label.trim()} locale={locale} disabled={saving}
             initialState={state} onChangeKey={onEditSaved ? () => onEditSaved(scope.connectionId) : undefined} />
-          : <small role="status">{t("ws.connections.probe.failed")}</small>}
+          : <small role="status">{t("ws.connections.probe.savedUnchecked")}</small>}
       <div className="wsd-card-actions"><button type="button" className="wsd-primary" disabled={saving} onClick={close}>{t("ws.close")}</button></div>
     </div>;
   }
