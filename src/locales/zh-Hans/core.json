@@ -37,6 +37,7 @@
   "core.closeout.saved_artifacts_not_proof_of_full_completion": "已保存的产物（不代表全部验收通过）：",
   "core.closeout.still_to_do_or_verify": "尚待处理或核验：",
   "core.closeout.choose_open_new_session_then_send_a_new_message": "\n\n请点击「开新会话」，由你明确重置会话后再发送新消息。原会话和已有结果会保留。",
+  "core.closeout.codex_session_origin_mismatch": "已保存的 Codex 会话来源与当前环境不符。请开一个新的原生会话，再发送消息。Hara 对话会保留。",
   "core.closeout.check_existing_receipts_and_diagnose_and_resolve_the_error": "\n\n请先核对已有回执并排查、解决上方错误或拦截原因，再请求重试。不要重复上传或发送；不能仅靠继续执行来消除该阻碍。",
   "core.closeout.recorded_results_are_retained_check_existing_receipts_and_the": "\n\n已记录的结果会保留。请先核对回执和上方暂停原因，不要重复上传或发送；解决阻碍后可在当前对话输入 /continue 继续。",
   "core.retained.defaultQuestion": "需要你的确认后才能继续。",
@@ -60,6 +61,8 @@
   "core.question.explicit": "请补充继续当前步骤所需的信息。",
   "core.question.why.explicit": "这一步需要你决定，才能继续。",
   "core.question.why.lookup_ambiguous": "在工作空间查到了多个可能的对象。",
+  "core.question.option.active_colleague": "仍在使用的同事",
+  "core.question.option.archived_colleague": "已归档的同事",
   "core.question.missing.lookup_ambiguous": "你指的是哪个对象。",
   "core.question.continue": "继续",
   "core.question.stop": "停止",
@@ -113,5 +116,6 @@
   "core.provider.context_overflow": "当前对话超出模型的上下文上限。请开启新对话或缩短输入。",
   "core.provider.runtime_proxy": "Hara 无法使用引擎代理。请先检查代理设置再试。",
   "core.provider.circuit_open": "此模型连接连续失败，已暂时暂停。请等连接检查完成或选择其他已授权的连接。",
-  "core.provider.failed": "模型请求失败。请检查已保存的连接和任务状态后再试。"
+  "core.provider.failed": "模型请求失败。请检查已保存的连接和任务状态后再试。",
+  "core.provider.subscription_or_billing": "模型供应商因订阅或计费状态拒绝了这次请求（HTTP 400）。请检查订阅或账务，或切换到可用的连接或模型。"
 }

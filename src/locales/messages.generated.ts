@@ -253,6 +253,12 @@ export const CORE_MESSAGES: Record<string, Record<string, readonly unknown[]>> =
         "\n\nChoose Open new session, then send a new message. The original session and recorded results are retained."
       ]
     ],
+    "core.closeout.codex_session_origin_mismatch": [
+      [
+        "text",
+        "The saved Codex session belongs to a different environment. Open a new native session, then resend your message. Your Hara conversation stays available."
+      ]
+    ],
     "core.closeout.check_existing_receipts_and_diagnose_and_resolve_the_error": [
       [
         "text",
@@ -405,6 +411,18 @@ export const CORE_MESSAGES: Record<string, Record<string, readonly unknown[]>> =
       [
         "text",
         "The workspace found more than one possible match."
+      ]
+    ],
+    "core.question.option.active_colleague": [
+      [
+        "text",
+        "Active colleague"
+      ]
+    ],
+    "core.question.option.archived_colleague": [
+      [
+        "text",
+        "Archived colleague"
       ]
     ],
     "core.question.missing.lookup_ambiguous": [
@@ -921,6 +939,12 @@ export const CORE_MESSAGES: Record<string, Record<string, readonly unknown[]>> =
       [
         "text",
         "The model request failed. Check the saved connection and the task state before trying again."
+      ]
+    ],
+    "core.provider.subscription_or_billing": [
+      [
+        "text",
+        "The model provider rejected this request because of its subscription or billing status (HTTP 400). Check your plan or billing, or choose an available connection or model."
       ]
     ],
     "core.error.request_failed": [
@@ -1789,6 +1813,12 @@ export const CORE_MESSAGES: Record<string, Record<string, readonly unknown[]>> =
         "\n\n请点击「开新会话」，由你明确重置会话后再发送新消息。原会话和已有结果会保留。"
       ]
     ],
+    "core.closeout.codex_session_origin_mismatch": [
+      [
+        "text",
+        "已保存的 Codex 会话来源与当前环境不符。请开一个新的原生会话，再发送消息。Hara 对话会保留。"
+      ]
+    ],
     "core.closeout.check_existing_receipts_and_diagnose_and_resolve_the_error": [
       [
         "text",
@@ -1941,6 +1971,18 @@ export const CORE_MESSAGES: Record<string, Record<string, readonly unknown[]>> =
       [
         "text",
         "在工作空间查到了多个可能的对象。"
+      ]
+    ],
+    "core.question.option.active_colleague": [
+      [
+        "text",
+        "仍在使用的同事"
+      ]
+    ],
+    "core.question.option.archived_colleague": [
+      [
+        "text",
+        "已归档的同事"
       ]
     ],
     "core.question.missing.lookup_ambiguous": [
@@ -2461,6 +2503,12 @@ export const CORE_MESSAGES: Record<string, Record<string, readonly unknown[]>> =
       [
         "text",
         "模型请求失败。请检查已保存的连接和任务状态后再试。"
+      ]
+    ],
+    "core.provider.subscription_or_billing": [
+      [
+        "text",
+        "模型供应商因订阅或计费状态拒绝了这次请求（HTTP 400）。请检查订阅或账务，或切换到可用的连接或模型。"
       ]
     ],
     "core.error.request_failed": [
@@ -3329,6 +3377,12 @@ export const CORE_MESSAGES: Record<string, Record<string, readonly unknown[]>> =
         "\n\n請點選「開新會話」，由你明確重設會話後再傳送新訊息。原會話和已有結果會保留。"
       ]
     ],
+    "core.closeout.codex_session_origin_mismatch": [
+      [
+        "text",
+        "已保存的 Codex 會話來源與目前環境不符。請開一個新的原生會話，再傳送訊息。Hara 對話會保留。"
+      ]
+    ],
     "core.closeout.check_existing_receipts_and_diagnose_and_resolve_the_error": [
       [
         "text",
@@ -3475,6 +3529,18 @@ export const CORE_MESSAGES: Record<string, Record<string, readonly unknown[]>> =
       [
         "text",
         "在工作空間查到了多個可能的對象。"
+      ]
+    ],
+    "core.question.option.active_colleague": [
+      [
+        "text",
+        "仍在使用的同事"
+      ]
+    ],
+    "core.question.option.archived_colleague": [
+      [
+        "text",
+        "已封存的同事"
       ]
     ],
     "core.question.missing.lookup_ambiguous": [
@@ -4001,6 +4067,12 @@ export const CORE_MESSAGES: Record<string, Record<string, readonly unknown[]>> =
       [
         "text",
         "模型請求失敗。請檢查已儲存的連線和任務狀態後再試。"
+      ]
+    ],
+    "core.provider.subscription_or_billing": [
+      [
+        "text",
+        "模型供應商因訂閱或計費狀態拒絕了這次請求（HTTP 400）。請檢查訂閱或帳務，或切換到可用的連線或模型。"
       ]
     ],
     "core.error.request_failed": [
@@ -4660,6 +4732,7 @@ export const CORE_MESSAGE_PARAMS = {
   "core.closeout.saved_artifacts_not_proof_of_full_completion": [],
   "core.closeout.still_to_do_or_verify": [],
   "core.closeout.choose_open_new_session_then_send_a_new_message": [],
+  "core.closeout.codex_session_origin_mismatch": [],
   "core.closeout.check_existing_receipts_and_diagnose_and_resolve_the_error": [],
   "core.closeout.recorded_results_are_retained_check_existing_receipts_and_the": [],
   "core.retained.defaultQuestion": [],
@@ -4687,6 +4760,8 @@ export const CORE_MESSAGE_PARAMS = {
   "core.question.explicit": [],
   "core.question.why.explicit": [],
   "core.question.why.lookup_ambiguous": [],
+  "core.question.option.active_colleague": [],
+  "core.question.option.archived_colleague": [],
   "core.question.missing.lookup_ambiguous": [],
   "core.question.continue": [],
   "core.question.stop": [],
@@ -4780,6 +4855,7 @@ export const CORE_MESSAGE_PARAMS = {
   "core.provider.runtime_proxy": [],
   "core.provider.circuit_open": [],
   "core.provider.failed": [],
+  "core.provider.subscription_or_billing": [],
   "core.error.request_failed": [],
   "core.error.unauthorized": [],
   "core.error.locale_invalid": [],

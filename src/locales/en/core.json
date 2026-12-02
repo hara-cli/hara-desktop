@@ -37,6 +37,7 @@
   "core.closeout.saved_artifacts_not_proof_of_full_completion": "Saved artifacts (not proof of full completion):",
   "core.closeout.still_to_do_or_verify": "Still to do or verify:",
   "core.closeout.choose_open_new_session_then_send_a_new_message": "\n\nChoose Open new session, then send a new message. The original session and recorded results are retained.",
+  "core.closeout.codex_session_origin_mismatch": "The saved Codex session belongs to a different environment. Open a new native session, then resend your message. Your Hara conversation stays available.",
   "core.closeout.check_existing_receipts_and_diagnose_and_resolve_the_error": "\n\nCheck existing receipts and diagnose and resolve the error or blocking condition above before requesting a retry. Do not repeat uploads or messages; resuming alone does not resolve this blocker.",
   "core.closeout.recorded_results_are_retained_check_existing_receipts_and_the": "\n\nRecorded results are retained. Check existing receipts and the pause reason above before resuming; do not repeat uploads or messages. Use /continue in this conversation after resolving the boundary.",
   "core.retained.defaultQuestion": "A user decision is required to continue.",
@@ -60,6 +61,8 @@
   "core.question.explicit": "Please provide the information needed to continue this step.",
   "core.question.why.explicit": "A decision from you is needed before work can continue.",
   "core.question.why.lookup_ambiguous": "The workspace found more than one possible match.",
+  "core.question.option.active_colleague": "Active colleague",
+  "core.question.option.archived_colleague": "Archived colleague",
   "core.question.missing.lookup_ambiguous": "Which match you meant.",
   "core.question.continue": "Continue",
   "core.question.stop": "Stop",
@@ -113,5 +116,6 @@
   "core.provider.context_overflow": "The current conversation exceeds the model’s context limit. Start a new conversation or reduce the input.",
   "core.provider.runtime_proxy": "Hara could not use the runtime proxy. Check the proxy settings before retrying.",
   "core.provider.circuit_open": "The model connection is temporarily paused after repeated failures. Wait for its health check or choose another authorized connection.",
-  "core.provider.failed": "The model request failed. Check the saved connection and the task state before trying again."
+  "core.provider.failed": "The model request failed. Check the saved connection and the task state before trying again.",
+  "core.provider.subscription_or_billing": "The model provider rejected this request because of its subscription or billing status (HTTP 400). Check your plan or billing, or choose an available connection or model."
 }
