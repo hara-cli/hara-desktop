@@ -34,8 +34,12 @@ function RuntimeFailureDetails({ diagnostic, t, stages }: { diagnostic: RuntimeF
   const [copyState, setCopyState] = useState<"idle" | "copied" | "copyFailed">("idle");
   const summary = runtimeDiagnosticSummary(diagnostic, t, stages);
   return <details className="wsd-runtime-diagnostic" data-runtime-diagnostic="true">
-    <summary>{t("ws.runtimeDiagnostic.title")}</summary>
-    <pre tabIndex={0}>{summary}</pre>
+    <summary>{t("ws.wait.technicalDetails")}</summary>
+    <dl>
+      <div><dt>{t("ws.runtimeDiagnostic.runtime")}</dt><dd>{diagnostic.runtime}</dd></div>
+      {diagnostic.version ? <div><dt>{t("ws.runtimeDiagnostic.version")}</dt><dd>{diagnostic.version}</dd></div> : null}
+      {diagnostic.rpcMethod ? <div><dt>{t("ws.runtimeDiagnostic.rpcMethod")}</dt><dd>{diagnostic.rpcMethod}</dd></div> : null}
+    </dl>
     <button type="button" className="hs-btn sec" onClick={async () => {
       const clipboard = globalThis.navigator?.clipboard;
       setCopyState(await copyRuntimeDiagnostic(summary, clipboard ? value => clipboard.writeText(value) : undefined));

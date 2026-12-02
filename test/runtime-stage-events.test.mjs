@@ -289,9 +289,15 @@ test("collapsed failure details display known provenance in local time and keep 
   const html = render(stage);
   const date = new Date(provenance.startedAt);
   const expected = date.toLocaleString(detectLocale(), { dateStyle: "medium", timeStyle: "long" });
-  assert.ok(html.includes(`<time dateTime="${provenance.startedAt}">${expected}</time>`));
-  assert.ok(html.includes(provenance.coreInstanceId));
-  assert.ok(html.includes("148 ms"));
+  assert.ok(html.includes(`<time>${expected}</time>`));
+  assert.equal(html.includes(provenance.coreInstanceId), false);
+  assert.equal(html.includes(provenance.startedAt), false);
+  assert.equal(html.includes(t("ws.stages.total")), false);
+  assert.equal(html.includes(t("ws.stages.login")), false);
+  assert.equal(html.includes("148 ms"), false);
+  const diagnostics = stages.runtimeStageDiagnosticsText([stage]);
+  assert.ok(diagnostics.includes(provenance.coreInstanceId));
+  assert.ok(diagnostics.includes(provenance.startedAt));
   const summary = html.slice(html.indexOf("<summary>"), html.indexOf("</summary>"));
   assert.doesNotMatch(summary, /148 ms|2026-12-01|00000000/);
   assert.equal(html.includes('open=""'), false);

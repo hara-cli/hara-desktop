@@ -51,15 +51,15 @@ export function WorkspaceRuntimeStages({ report, t, onExport, disabled = false, 
     <div className="wsd-runtime-stages-body">
       <p className="wsd-runtime-stages-status" role={technicalDetails ? undefined : "status"}>{t(`ws.stages.state.${report.state}`)}</p>
       <dl className="wsd-runtime-stages-metadata">
-        {!technicalDetails || provenance ? <><div><dt>{t("ws.stages.startedAt")}</dt><dd>{provenance
-          ? <time dateTime={provenance.startedAt}>{startedAt}</time> : t("ws.stages.unknown")}</dd></div>
-        <div><dt>{t("ws.stages.coreInstance")}</dt><dd>{provenance?.coreInstanceId ?? t("ws.stages.unknown")}</dd></div></> : null}
+        {!technicalDetails || provenance ? <div><dt>{t("ws.stages.startedAt")}</dt><dd>{provenance && startedAt
+          ? technicalDetails ? <time>{startedAt}</time> : <time dateTime={provenance.startedAt}>{startedAt}</time>
+          : t("ws.stages.unknown")}</dd></div> : null}
         <div><dt>{t("ws.stages.runtime")}</dt><dd>{report.runtime.id}</dd></div>
         {!technicalDetails || report.runtime.version ? <div><dt>{t("ws.stages.version")}</dt><dd>{report.runtime.version ?? t("ws.stages.unknown")}</dd></div> : null}
-        {!technicalDetails || report.runtime.loginSource !== "unknown" ? <div><dt>{t("ws.stages.login")}</dt><dd>{t(`ws.stages.login.${report.runtime.loginSource}`)}</dd></div> : null}
+
         {!technicalDetails || report.runtime.model ? <div><dt>{t("ws.stages.model")}</dt><dd>{report.runtime.model ?? t("ws.stages.unknown")}</dd></div> : null}
         {!technicalDetails || report.runtime.effort ? <div><dt>{t("ws.stages.effort")}</dt><dd>{report.runtime.effort ?? t("ws.stages.unknown")}</dd></div> : null}
-        {!technicalDetails || report.durationMs !== null ? <div><dt>{t("ws.stages.total")}</dt><dd>{measured(report.durationMs)}</dd></div> : null}
+        {!technicalDetails ? <div><dt>{t("ws.stages.total")}</dt><dd>{measured(report.durationMs)}</dd></div> : null}
         {!technicalDetails || firstToken ? <div><dt>{t("ws.stages.first_token")}</dt><dd>{measured(firstToken?.offsetMs ?? null)}</dd></div> : null}
         {firstOutput ? <div><dt>{t("ws.stages.first_output")}</dt><dd>{measured(firstOutput.offsetMs)}</dd></div> : null}
         {!technicalDetails && report.errorKind ? <div><dt>{t("ws.stages.errorKind")}</dt><dd><code>{report.errorKind}</code></dd></div> : null}
@@ -67,7 +67,7 @@ export function WorkspaceRuntimeStages({ report, t, onExport, disabled = false, 
       {!technicalDetails && !firstToken ? <p className="wsd-runtime-stages-note">{t("ws.stages.firstUnknown")}</p> : null}
       {activities.length ? <ol className="wsd-runtime-stages-list">{activities.map(event => <li key={event.seq}>
         <span>{t(`ws.stages.kind.${event.kind}`, { n: event.call ?? "?", name: event.toolName ?? "?" })}</span>
-        <span>{event.endRecorded ? measured(event.durationMs ?? (event.kind === "complete" ? report.durationMs : null))
+        <span>{event.endRecorded ? technicalDetails ? formatRuntimeStageMs(event.durationMs) : measured(event.durationMs ?? (event.kind === "complete" ? report.durationMs : null))
           : t(report.state === "running" ? "ws.stages.pending" : "ws.stages.missingEnd")}</span>
         {event.outcome === "error" || event.outcome === "cancelled" ? <small>{t(event.outcome === "error" ? "ws.stages.state.error" : "ws.stages.state.cancelled")}</small> : null}
       </li>)}</ol> : technicalDetails ? null : <p>{t("ws.stages.empty")}</p>}
@@ -78,7 +78,7 @@ export function WorkspaceRuntimeStages({ report, t, onExport, disabled = false, 
           {t(current?.pending ? "ws.stages.exporting" : "ws.stages.export")}</button> : null}
         <button type="button" className="hs-btn sec" data-runtime-action="copy" onClick={() => void copy()} disabled={disabled}>{t("ws.stages.copy")}</button>
         {copyState?.key === key ? <p role="status">{t(copyState.state === "copied" ? "ws.runtimeDiagnostic.copied" : "ws.runtimeDiagnostic.copyFailed")}</p> : null}
-        {copyState?.key === key && copyState.state === "copyFailed" ? <pre tabIndex={0}>{runtimeStageDiagnosticsText([report], messageTimings)}</pre> : null}
+        {!technicalDetails && copyState?.key === key && copyState.state === "copyFailed" ? <pre tabIndex={0}>{runtimeStageDiagnosticsText([report], messageTimings)}</pre> : null}
         <p className="wsd-runtime-stages-note">{t("ws.stages.privacy")}</p>
         {current?.failed ? <p role="alert">{t("ws.stages.exportFailed")}</p> : null}
         {current?.receipt ? <div className="wsd-runtime-stages-receipt" role="status"><strong>{t("ws.stages.saved")}</strong>
