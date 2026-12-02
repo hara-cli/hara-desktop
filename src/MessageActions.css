@@ -10,3 +10,5 @@
 .hd-message-options button:hover,.hd-message-options button:focus-visible{background:var(--hd-hover,var(--bg3));color:var(--hd-ink,var(--fg))}
 @media(hover:none),(pointer:coarse){.hd-message-actions{position:relative;top:auto;right:auto;align-self:flex-end;margin-left:auto;opacity:1;pointer-events:auto;margin-top:4px}}
 @media(prefers-reduced-motion:reduce){.hd-message-actions{transition:none}}
+
+.hd-message-options .hd-message-log-option{border-top:1px solid var(--hara-border-subtle);border-radius:0}

@@ -8,7 +8,7 @@ import "./MessageActions.css";
 function plainMessageText(node: HTMLElement | null, fallback: string): string {
   if (!node) return fallback;
   const clone = node.cloneNode(true) as HTMLElement;
-  clone.querySelectorAll("button, summary, details:not([open])").forEach(element => element.remove());
+  clone.querySelectorAll("button, summary, details:not([open]), .md-rich-code-header, .md-rich-code-note").forEach(element => element.remove());
   return clone.textContent?.trim() || fallback;
 }
 
@@ -41,7 +41,7 @@ export function MessageActions({ text, body, locale, copyLabel, copiedLabel, fai
       <div className="hd-message-options">
         <MessageCopyButton text={open ? plainMessageText(body.current, text) : text} copyLabel={r("copyPlainText")} copiedLabel={copiedLabel} failedLabel={failedLabel} showLabel />
         <button type="button" onClick={selectText}>{r("selectMessageText")}</button>
-        {log ? <button type="button" onClick={() => {
+        {log ? <button type="button" className="hd-message-log-option" onClick={() => {
           details.current?.querySelector("summary")?.focus();
           if (details.current) details.current.open = false;
           log.open();

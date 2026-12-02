@@ -23,7 +23,7 @@ function callback(name, bindings, file="src/WorkspaceSettingsPanels.tsx") {
  const result=ts.transpileModule(`return (${initializer});`,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}});
  return new Function(...Object.keys(bindings),result.outputText)(...Object.values(bindings));
 }
-const bundle=await build({stdin:{contents:'export {WorkspaceConnections,WorkspaceFeaturePanel,WorkspaceThemeSettings} from "./src/WorkspaceSettingsPanels.tsx"; export {default as Runtime,WorkspaceConnectionForm} from "./src/WorkspaceRuntimeSettings.tsx";',resolveDir:root,loader:"tsx"},bundle:true,format:"cjs",platform:"node",jsx:"automatic",external:["react"],loader:{".css":"empty"},write:false});
+const bundle=await build({stdin:{contents:'export {WorkspaceConnections,WorkspaceFeaturePanel,WorkspaceThemeSettings} from "./src/WorkspaceSettingsPanels.tsx"; export {default as Runtime,WorkspaceConnectionForm} from "./src/WorkspaceRuntimeSettings.tsx"; export {SettingsContent} from "./src/WorkspaceSettings.tsx";',resolveDir:root,loader:"tsx"},bundle:true,format:"cjs",platform:"node",jsx:"automatic",external:["react"],loader:{".css":"empty",".svg":"dataurl"},write:false});
 const module={exports:{}};new Function("require","module","exports",bundle.outputFiles[0].text)(require,module,module.exports);
 const {createElement}=require("react"),{renderToStaticMarkup}=require("react-dom/server");
 const render=(name,props)=>{
@@ -269,4 +269,23 @@ test("native host storage stays fixed across bundle IDs while SDK HOME remains i
  const native=read("src-tauri/src/lib.rs");assert.match(native,/user_home\(\)\?\.join\("\.hara"\)/);assert.match(native,/join\("workspaces-v1"\)/);
  assert.match(native,/HARA_WORKSPACE_HOST_HOME/);assert.match(native,/\.env\("HOME", &home\)/);assert.match(native,/\.env_clear\(\)/);
  assert.doesNotMatch(read("src/workspace-dev-state.ts"),/localStorage\.setItem|console\.(?:log|error)/);
+});
+
+test("the Logs settings entry lists only the selected workspace's current chat", () => {
+ const view = { workspaceId: "A", workspace: snapshot("A"), directory: { workspaces: [{ workspaceId: "A", role: "owner", label: "A", active: true }] } };
+ const model = { subscribe: () => () => {}, getSnapshot: () => view };
+ const updater = { subscribe: () => () => {}, getSnapshot: () => ({ phase: "idle" }) };
+ const props = { model, mainModel: model, initialPage: "logs", root: "", production: true, updater, onClose() {}, onCreateSkill() {} };
+ const report = { workspaceId: "A", resourceGeneration: "generation-A", agentId: "main", sessionId: "session", runId: "run", attemptId: "fixture",
+   state: "error", provenance: { startedAt: "2026-12-02T02:03:04.000Z", coreInstanceId: "private-instance-marker" } };
+ const logs = { workspaceId: "A", reports: [report], open() { throw Error("render must not open a record"); } };
+ const html = render("SettingsContent", { ...props, logs });
+ assert.match(html, /wss-log-list/);
+ assert.match(html, /查看記錄/);
+ assert.doesNotMatch(html, /private-instance-marker/);
+ const other = render("SettingsContent", { ...props, logs: { ...logs, workspaceId: "B" } });
+ assert.match(other, /先選一個對話/);
+ assert.doesNotMatch(other, /wss-log-list|2026-12-02T02:03:04.000Z/);
+ const unsupported = render("SettingsContent", { ...props, initialPage: "overview" });
+ assert.doesNotMatch(unsupported, /查看記錄|顯示目前對話最近的記錄/);
 });

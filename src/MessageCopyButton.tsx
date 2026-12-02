@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { copyTextToClipboard } from "./clipboard";
+import { CheckIcon } from "@heroicons/react/24/outline";
 import { IconCopy } from "./icons";
 import "./MessageCopyButton.css";
 
@@ -12,6 +13,7 @@ interface MessageCopyButtonProps {
   failedLabel: string;
   className?: string;
   showLabel?: boolean;
+  showSuccessIcon?: boolean;
 }
 
 export function MessageCopyButton({
@@ -21,6 +23,7 @@ export function MessageCopyButton({
   failedLabel,
   className = "",
   showLabel = false,
+  showSuccessIcon = false,
 }: MessageCopyButtonProps) {
   const [state, setState] = useState<CopyState>("idle");
   const timerRef = useRef<number | null>(null);
@@ -54,8 +57,8 @@ export function MessageCopyButton({
       title={label}
       onClick={copy}
     >
-      <IconCopy size={14} />
-      {state !== "idle" || showLabel ? <span aria-live={state !== "idle" ? "polite" : undefined}>{label}</span> : null}
+      {showSuccessIcon && state === "copied" ? <CheckIcon width={14} height={14} aria-hidden="true" /> : <IconCopy size={14} />}
+      {state !== "idle" || showLabel ? <span className={showSuccessIcon && state === "copied" && !showLabel ? "md-copy-announcement" : undefined} aria-live={state !== "idle" ? "polite" : undefined}>{label}</span> : null}
     </button>
   );
 }

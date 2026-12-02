@@ -10,6 +10,8 @@ import DOMPurify from "dompurify";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { copyTextToClipboard } from "./clipboard";
 import { makeT, normalizeLocale } from "./i18n";
+import { prepareWorkspaceMarkdown, type WorkspaceCodeCopyTarget } from "./workspace-rich-markdown";
+import { MessageCopyButton } from "./MessageCopyButton";
 
 marked.setOptions({ gfm: true, breaks: true });
 
@@ -43,9 +45,10 @@ export function Md({
   copyCodeLabel,
   copiedLabel,
   copyFailedLabel,
-  media, mediaUnavailableLabel = "Unable to display", locale = "en",
+  media, mediaUnavailableLabel = "Unable to display", locale = "en", rich = false,
 }: {
   text: string;
+  rich?: boolean;
   copyCodeLabel: string;
   copiedLabel: string;
   copyFailedLabel: string;
@@ -53,6 +56,7 @@ export function Md({
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const mediaScope = media?.mediaScope ?? "";
+  const [codeTargets, setCodeTargets] = useState<WorkspaceCodeCopyTarget[]>([]);
   const [targets, setTargets] = useState<Array<{ node: HTMLElement; path: string; alt: string; kind: "image" | "video" | "file" }>>([]);
   const html = useMemo(() => {
     try {
@@ -103,14 +107,22 @@ export function Md({
   // React compares this object by identity. Keep it stable so parent metadata/menu renders do not
   // replace the code-copy/media nodes installed by effects. A Workspace scope change replaces the root.
   const markup = useMemo(() => ({ __html: html }), [html]);
+  useLayoutEffect(() => {
+    if (!rich || !rootRef.current) return;
+    const result = prepareWorkspaceMarkdown(rootRef.current, makeT(normalizeLocale(locale) ?? "en"));
+    setCodeTargets(result.copyTargets);
+    return result.dispose;
+  }, [html, locale, mediaScope, rich]);
   useEffect(() => {
     const root = rootRef.current;
-    if (!root) return;
+    if (!root || rich) return;
     const cleanups: Array<() => void> = [];
     root.querySelectorAll("pre").forEach((pre) => {
       const code = pre.querySelector("code");
       if (!code) return;
       pre.classList.add("has-code-copy");
+      const source = code.textContent ?? "";
+      let active = true;
       const button = document.createElement("button");
       button.type = "button";
       button.className = "md-code-copy";
@@ -121,7 +133,8 @@ export function Md({
       const onCopy = (event: Event) => {
         event.preventDefault();
         event.stopPropagation();
-        void copyTextToClipboard(code.textContent ?? "").then((ok) => {
+        void copyTextToClipboard(source).then((ok) => {
+          if (!active) return;
           const label = ok ? copiedLabel : copyFailedLabel;
           button.textContent = label;
           button.setAttribute("aria-label", label);
@@ -138,6 +151,7 @@ export function Md({
       button.addEventListener("click", onCopy);
       pre.appendChild(button);
       cleanups.push(() => {
+        active = false;
         if (resetTimer !== null) window.clearTimeout(resetTimer);
         button.removeEventListener("click", onCopy);
         button.remove();
@@ -145,7 +159,7 @@ export function Md({
       });
     });
     return () => cleanups.forEach((cleanup) => cleanup());
-  }, [html, mediaScope, copyCodeLabel, copiedLabel, copyFailedLabel]);
+  }, [html, mediaScope, rich, copyCodeLabel, copiedLabel, copyFailedLabel]);
   const mediaRequests = useMemo(() => new Map<string, Promise<WorkspaceMediaDescription>>(), [media, mediaScope, html]);
   const loadMedia = useCallback((path: string, refresh: boolean): Promise<WorkspaceMediaDescription> => {
     if (refresh) mediaRequests.delete(path);
@@ -168,5 +182,9 @@ export function Md({
   };
   // fallback to plain text when sanitize/parse produced nothing for non-empty input
   if (!html && text.trim()) return <>{text}</>;
-  return <><div key={mediaScope} ref={rootRef} className="md" onClick={openLink} onAuxClick={e => { if (e.button === 1) openLink(e); }} dangerouslySetInnerHTML={markup} />{targets.filter(target => target.node.isConnected && rootRef.current?.contains(target.node)).map((target, index) => createPortal(<WorkspaceMediaCard key={`${mediaScope}:${index}:${target.path}`} source={target.path} alt={target.alt} kind={target.kind} media={media} scope={mediaScope} locale={locale} load={loadMedia} />, target.node, `${mediaScope}:${index}:${target.path}`))}</>;
+  return <><div key={mediaScope} ref={rootRef} className={rich ? "md md-rich" : "md"} onClick={openLink} onAuxClick={e => { if (e.button === 1) openLink(e); }} dangerouslySetInnerHTML={markup} />
+    {rich ? codeTargets.filter(target => target.node.isConnected && rootRef.current?.contains(target.node)).map((target, index) =>
+      createPortal(<MessageCopyButton className="md-code-copy" text={target.text} copyLabel={copyCodeLabel} copiedLabel={copiedLabel}
+        failedLabel={copyFailedLabel} showSuccessIcon />, target.node, `code:${index}`)) : null}
+    {targets.filter(target => target.node.isConnected && rootRef.current?.contains(target.node)).map((target, index) => createPortal(<WorkspaceMediaCard key={`${mediaScope}:${index}:${target.path}`} source={target.path} alt={target.alt} kind={target.kind} media={media} scope={mediaScope} locale={locale} load={loadMedia} />, target.node, `${mediaScope}:${index}:${target.path}`))}</>;
 }

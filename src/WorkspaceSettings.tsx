@@ -7,9 +7,10 @@ import { WorkspaceExtensions } from "./WorkspaceExtensions";
 import { createElement, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { OnboardingRerunResult } from "./workspace-onboarding-state";
 import { useWorkspaceLocale, workspacePlatform } from "./workspace-shell-hooks";
-import { ArrowPathIcon, CalendarDaysIcon, ChevronDownIcon, Cog6ToothIcon, ComputerDesktopIcon, HomeIcon, LinkIcon, PaintBrushIcon, SparklesIcon, UsersIcon, XMarkIcon } from "@heroicons/react/24/outline";
+import { ArrowPathIcon, CalendarDaysIcon, DocumentTextIcon, ChevronDownIcon, Cog6ToothIcon, ComputerDesktopIcon, HomeIcon, LinkIcon, PaintBrushIcon, SparklesIcon, UsersIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { selectableLanguages, type Key, type LocalePreference } from "./i18n";
 import HaraLogo from "./mark";
+import { runtimeStageIdentity, type RuntimeStageReport } from "./runtime-stage-events";
 import type { WorkspaceDevModel, WorkspaceDevSnapshot } from "./workspace-dev-state";
 import WorkspaceRuntimeSettings from "./WorkspaceRuntimeSettings";
 import { WorkspaceDefaultRuntime } from "./WorkspaceDefaultRuntime";
@@ -22,7 +23,7 @@ import { settingsAttentionPages } from "./settings-advanced-state";
 import { SettingsAdvanced, SettingsAttention, type SettingsAttentionItem } from "./SettingsChrome";
 import "./workspace-settings.css";
 
-export type SettingsPage = "colleagues" | "overview" | "connections" | "runtimes" | "schedules" | "plugins" | "skills" | "members" | "general" | "appearance" | "updates";
+export type SettingsPage = "colleagues" | "overview" | "connections" | "runtimes" | "schedules" | "plugins" | "skills" | "members" | "general" | "appearance" | "updates" | "logs";
 const pages: Record<SettingsPage, { name: Key; icon: typeof HomeIcon; detail: Key }> = {
   colleagues: { name: "ws.nav.colleagues", icon: UsersIcon, detail: "ws.nav.colleagues" },
   overview: { name: "ws.settings.page.overview", icon: HomeIcon, detail: "ws.settings.detail.overview" },
@@ -34,12 +35,14 @@ const pages: Record<SettingsPage, { name: Key; icon: typeof HomeIcon; detail: Ke
   members: { name: "ws.settings.page.members", icon: UsersIcon, detail: "ws.settings.detail.members" },
   general: { name: "ws.settings.page.general", icon: Cog6ToothIcon, detail: "ws.settings.detail.general" },
   appearance: { name: "ws.settings.page.appearance", icon: PaintBrushIcon, detail: "ws.settings.detail.appearance" },
+  logs: { name: "ws.trace.settings", icon: DocumentTextIcon, detail: "ws.trace.settingsScope" },
   updates: { name: "ws.settings.page.updates", icon: ArrowPathIcon, detail: "ws.settings.detail.updates" },
 };
 export interface WorkspaceSettingsProps { mainModel: WorkspaceDevModel; initialPage: SettingsPage; root: string; production: boolean;
   theme: ReturnType<typeof useStableWorkspaceTheme>; updater: WorkspaceUpdater; versionInfo: DesktopVersionInfo | null;
   updateAvailability?: UpdateAvailability; retryUpdateVersion?: () => void;
   onClose(): void; onCreateSkill(workspaceId: string): void;
+  logs?: { workspaceId: string | undefined; reports: readonly RuntimeStageReport[]; open(report: RuntimeStageReport): void };
   /** Present only when the guide is available (Core G4 + all steps shipped); «Run again» resolves false if it could not start. */
   /** `workspaceId`: the workspace the guide belongs to (the main window's); Settings shows the row only while it shows that workspace. */
   onboarding?: SettingsOnboarding }
@@ -78,7 +81,7 @@ export default function WorkspaceSettings(props: WorkspaceSettingsProps) {
   return <SettingsOverlay ready={ready} onClose={props.onClose}>{ready ? <SettingsContent {...props} model={session?.model ?? props.mainModel} />
     : <div className="hs wsd-app wss-app" lang={locale} data-platform={workspacePlatform()}><aside className="wss-nav"><button className="wss-close" aria-label={t("vg.closeSettings")} onClick={props.onClose}><XMarkIcon className="hico" /></button><h1>{t("ws.settings")}</h1></aside><main className="wss-main">{props.updateAvailability === "ready" ? <WorkspaceUpdateNotice controller={props.updater} info={props.versionInfo} inline /> : null}<p role="status">{t(error || "ws.settings.opening")}</p></main></div>}</SettingsOverlay>;
 }
-export function SettingsContent({ model, initialPage, root, production, theme, updater, versionInfo, updateAvailability, retryUpdateVersion, onClose, onCreateSkill, onboarding }: WorkspaceSettingsProps & { model: WorkspaceDevModel }) {
+export function SettingsContent({ model, initialPage, root, production, theme, updater, versionInfo, updateAvailability, retryUpdateVersion, onClose, onCreateSkill, onboarding, logs }: WorkspaceSettingsProps & { model: WorkspaceDevModel }) {
   const { locale, preference, t: baseT, changeLocale } = useWorkspaceLocale(); const t = settingsTranslator(baseT);
   const rawView = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot), view = localizedWorkspaceView(rawView, locale), updates = useSyncExternalStore(updater.subscribe, updater.getSnapshot, updater.getSnapshot);
   const [page, setPage] = useState<SettingsPage>(initialPage), [scopeOpen, setScopeOpen] = useState(false), [leaveNotice, setLeaveNotice] = useState<"" | Key>("");
@@ -104,7 +107,7 @@ export function SettingsContent({ model, initialPage, root, production, theme, u
   const keepEditing = useCallback(() => { leaveGuard.cancel(); }, [leaveGuard]);
   const selected = view.directory?.workspaces.find(row => row.workspaceId === view.workspaceId), workspace = view.workspace;
   const connectionCount = workspace?.connections.connections.filter(row => row.status === "active").length ?? 0;
-  const device = page === "appearance" || page === "updates", readonly = selected && !["owner", "admin"].includes(selected.role);
+  const device = page === "appearance" || page === "updates" || page === "logs", readonly = selected && !["owner", "admin"].includes(selected.role);
   const navigate = (next: SettingsPage) => { if (next !== page) requestLeave({ kind: "page", page: next }); };
   const close = () => requestLeave({ kind: "close" });
   useEffect(() => { if (decision) cancelLeave.current?.focus(); else if (returnFocus.current?.isConnected) returnFocus.current.focus(); }, [decision]);
@@ -143,6 +146,8 @@ export function SettingsContent({ model, initialPage, root, production, theme, u
     return t(pages[id].detail);
   };
   const navItem = (id: SettingsPage) => <button key={id} aria-current={page === id ? "page" : undefined} onClick={() => navigate(id)}><span aria-hidden>{createElement(pages[id].icon, { className: "hico" })}</span><span>{t(pages[id].name)}</span>{attentionDot(id)}</button>;
+  const devicePages: SettingsPage[] = logs ? ["appearance", "updates", "logs"] : ["appearance", "updates"];
+  const selectedLogChat = Boolean(logs?.workspaceId && logs.workspaceId === view.workspaceId);
   const key = workspace ? `${workspace.workspaceId}:${workspace.resourceGeneration}:${page}` : "loading";
   return <div className="hs wsd-app wss-app" lang={locale} data-platform={workspacePlatform()}>
     <aside className="wss-nav" inert={Boolean(decision)}><button className="wss-close" aria-label={t("vg.closeSettings")} onClick={close}><XMarkIcon className="hico" /></button><h1>{t("ws.settings")}</h1><nav aria-label={t("ws.settings.navigation")}>
@@ -150,10 +155,10 @@ export function SettingsContent({ model, initialPage, root, production, theme, u
       <div className="wss-scope"><button ref={scopeTrigger} aria-haspopup="menu" aria-expanded={scopeOpen} onClick={() => setScopeOpen(value => !value)} disabled={!view.directory?.workspaces.length}>
         <span className="wss-scope-mark">{selected?.label?.slice(0, 1) ?? "H"}</span><span><strong>{selected?.label ?? t("ws.settings.noSpace")}</strong><small>{t(selected?.kind === "team" ? "ws.settings.team" : "ws.settings.personal")} · {t(selected?.role === "owner" ? "ws.settings.owner" : selected?.role === "admin" ? "ws.settings.admin" : "ws.settings.member")}</small></span><ChevronDownIcon className="hico" /></button>
         {scopeOpen ? <div ref={scopeMenu} role="menu" aria-label={t("ws.settings.scope")}><p>{t("ws.settings.scopeNote")}</p>{view.directory?.workspaces.filter(row => row.active).map(row => <button key={row.workspaceId} role="menuitemradio" aria-checked={row.workspaceId === view.workspaceId} onClick={() => switchScope(row.workspaceId)}>{row.label}</button>)}</div> : null}</div>
-      {workspacePages.map(navItem)}<div className="wss-nav-group"><strong>{t("ws.settings.device")}</strong><small>{t("ws.settings.allSpaces")}</small></div>{navItem("appearance")}{navItem("updates")}
+      {workspacePages.map(navItem)}<div className="wss-nav-group"><strong>{t("ws.settings.device")}</strong><small>{t("ws.settings.allSpaces")}</small></div>{devicePages.map(navItem)}
     </nav><footer><HaraLogo size={19} /><span>Hara {versionInfo?.desktop ?? ""}<small>{t("ws.settings.savedHere")}</small></span></footer></aside>
     <main className="wss-main" ref={body} tabIndex={-1} inert={Boolean(decision)}><header className="wss-heading"><div><p>{t("ws.settings")} / {device ? t("ws.settings.device") : `${t("ws.settings.workspace")} / ${workspace?.label ?? "—"}`}</p><h1>{t(pages[page].name)}</h1></div>
-      <span className="wss-scope-chip">{device ? `${t("ws.settings.device")} · ${t("ws.settings.allSpaces")}` : t("ws.settings.currentOnly")}</span></header><p className="wss-description">{t(pages[page].detail)}</p>
+      <span className="wss-scope-chip">{page === "logs" ? t("ws.trace.currentChat") : device ? `${t("ws.settings.device")} · ${t("ws.settings.allSpaces")}` : t("ws.settings.currentOnly")}</span></header><p className="wss-description">{t(pages[page].detail)}</p>
       {updateAvailability === "ready" && page !== "updates" && !decision ? <WorkspaceUpdateNotice controller={updater} info={versionInfo} onView={() => navigate("updates")} inline /> : null}
       <WorkspaceRpcErrorNotice value={view.error} technicalDetail={view.errorTechnicalDetail} locale={locale} t={t} className="wss-callout" />
       {leaveNotice ? <p className="wss-callout" role="status">{t(leaveNotice)}</p> : null}
@@ -161,13 +166,20 @@ export function SettingsContent({ model, initialPage, root, production, theme, u
       {page === "overview" ? <><h3>{workspace?.label ?? t("ws.settings.workspace")}</h3><div className="wss-overview">{workspacePages.map(id => <button key={id} onClick={() => navigate(id)}><span className="wss-overview-icon">{createElement(pages[id].icon, { className: "hico" })}</span><h2>{t(pages[id].name)}{attentionDot(id)}</h2><p>{overviewSummary(id)}</p><span>{t("ws.settings.manage")} {t(pages[id].name)}</span></button>)}</div>
         {/* Settings can switch workspace; the guide belongs to the main window's, so the row only shows for that one (review of #85, M1). */}
         {onboarding && onboarding.workspaceId === view.workspaceId ? <OnboardingRerunRow key={onboarding.workspaceId} onboarding={onboarding} /> : null}
-        <h3>{t("ws.settings.device")} · {t("ws.settings.allSpaces")}</h3><div className="wss-overview">{(["appearance", "updates"] as const).map(id => <button key={id} onClick={() => navigate(id)}><h2>{t(pages[id].name)}{attentionDot(id)}</h2><p>{id === "appearance" ? t("ws.settings.themeSummary") : ["available", "ready"].includes(updates.phase) ? t("ws.settings.updateAvailable", { version: updates.version ?? "" }) : t("ws.settings.updateSummary")}</p><span>{t("ws.settings.open")}</span></button>)}</div></> : null}
+        <h3>{t("ws.settings.device")} · {t("ws.settings.allSpaces")}</h3><div className="wss-overview">{devicePages.map(id => <button key={id} onClick={() => navigate(id)}><h2>{t(pages[id].name)}{attentionDot(id)}</h2><p>{id === "appearance" ? t("ws.settings.themeSummary") : id === "logs" ? t("ws.trace.settingsScope") : ["available", "ready"].includes(updates.phase) ? t("ws.settings.updateAvailable", { version: updates.version ?? "" }) : t("ws.settings.updateSummary")}</p><span>{t("ws.settings.open")}</span></button>)}</div></> : null}
       {page === "appearance" ? <div className="wss-page-card"><WorkspaceThemeSettings theme={theme} locale={locale} /><label>{t("ws.settings.language")}<select aria-label={t("ws.settings.language")} value={preference} onChange={event => changeLocale(event.target.value as LocalePreference)}><option value="system">{t("ws.locale.system")}</option>
             {/* Options come from the registry; only `stable` languages are offered (Jeff decision Q7).
                 zh-Hant is beta for this release: the translations ship in the locale JSON and the
                 contract test still checks them, but the picker must not offer them yet. */}
             {selectableLanguages().map(language => <option key={language.tag} value={language.tag}>{language.nativeName}</option>)}</select></label><WorkspaceAppearanceAdvanced theme={theme} locale={locale} liveTrace={model.supportsLiveTrace?.() === true} /></div> : page === "updates" ? <WorkspaceSoftwareUpdate controller={updater} info={versionInfo} availability={updateAvailability} onRetry={retryUpdateVersion} />
-        : page === "overview" ? null : !workspace ? <p role="status">{t(view.loading ? "ws.settings.loading" : "ws.settings.createFirst")}</p>
+        : page === "logs" ? <div className="wss-page-card">
+          {!selectedLogChat ? <p role="status">{t("ws.trace.pickChat")}</p>
+            : !logs?.reports.length ? <p role="status">{t("ws.trace.noSavedLog")}</p>
+            : <ul className="wss-log-list">{logs.reports.map(report => <li key={runtimeStageIdentity(report)}>
+              <span>{t(`ws.stages.state.${report.state}`)}{report.provenance ? <time dateTime={report.provenance.startedAt}> · {new Date(report.provenance.startedAt).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" })}</time> : null}</span>
+              <button type="button" className="hs-btn sec" onClick={() => logs.open(report)}>{t("ws.trace.log")}</button>
+            </li>)}</ul>}
+        </div> : page === "overview" ? null : !workspace ? <p role="status">{t(view.loading ? "ws.settings.loading" : "ws.settings.createFirst")}</p>
           // General has nothing to edit; it sits outside the read-only fieldset so every member can still copy the path.
           : page === "general" ? <General key={key} workspace={workspace} root={root} role={selected?.role ?? "owner"} kind={selected?.kind ?? "personal"} /> : <fieldset className="wss-content" key={key} disabled={Boolean(readonly)}>
           {readonly ? <p className="wss-callout">{t("ws.settings.readOnly")}</p> : null}

@@ -29,20 +29,21 @@ const bundled = await build({ stdin: { contents: 'export { Transcript, ApprovalC
   bundle: true, format: "cjs", platform: "node", jsx: "automatic", external: ["react"], loader: { ".css": "empty", ".svg": "dataurl" }, write: false });
 const module = { exports: {} }; new Function("require", "module", "exports", bundled.outputFiles[0].text)(require, module, module.exports);
 const { createElement } = require("react"), { renderToStaticMarkup } = require("react-dom/server");
-test("the actual transcript renders one localized disclosure and preserves escaped error details", () => {
+test("group chat retains its escaped error details while private chat hides raw tool output", () => {
   for (const [locale, label] of [["en", "3 operations · "], ["zh-Hans", "3 个操作 · "], ["zh-Hant", "3 個操作 · "]]) {
-    const render = detailed => renderToStaticMarkup(createElement(module.exports.Transcript, { history, t: makeT(locale), detailed }));
+    const render = (detailed, showAuthor = true) => renderToStaticMarkup(createElement(module.exports.Transcript, { history, t: makeT(locale), detailed, showAuthor }));
     const html = render(false);
     assert.equal((html.match(/<details class="wsd-execution"/g) ?? []).length, 1); assert.equal(html.includes(label), true);
     assert.equal(html.includes('open=""'), false); assert.equal(html.includes('class="is-error"'), true);
     assert.equal(html.includes("&lt;script&gt;local only&lt;/script&gt;"), true); assert.equal(html.includes("<script>"), false);
     assert.equal(render(true).includes('open=""'), true);
+    assert.doesNotMatch(render(true, false), /wsd-execution|local only/);
   }
 });
 test("brief hides successful operation groups while detailed mode retains an open disclosure", () => {
   const success = [{ role: "user", content: "Check" }, assistant(["read"]), result("read", "safe receipt")];
   for (const locale of ["en", "zh-Hans", "zh-Hant"]) {
-    const props = { history: success, t: makeT(locale) };
+    const props = { history: success, t: makeT(locale), showAuthor: true };
     const brief = renderToStaticMarkup(createElement(module.exports.Transcript, { ...props, detailed: false }));
     assert.equal(brief.includes("wsd-execution"), false);
     assert.equal(brief.includes("safe receipt"), false);
@@ -89,7 +90,7 @@ test("assistant bubbles render Markdown while user bubbles stay plain text", () 
   const reply = "我是 **Hara 同事**。\n\n- 写代码\n- 查资料\n\n| 能力 | 状态 |\n|---|---|\n| 对话 | 可用 |";
   const html = renderToStaticMarkup(createElement(mdModule.exports.Transcript, { history: [{ role: "user", content: "**hi**" }, assistant([], reply)], t: makeT("zh-Hans") }));
   const agentBubble = html.slice(html.indexOf("is-agent"));
-  assert.match(agentBubble, /<div class="md">/); assert.match(agentBubble, /<strong>Hara 同事<\/strong>/);
+  assert.match(agentBubble, /<div class="md md-rich">/); assert.match(agentBubble, /<strong>Hara 同事<\/strong>/);
   assert.match(agentBubble, /<ul>\s*<li>写代码<\/li>/); assert.match(agentBubble, /<table>[\s\S]*<th>能力<\/th>[\s\S]*<td>可用<\/td>/);
   assert.equal(agentBubble.includes("**"), false); assert.equal(agentBubble.includes("|---|"), false);
   assert.match(html, /<div class="hs-bub wsd-bubble">\*\*hi\*\*<\/div>/, "user input is not interpreted as Markdown");

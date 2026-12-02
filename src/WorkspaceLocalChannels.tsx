@@ -120,9 +120,11 @@ export function channelHistoryRows(snapshot: LocalChannelSnapshot): ChannelHisto
   });
 }
 export function LocalChannelThread({ view, colleagues, t, retry, transcript, approval, model, scrollRoot, onFollowChange, onRepair, onTypeAnswer, disabled = false }: { view: LocalChannelsView; colleagues: WorkspaceDevAgent[]; t: Translate; retry: () => void;
-  transcript: (messages: WorkspaceDevMessage[], agent?: WorkspaceDevAgent, previousMessageAt?: string) => ReactNode; approval: (card: WorkspaceDevApproval) => ReactNode;
+  transcript: (messages: WorkspaceDevMessage[], agent?: WorkspaceDevAgent, previousMessageAt?: string, preserveLatestReply?: boolean) => ReactNode; approval: (card: WorkspaceDevApproval) => ReactNode;
   model?: Pick<WorkspaceLocalChannelsModel, "setHistoryAnchor"> & Partial<Pick<WorkspaceLocalChannelsModel, "answer" | "answerAsync" | "pauseQuestion" | "supportsAsyncQuestions" | "supportsUserQuestions" | "supportsInteractionLifecycle" | "supportsPass" | "supportsQueue" | "supportsAutonomy" | "speakPassed">>; onRepair?: () => void; onTypeAnswer?(target: ChannelQuestionTarget): void; disabled?: boolean; scrollRoot?: RefObject<HTMLDivElement | null>; onFollowChange?: (following: boolean) => void }) {
   const channel = view.channel, rows = useMemo(() => channel ? channelHistoryRows(channel) : [], [channel]);
+  let latestAssistant = "";
+  for (const row of rows) if (row.group?.history.some(message => message.role === "assistant" && userVisibleText(message.text).trim())) latestAssistant = row.id;
   const anchor = view.historyAnchor ?? null, page = useMemo(() => channelHistoryPage(rows, anchor), [rows, anchor]);
   const colleaguesById = useMemo(() => new Map(colleagues.map(row => [row.agentId, row])), [colleagues]);
   const container = useRef<HTMLDivElement>(null), navigation = useRef<"start" | "latest" | null>(null), previousAnchor = useRef(anchor);
@@ -173,7 +175,7 @@ export function LocalChannelThread({ view, colleagues, t, retry, transcript, app
         } : undefined;
         const before = previousMessageAt;
         for (const message of group.history) if (message.role !== "tool" && userVisibleText(message.role === "user" ? message.content : message.text).trim() && message.createdAt && Number.isFinite(Date.parse(message.createdAt))) previousMessageAt = message.createdAt;
-        return <div key={row.id} data-channel-speaker={group.agentId ?? "user"} data-channel-history-id={row.id}>{autonomySupported && row.proactive ? <span className="hs-channel-proactive" data-channel-proactive="true">{t("ws.channels.proactive")}</span> : null}{transcript(group.history, agent, before)}</div>;
+        return <div key={row.id} data-channel-speaker={group.agentId ?? "user"} data-channel-history-id={row.id}>{autonomySupported && row.proactive ? <span className="hs-channel-proactive" data-channel-proactive="true">{t("ws.channels.proactive")}</span> : null}{transcript(group.history, agent, before, row.id === latestAssistant)}</div>;
       })}
     </section>);
   }, [page, colleaguesById, transcript, t, autonomySupported, passSupported, actionLocked, model, channel, view.scope, view.historyAnchor]);
