@@ -6,6 +6,8 @@ import { build } from "esbuild";
 import { readFileSync } from "node:fs";
 import { LocalWaitClock, waitScope, deriveWaitingView, timingSummary, timingVerified, failureActions, currentWaitReport, waitSnapshotPending } from "../src/wait-timing.ts";
 import { WorkspaceDevModel } from "../src/workspace-dev-state.ts";
+import { RATE_LIMIT_WAIT_CAPABILITY, readRateLimit } from "../src/workspace-rate-limit.ts";
+import { localInteractionClock } from "../src/workspace-interaction-lifecycle.ts";
 import { parseRuntimeStageReport } from "../src/runtime-stage-events.ts";
 import { makeT } from "../src/i18n.ts";
 const uuid=n=>`00000000-0000-4000-8000-${String(n).padStart(12,"0")}`;
@@ -65,11 +67,12 @@ test("Desk parser accepts optional closed additions but rejects paths, secrets a
  for(const targetLabel of ["../private.txt",".env","token=hidden","x".repeat(41)])assert.equal(parseRuntimeStageReport({...value,events:[{...value.events[0],targetLabel}]}),null);
  assert.equal(parseRuntimeStageReport({...value,runtime:{...value.runtime,effortSource:"guessed"}}),null);
 });
-function modelFixture(){
+function modelFixture({ rateLimit = false } = {}){
  let snapshot={workspaceId:ids.workspaceId,resourceGeneration:ids.resourceGeneration,selectedAgentId:ids.agentId,label:"Fixture",syntheticOnly:true,agents:[{agentId:ids.agentId,kind:"main",state:"active",identity:{displayName:"Hara"},runtime:{id:"pi",label:"Pi",available:true}}],connections:{revision:1,defaultConnectionId:"fixture",connections:[]},approvals:[],conversation:c({state:"idle",runId:null,history:[]})};
  const calls=[];let snapshotGate=null;let sendError=null;
- const rpc={supportsCapability:()=>true,async request(method,params){calls.push({method,params});if(method==="workspace.list")return{revision:1,syntheticOnly:true,activeWorkspaceId:ids.workspaceId,workspaces:[{workspaceId:ids.workspaceId,label:"Fixture",active:true,role:"OWNER"}]};
+ const rpc={supportsCapability:name=>name!==RATE_LIMIT_WAIT_CAPABILITY || rateLimit,async request(method,params){calls.push({method,params});if(method==="workspace.list")return{revision:1,syntheticOnly:true,activeWorkspaceId:ids.workspaceId,workspaces:[{workspaceId:ids.workspaceId,label:"Fixture",active:true,role:"OWNER"}]};
  if(method==="workspace.session.send"){if(sendError)throw sendError;snapshot={...snapshot,conversation:c({runtimeStages:[report()],messageTimings:[timing()]})};return{runId:ids.runId};}
+ if(method==="workspace.session.pause-rate-limit")throw Object.assign(new Error("Wait already ended"),{code:-32000});
  if(method==="workspace.session.new"){
   snapshot={...snapshot,conversation:{...snapshot.conversation,revision:snapshot.conversation.revision+1,nativeSessionFailure:undefined,
     nativeSession:{...snapshot.conversation.nativeSession,revision:4,status:"empty",lastResetRequestId:params.requestId}}};
@@ -339,4 +342,65 @@ test("typed Codex origin refusal replaces the generic failure and resets only th
  assert.equal(f.model.getSnapshot().syncNotice,"ws.native.newReady");
  assert.equal(f.model.getSnapshot().workspace.conversation.nativeSessionFailure,undefined);
  assert.ok(!f.calls.some(call=>["workspace.session.send","workspace.session.resume"].includes(call.method)));
+});
+
+test("rate limit projects the deadline, the single Pause action, and distinct terminal state text", async () => {
+  const f = modelFixture();
+  const resetAt = new Date(Date.now() + 300_000).toISOString();
+  const sample = { runId: ids.runId, resetAt, waitedOnce: true, state: "waiting" };
+  await f.ready();
+  f.set({ ...f.get(), conversation: c({ rateLimit: sample }) });
+  await f.model.refresh();
+  assert.deepEqual(readRateLimit(sample, ids.runId), sample);
+  for (const value of [{ ...sample, runId: uuid(99) }, { ...sample, resetAt: null }, { ...sample, waitedOnce: false },
+    { ...sample, resetAt: "2026-02-30T07:05:00.000Z" }, { ...sample, state: "retrying" }])
+    assert.equal(readRateLimit(value, ids.runId), null);
+  for (const locale of ["en", "zh-Hans", "zh-Hant"]) {
+    const t = makeT(locale), time = localInteractionClock(resetAt, locale);
+    const markup = rateLimit => renderToStaticMarkup(React.createElement(module.exports.WorkspaceWaiting, {
+      model: f.model, t, locale, name: "Hara", runtime: "Pi", disabled: false, onSettings() {}, rateLimit,
+    }));
+    const waiting = markup(sample);
+    assert.ok(waiting.includes(t("ws.rateLimit.until", { time })));
+    assert.ok(waiting.includes(t("ws.rateLimit.pause")));
+    assert.equal((waiting.match(/<button/g) ?? []).length, 1);
+    for (const state of ["paused", "interrupted", "missed"]) {
+      const html = markup({ ...sample, state });
+      assert.ok(html.includes(t(`ws.rateLimit.${state}`, { time })));
+      assert.ok(!html.includes(t("ws.rateLimit.until", { time })));
+    }
+  }
+});
+
+test("pause-rate-limit is bound to the attached run and refreshes on a stale refusal without replay", async () => {
+  const f = modelFixture({ rateLimit: true });
+  const rateLimit = { runId: ids.runId, resetAt: new Date(Date.now() + 300_000).toISOString(), waitedOnce: true, state: "waiting" };
+  f.set({ ...f.get(), conversation: c({ rateLimit }) });
+  await f.ready();
+  await f.model.pauseRateLimit(uuid(99));
+  assert.equal(f.calls.some(row => row.method === "workspace.session.pause-rate-limit"), false);
+  const start = f.calls.length;
+  await Promise.all([f.model.pauseRateLimit(ids.runId), f.model.pauseRateLimit(ids.runId)]);
+  assert.deepEqual(f.calls.slice(start), [
+    { method: "workspace.session.pause-rate-limit", params: {
+      workspaceId: ids.workspaceId, expectedGeneration: ids.resourceGeneration, agentId: ids.agentId, runId: ids.runId,
+    } },
+    { method: "workspace.snapshot", params: {
+      workspaceId: ids.workspaceId, agentId: ids.agentId,
+    } },
+  ]);
+  f.set({ ...f.get(), conversation: c({ rateLimit: { ...rateLimit, state: "missed" }, state: "blocked" }) });
+  await f.model.refresh();
+  await f.model.pauseRateLimit(ids.runId);
+  assert.equal(f.calls.filter(row => row.method === "workspace.session.pause-rate-limit").length, 1);
+  assert.equal(f.calls.some(row => row.method === "workspace.session.resume"), false);
+});
+
+test("runtime-stage rate-limit retry accepts only the typed wait metadata", () => {
+  const mark = event({ kind: "retry", phase: "mark", call: null, errorKind: "runtime_rate_limit",
+    resetAt: "2026-12-02T07:20:00.000Z", waitedOnce: true });
+  assert.deepEqual(parseRuntimeStageReport(report({ events: [mark] })).events, [mark]);
+  for (const bad of [{ ...mark, raw: "private" }, { ...mark, errorKind: "timeout" },
+    { ...mark, resetAt: "today" }, { ...mark, waitedOnce: "true" }, { ...mark, waitedOnce: undefined }])
+    assert.equal(parseRuntimeStageReport(report({ events: [bad] })), null);
 });

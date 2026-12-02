@@ -2,7 +2,7 @@ import { parseRuntimeStageReport, runtimeStageActivities, type RuntimeStageRepor
 
 export const LIVE_TRACE_CAPABILITY = "workspace.live-trace.v1";
 const PHASES = ["queued", "starting", "thinking", "tool", "writing", "waiting", "settled", "working"] as const;
-const WAITS = ["question", "folder_access", "permission"] as const;
+const WAITS = ["question", "folder_access", "permission", "rate_limit"] as const;
 
 interface LiveSpan {
   seq: number;

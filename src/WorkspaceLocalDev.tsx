@@ -1,4 +1,5 @@
 import { useInteractionSlots, WorkspaceClosedInteraction } from "./WorkspaceClosedInteraction";
+import { readRateLimit } from "./workspace-rate-limit";
 import { approvalExpired, closedInteractions, interactionInstant, localInteractionTime } from "./workspace-interaction-lifecycle";
 import { WorkspaceConnectionResume } from "./WorkspaceConnectionResume";
 import { agentAvatarAccent, agentConversationAccent } from "./agent-visual";
@@ -46,7 +47,7 @@ import { WorkspaceRuntimeStages } from "./WorkspaceRuntimeStages";
 import { runtimeStageIdentity, runtimeStagesBefore, type RuntimeStageReport } from "./runtime-stage-events";
 import { WorkspaceAsyncQuestions, WorkspaceUserQuestion } from "./WorkspaceUserQuestion";
 import type { WorkspaceRuntimePlatform } from "./runtime-platform.ts";
-import { WorkspaceDevModel, workspaceAsyncAsks, type ColleagueCreateDraft, type WorkspaceDevMessage, type WorkspaceDevAgent, type WorkspaceDevApproval, type WorkspaceFeatureView, type WorkspaceDevArchiveStatus, type WorkspaceDevSnapshot } from "./workspace-dev-state";
+import { WorkspaceDevModel, canFollowUpQuestion, workspaceAsyncAsks, type ColleagueCreateDraft, type WorkspaceDevMessage, type WorkspaceDevAgent, type WorkspaceDevApproval, type WorkspaceFeatureView, type WorkspaceDevArchiveStatus, type WorkspaceDevSnapshot } from "./workspace-dev-state";
 import { parseColleagueScheduleRequest, type ColleagueScheduleDraft } from "./colleague-schedule.js";
 import { useStableWorkspaceTheme } from "./WorkspaceSettingsPanels";
 import { Avatar, ColleaguesPage, ShellDialog, WorkspaceConversationCapsule } from "./WorkspaceShell";
@@ -510,7 +511,8 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   const recoveryAnswerId = !view.freshTask && recoveryReply?.scope === scope && retainedQuestion?.id === recoveryReply?.questionId
     ? retainedQuestion?.id : undefined;
   const lifecycle = model.supportsInteractionLifecycle?.() === true;
-  const closed = lifecycle ? closedInteractions(workspace?.conversation.closedInteractions) : [];
+  const withdrawal = model.supportsQuestionWithdrawal?.() === true;
+  const closed = lifecycle || withdrawal ? closedInteractions(workspace?.conversation.closedInteractions, undefined, withdrawal) : [];
   const closedIds = new Set(closed.map(row => row.requestId));
   const pendingQuestion = workspace?.conversation.pendingQuestion ?? null;
   const interactions = workspace?.conversation.pendingInteractions ?? [];
@@ -525,20 +527,23 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   const asyncAsks = workspace && model.supportsAsyncQuestions?.() === true ? workspaceAsyncAsks(workspace.conversation).filter(ask => !closedIds.has(ask.requestId)) : [];
   const [channelReply, setChannelReply] = useState<(ChannelQuestionTarget & { scope: string; channelId: string }) | null>(null);
   const channelTypedAnswer = channelReply?.scope === scope && channelReply.channelId === channelView.channelId ? channelReply : undefined;
-  const [typedReply, setTypedReply] = useState<{ scope: string; sessionId: string; questionId: string; delivery: "sync" | "async" } | null>(null);
+  const [typedReply, setTypedReply] = useState<{ scope: string; sessionId: string; questionId: string; delivery: "sync" | "async" | "follow-up" } | null>(null);
   const boundReply = !view.freshTask && typedReply?.scope === scope && typedReply?.sessionId === workspace?.conversation.sessionId ? typedReply : null;
   const syncTarget = boundReply?.delivery === "sync" && question?.id === boundReply.questionId ? question : null;
-  const asyncTarget = view.freshTask || boundReply?.delivery === "sync" ? null : boundReply ? asyncAsks.find(ask => ask.requestId === boundReply.questionId)
+  const followUpAllowed = (id: string) => withdrawal && workspace !== null && canFollowUpQuestion(workspace.conversation, id);
+  const followUpTarget = boundReply?.delivery === "follow-up" && followUpAllowed(boundReply.questionId) ? boundReply : null;
+  const asyncTarget = view.freshTask || boundReply && boundReply.delivery !== "async" ? null : boundReply ? asyncAsks.find(ask => ask.requestId === boundReply.questionId)
     : !lifecycle && busy && asyncAsks.length === 1 ? asyncAsks[0] : null;
-  const typeAnswer = (questionId: string, delivery: "sync" | "async") => {
+  const typeAnswer = (questionId: string, delivery: "sync" | "async" | "follow-up") => {
     if (workspace) setTypedReply({ scope, sessionId: workspace.conversation.sessionId, questionId, delivery });
     input.current?.focus();
   };
   const canAnswerAsync = Boolean(asyncTarget && view.draft.trim() && !disconnected);
-  const staleReply = Boolean(boundReply && !syncTarget && !asyncTarget);
+  const staleReply = Boolean(boundReply && !syncTarget && !asyncTarget && !followUpTarget);
   const submitComposer = () => {
     if (asyncTarget) { if (canAnswerAsync) void model.answerAsync(asyncTarget.requestId, view.draft, true); }
     else if (!staleReply && canSend) {
+      if (followUpTarget) { void model.followUpQuestionFromDraft(followUpTarget.questionId); return; }
       if (recoveryAnswerId && !question) { void model.answer(recoveryAnswerId, view.draft, true); return; }
       const draft = !view.freshTask && !question && scheduleSupported && agent?.kind === "colleague" ? parseColleagueScheduleRequest(view.draft) : null;
       if (draft && agent && scope) {
@@ -804,13 +809,17 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
     : undefined;
   const providerFailure = workspace ? currentProviderFailure(workspace.conversation, model.supportsProviderOutcome?.() === true, failurePending) : null;
   const nativeOriginAttempt = workspace ? nativeSessionOriginAttempt(workspace.conversation, stageReports) : null;
-  const compactWaitFailure = Boolean(workspace && !failurePending && compactFailureHandled(workspace.conversation, waitReport, Boolean(providerFailure), nativeOriginAttempt !== null));
+  const rateLimit = workspace && model.supportsRateLimitWait?.() && !view.freshTask && !question && !retainedQuestion && !folderAccess
+    ? readRateLimit(workspace.conversation.rateLimit, workspace.conversation.runId) : null;
+  const visibleRateLimit = !failurePending || rateLimit?.state === "waiting" ? rateLimit : null;
+  const compactWaitFailure = Boolean(visibleRateLimit && visibleRateLimit.state !== "waiting"
+    || workspace && !failurePending && compactFailureHandled(workspace.conversation, waitReport, Boolean(providerFailure), nativeOriginAttempt !== null));
   const hasPausedProjection = workspace && workspace.conversation.pausedCloseout !== undefined
     && model.supportsPausedCloseout?.() && !failurePending && !view.freshTask
     && !busy && !retainedQuestion && !question && !folderAccess && !compactWaitFailure && !nativeOriginAttempt
     && !liveApprovals.length && !asyncAsks.length;
   const pausedCard = workspace && hasPausedProjection ? readPausedCloseout(workspace.conversation.pausedCloseout, workspace.conversation.runId) : null;
-  const canShowLegacyRecovery = Boolean(workspace && !hasPausedProjection && (retainedQuestion || !failurePending && !compactWaitFailure)
+  const canShowLegacyRecovery = Boolean(workspace && !visibleRateLimit && !hasPausedProjection && (retainedQuestion || !failurePending && !compactWaitFailure)
     && workspaceRecoveryPromptVisible(workspace.conversation, view.dismissedRecoveryIdentity));
   const pausedReport = pausedCard ? stageReports.find(report => report.runId === pausedCard.runId && report.attemptId === pausedCard.attemptId) : undefined;
   const handlePausedAction = (action: Exclude<PausedAction, "review">) => {
@@ -843,10 +852,12 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
     ...(question && workspace ? [<div key={question.id}><WorkspaceUserQuestion conversation={workspace.conversation} t={t} lifecycle={lifecycle}
               onDecide={questionDecisions} assumptionDraft={view.draft}
               disabled={Boolean(disconnected) || view.sending || view.pendingUnknown} supported={model.supportsUserQuestions?.() === true}
+              onFollowUp={followUpAllowed(question.id) ? () => typeAnswer(question.id, "follow-up") : undefined}
               onTypeAnswer={() => typeAnswer(question.id, "sync")} onAnswer={(questionId, answer) => void model.answer(questionId, answer)} onPause={questionId => void model.pauseQuestion(questionId)} onRepair={() => { setSettingsPage("connections"); setSettings(true); }} /></div>] : []),
-    ...(lifecycle ? asyncAsks.map(ask => <div key={ask.requestId}><WorkspaceAsyncQuestions asks={[ask]} t={t} lifecycle onTypeAnswer={id => typeAnswer(id, "async")} disabled={Boolean(disconnected)} onAnswer={(id, answer) => void model.answerAsync(id, answer)} /></div>) : []),
+    ...(lifecycle ? asyncAsks.map(ask => <div key={ask.requestId}><WorkspaceAsyncQuestions asks={[ask]} t={t} lifecycle onTypeAnswer={id => typeAnswer(id, "async")}
+      onFollowUp={!busy && followUpAllowed(ask.requestId) ? id => typeAnswer(id, "follow-up") : undefined} disabled={Boolean(disconnected)} onAnswer={(id, answer) => void model.answerAsync(id, answer)} /></div>) : []),
   ]);
-  const rateLimitCard = compactWaitFailure && (providerFailure ? providerFailure.kind === "rate_limited" : waitFailureKind(waitReport) === "runtime_rate_limit");
+  const rateLimitCard = visibleRateLimit?.state === "blocked" || compactWaitFailure && (providerFailure ? providerFailure.kind === "rate_limited" : waitFailureKind(waitReport) === "runtime_rate_limit");
   const visibleQuestion = question ?? (!view.freshTask && workspace && workspaceRecoveryPromptVisible(workspace.conversation, view.dismissedRecoveryIdentity) ? retainedQuestion : null);
   const capsule = {
     mainIdentity: agent?.kind === "main", empty: Boolean(workspace && !workspace.conversation.history.length),
@@ -973,7 +984,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
             {questionSlots}
             {!disconnected && liveTraceSupported ? <AssistantDraft model={model} t={t} follow={followPreview} locale={locale} /> : null}
             <WorkspaceWaiting key={`${scope}:${workspace.conversation.sessionId}`} model={model} t={t} name={agent?.identity.displayName ?? "Hara"} mascot={!agent || agent.kind === "main"} runtime={agent?.runtime.label ?? "Hara"} disabled={Boolean(disconnected) || view.runtimeChanging}
-              onViewLog={openLog} showLiveTrace={theme.appearance.showLiveTrace !== false} onSettings={action => { if (action === "change-connection") openConnectionRecovery(); else openSettingsPage("runtimes"); }} /><div ref={end} />
+              rateLimit={visibleRateLimit} locale={locale} onViewLog={openLog} showLiveTrace={theme.appearance.showLiveTrace !== false} onSettings={action => { if (action === "change-connection") openConnectionRecovery(); else openSettingsPage("runtimes"); }} /><div ref={end} />
           </div>}
       </div>
       {workspace && inChannel ? <LocalChannelComposer showAutonomy={false} key={`${scope}:${channelView.channelId}`} view={channelView} model={channels} typedAnswer={channelTypedAnswer} clearTypedAnswer={() => setChannelReply(null)} colleagues={colleagues} t={t} disconnected={!!disconnected} hasConnection={hasConnection} configure={() => void connect()} /> : null}
@@ -985,9 +996,10 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
           }}>{t("ws.cancel")}</button>
         </div> : null}{!lifecycle ? <WorkspaceAsyncQuestions asks={asyncAsks} t={t}
           onTypeAnswer={asyncAsks.length === 1 ? id => typeAnswer(id, "async") : undefined} disabled={Boolean(disconnected)} onAnswer={(questionId, answer) => void model.answerAsync(questionId, answer)} /> : null}
-        {boundReply ? <div className="hd-local-task-intent"><span role="status">{t(staleReply ? "ws.question.stale" : "ws.interaction.answerMode")}</span>
-          {staleReply || asyncTarget && !question ? <button type="button" className="hs-btn ghost" onClick={() => setTypedReply(null)}>{t("ws.interaction.messageMode")}</button> : null}</div> : null}<div className="hs-field wsd-composer"><textarea id="workspace-composer-input" ref={input} aria-label={t("ws.composer.placeholder", { name: agent?.identity.displayName ?? "Hara" })} value={view.draft}
-        placeholder={!hasConnection ? t("ws.composer.noConnection") : t(question || recoveryAnswerId || asyncTarget ? "ws.question.composerPlaceholder" : "ws.composer.placeholder", { name: agent?.identity.displayName ?? "Hara" })} disabled={!hasConnection || view.runtimeChanging} rows={1}
+        {boundReply ? <div className="hd-local-task-intent"><span role="status">{t(staleReply ? "ws.question.stale" : followUpTarget ? "ws.interaction.followUpMode" : "ws.interaction.answerMode")}</span>
+          {boundReply.delivery === "follow-up" ? <button type="button" className="hs-btn ghost" disabled={view.sending || view.pendingUnknown}
+            onClick={() => { setTypedReply(null); input.current?.focus(); }}>{t("ws.cancel")}</button> : staleReply || asyncTarget && !question ? <button type="button" className="hs-btn ghost" onClick={() => setTypedReply(null)}>{t("ws.interaction.messageMode")}</button> : null}</div> : null}<div className="hs-field wsd-composer"><textarea id="workspace-composer-input" ref={input} aria-label={t("ws.composer.placeholder", { name: agent?.identity.displayName ?? "Hara" })} value={view.draft}
+        placeholder={!hasConnection ? t("ws.composer.noConnection") : t(!followUpTarget && (question || recoveryAnswerId || asyncTarget) ? "ws.question.composerPlaceholder" : "ws.composer.placeholder", { name: agent?.identity.displayName ?? "Hara" })} disabled={!hasConnection || view.runtimeChanging} rows={1}
         onChange={event => model.setDraft(event.target.value)} onKeyDown={event => { if (sendsOnEnter(event.nativeEvent)) { event.preventDefault(); submitComposer(); } }} />
         <WorkspaceComposerTools key={`${scope}:${view.agentId}`} label={r("composerActions")} attachLabel={r("attach")} mentionLabel={r("mention")}
           attachDisabled={!hasConnection || !!disconnected || attaching} mentionDisabled={!hasConnection || view.runtimeChanging}

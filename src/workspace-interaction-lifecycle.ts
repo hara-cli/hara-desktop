@@ -1,4 +1,5 @@
 export const INTERACTION_LIFECYCLE = "workspace.interaction-lifecycle.v1";
+export const QUESTION_WITHDRAWAL_CAPABILITY = "workspace.question-withdrawal.v1";
 
 const identifier = (value: unknown): value is string => typeof value === "string" && /^[\w-]{1,128}$/u.test(value);
 export function interactionInstant(value: unknown): string | undefined {
@@ -9,13 +10,18 @@ export function interactionInstant(value: unknown): string | undefined {
 export function localInteractionTime(value: string, locale?: string): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
 }
+export function localInteractionClock(value: string, locale?: string): string {
+  return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(value));
+}
+
 type PermissionOutcome = "allowed" | "declined" | "expired" | "aborted";
 type QuestionOutcome = "run_ended" | "aborted" | "superseded";
 export type ClosedInteraction = { requestId: string; runId: string; agentId?: string } & (
   { kind: "permission"; requestedAt: string; expiresAt: string; endedAt: string; outcome: PermissionOutcome }
   | { kind: "ask_user_question"; taskId: string; outcome: QuestionOutcome }
+  | { kind: "ask_user_question"; taskId: string; outcome: "withdrawn"; afterMessageId: string; afterMessageAt: string }
 );
-export function closedInteractions(value: unknown, members?: readonly string[]): ClosedInteraction[] {
+export function closedInteractions(value: unknown, members?: readonly string[], allowWithdrawal = false): ClosedInteraction[] {
   if (!Array.isArray(value)) return [];
   const result = new Map<string, ClosedInteraction>();
   for (const item of value.slice(-128)) {
@@ -32,6 +38,12 @@ export function closedInteractions(value: unknown, members?: readonly string[]):
       const { outcome } = item;
       if (outcome === "run_ended" || outcome === "aborted" || outcome === "superseded")
         result.set(base.requestId, { ...base, kind: "ask_user_question", taskId: item.taskId, outcome });
+      if (outcome === "withdrawn" && allowWithdrawal && !members && identifier(item.afterMessageId)
+        && item.afterMessageId !== base.requestId) {
+        const afterMessageAt = interactionInstant(item.afterMessageAt);
+        if (afterMessageAt) result.set(base.requestId, { ...base, kind: "ask_user_question", taskId: item.taskId,
+          outcome, afterMessageId: item.afterMessageId, afterMessageAt });
+      }
     }
   }
   return [...result.values()];

@@ -136,6 +136,11 @@ test("the three locales share one status, one stop, and waiting suppresses quiet
     assert.ok(waiting.includes(t("ws.wait.question")));
     assert.doesNotMatch(waiting, /notes\.md/);
     assert.equal((waiting.match(/wsd-wait-stop/g) || []).length, 1);
+    const rateLimit = parseWorkspaceLiveTrace(frame({ waitingFor: "rate_limit", phase: "waiting" }));
+    const rateLimitStatus = renderToStaticMarkup(createElement(WorkspaceTraceStatus, { ...props, trace: rateLimit }));
+    assert.ok(rateLimitStatus.includes(t("ws.rateLimit.waiting")));
+    assert.doesNotMatch(rateLimitStatus, /notes\.md/);
+    assert.equal((rateLimitStatus.match(/wsd-wait-stop/g) || []).length, 1);
     const pendingFolder = renderToStaticMarkup(createElement(WorkspaceTraceStatus, {
       ...props, trace: parseWorkspaceLiveTrace(frame()), waitingForFolder: true,
     }));

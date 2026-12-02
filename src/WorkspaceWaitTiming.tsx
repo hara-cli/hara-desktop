@@ -1,9 +1,11 @@
+import { localInteractionClock } from "./workspace-interaction-lifecycle";
+import { readRateLimit, type WorkspaceRateLimit } from "./workspace-rate-limit";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { makeT } from "./i18n";
 import { runtimeCooldownRemaining } from "./runtime-failure";
 import { nativeSessionOriginAttempt, runtimeTurnFailure } from "./workspace-resume";
 import type { RuntimeStageReport } from "./runtime-stage-events";
-import type { WorkspaceDevModel } from "./workspace-dev-state";
+import type { WorkspaceDevModel, WorkspaceDevSnapshot } from "./workspace-dev-state";
 import { currentProviderFailure, currentWaitReport, deriveWaitingView, failureActions, timingFor, timingForRun, waitFailureKind, waitSnapshotPending,
   type TimingAction, type WaitConversation } from "./wait-timing";
 import "./wait-timing.css";
@@ -42,7 +44,58 @@ export function compactFailureHandled(c: WaitConversation, report?: RuntimeStage
   return Boolean(!nativeOrigin && (report?.errorKind || providerFailure) && ["error", "blocked", "needs_recovery"].includes(c.state)
     && c.nativeSession?.status !== "recovery_needed" && c.nativeSession?.status !== "new_session_required");
 }
-export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings, onViewLog, showLiveTrace = true, mascot = false }: { model: WorkspaceDevModel; t: T; name: string; runtime: string; disabled: boolean; onSettings(action: TimingAction): void; onViewLog?: (report: RuntimeStageReport) => void; showLiveTrace?: boolean; /** Main Hara only: show the 24px mascot face as the status mark. */ mascot?: boolean }) {
+function WorkspaceRateLimitStatus({ rate, workspace, model, t, locale, disabled, canResume, onConnection, onViewLog }: {
+  rate: WorkspaceRateLimit; workspace: WorkspaceDevSnapshot; model: WorkspaceDevModel; t: T; locale?: string; disabled: boolean; canResume: boolean;
+  onConnection?(): void; onViewLog?(): void;
+}) {
+  const [pausing, setPausing] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  const { state, resetAt, runId } = rate;
+  const deadline = resetAt === null ? null : Date.parse(resetAt);
+  useEffect(() => {
+    if (disabled || deadline === null || state === "missed" || state === "paused") return;
+    // Core owns retries. At the deadline, this timer only requests a fresh snapshot.
+    const timer = setTimeout(() => { setNow(Date.now()); void model.refresh(); },
+      Math.max(0, deadline - Date.now()));
+    return () => clearTimeout(timer);
+  }, [model, deadline, state, runId, disabled]);
+  const time = resetAt === null ? "" : localInteractionClock(resetAt, locale);
+  const due = deadline === null || deadline <= now;
+  const currentRun = () => {
+    const latest = model.getSnapshot();
+    const selected = latest.workspace;
+    if (!selected || selected.workspaceId !== workspace.workspaceId || selected.resourceGeneration !== workspace.resourceGeneration
+      || selected.selectedAgentId !== workspace.selectedAgentId || selected.conversation.sessionId !== workspace.conversation.sessionId
+      || latest.freshTask) return false;
+    const current = readRateLimit(selected.conversation.rateLimit, selected.conversation.runId);
+    return current?.runId === runId && current.state === state && current.resetAt === resetAt;
+  };
+  if (state === "waiting") return <div className="wsd-wait" data-wait-phase="rate-limit">
+    <div className="wsd-wait-line"><span className="wsd-wait-dot" aria-hidden="true" />
+      <span role="status">{due ? t("ws.rateLimit.checking") : t("ws.rateLimit.until", { time })}</span>
+      <button type="button" className="hs-btn sec wsd-wait-stop" disabled={disabled || pausing || workspace.conversation.state !== "running"} onClick={async () => {
+        if (!currentRun()) return;
+        setPausing(true);
+        try { await model.pauseRateLimit(runId); } finally { setPausing(false); }
+      }}>{t("ws.rateLimit.pause")}</button>
+    </div>
+  </div>;
+  const blocked = state === "blocked";
+  return <div className={blocked ? "wsd-wait-failure" : "wsd-wait"} data-rate-limit-state={state}
+    data-pill-target={blocked ? "blocked" : undefined}>
+    <div className={blocked ? "wsd-wait-failure-line" : "wsd-wait-line"}>
+      <p role="status">{state === "blocked" && !due ? t("ws.rateLimit.blockedUntil", { time }) : t(`ws.rateLimit.${state}`, { time })}</p>
+      {canResume ? <button type="button" className="hs-btn sec" disabled={disabled || !due}
+        onClick={() => { if (currentRun() && (deadline === null || deadline <= Date.now())) void model.send(true); }}>
+        {t(state === "blocked" ? "ws.wait.action.retry" : "ws.resume.action")}</button> : null}
+      {onConnection ? <button type="button" className="hs-btn sec" disabled={disabled}
+        onClick={() => { if (currentRun()) onConnection(); }}>{t("ws.wait.action.change-connection")}</button> : null}
+      {onViewLog ? <button type="button" className="hs-btn ghost" onClick={onViewLog}>{t("ws.trace.log")}</button> : null}
+    </div>
+  </div>;
+}
+
+export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings, onViewLog, showLiveTrace = true, mascot = false, rateLimit, locale }: { model: WorkspaceDevModel; t: T; name: string; runtime: string; disabled: boolean; onSettings(action: TimingAction): void; onViewLog?: (report: RuntimeStageReport) => void; showLiveTrace?: boolean; rateLimit?: WorkspaceRateLimit | null; locale?: string; /** Main Hara only: show the 24px mascot face as the status mark. */ mascot?: boolean }) {
   const { view, w, report, derived, folderWaiting, requestPending, nativeOrigin } = useWaiting(model);
   const trace = useWorkspaceLiveTrace(model);
   const [newSession, setNewSession] = useState(false), dialog = useRef<HTMLDialogElement>(null);
@@ -59,6 +112,11 @@ export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings
   const act = (action: TimingAction) => { if (disabled) return; if (action === "stop") { if (canStop) void model.cancel(); }
     else if (action === "verify") void model.verifyPending(); else if (action === "retry") { if (!cooldown) void model.send(true); }
     else if (action === "new-session") setNewSession(true); else onSettings(action); };
+  if (rateLimit) return <WorkspaceRateLimitStatus key={`${rateLimit.runId}:${rateLimit.state}:${rateLimit.resetAt}`} rate={rateLimit}
+    workspace={w} model={model} t={t} locale={locale} disabled={disabled || view.loading}
+    canResume={Boolean(w.connections.defaultConnectionId) && !busy && !requestPending && !view.runtimeBlocked && w.conversation.resumeAdmission?.allowed === true}
+    onConnection={rateLimit.state === "blocked" && !requestPending ? () => onSettings("change-connection") : undefined}
+    onViewLog={report && onViewLog ? () => onViewLog(report) : undefined} />;
   if (showLiveTrace && trace && !disabled && busy && !view.pendingUnknown && trace.phase !== "settled") return <WorkspaceTraceStatus key={trace.report.attemptId}
     trace={trace} t={t} waitingForFolder={folderWaiting} canStop={canStop} stop={() => act("stop")} />;
   const provider = currentProviderFailure(w.conversation, model.supportsProviderOutcome?.() === true, requestPending);

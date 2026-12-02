@@ -1,15 +1,17 @@
 import { useLayoutEffect, useRef, type ReactElement } from "react";
 import { detectLocale, type makeT } from "./i18n";
-import { localInteractionTime, type ClosedInteraction } from "./workspace-interaction-lifecycle";
+import { localInteractionClock, localInteractionTime, type ClosedInteraction } from "./workspace-interaction-lifecycle";
 
 export function WorkspaceClosedInteraction({ row, t, locale, name }: {
   row: ClosedInteraction; t: ReturnType<typeof makeT>; locale?: string; name?: string;
 }) {
-  const message = row.kind === "permission" ? t(`ws.interaction.approval.${row.outcome}`)
+  const messageLocale = locale ?? detectLocale();
+  const withdrawn = row.kind === "ask_user_question" && row.outcome === "withdrawn";
+  const message = withdrawn ? t("ws.interaction.questionWithdrawn", { time: localInteractionClock(row.afterMessageAt, messageLocale) }) : row.kind === "permission" ? t(`ws.interaction.approval.${row.outcome}`)
     : t(row.outcome === "superseded" ? "ws.interaction.questionSuperseded" : "ws.interaction.questionEnded");
   return <p className="wsd-interaction-closed" role="status" data-interaction-closed={row.outcome}>
     {name ? <><bdi>{name}</bdi> · </> : null}{message}
-    {row.kind === "permission" ? <> · <time dateTime={row.endedAt}>{localInteractionTime(row.endedAt, locale ?? detectLocale())}</time></> : null}
+    {row.kind === "permission" ? <> · <time dateTime={row.endedAt}>{localInteractionTime(row.endedAt, messageLocale)}</time></> : null}
   </p>;
 }
 

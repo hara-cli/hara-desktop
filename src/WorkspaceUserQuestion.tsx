@@ -130,9 +130,9 @@ function QuestionContext({ details, question, t }: { details: ReturnType<typeof 
 /** A question is scoped server state. No default, timeout answer, retry timer or browser storage.
  * The card sits in the message stream and offers only choices; free text goes through the one chat
  * composer below, which answers this question while it is pending. */
-export function WorkspaceUserQuestion({ conversation, t, disabled, supported, onAnswer, onRepair, onPause, onTypeAnswer, onDecide, assumptionDraft, lifecycle = false }: {
+export function WorkspaceUserQuestion({ conversation, t, disabled, supported, onAnswer, onRepair, onPause, onTypeAnswer, onFollowUp, onDecide, assumptionDraft, lifecycle = false }: {
   conversation: WorkspaceQuestionConversation; t: Translate; disabled: boolean; supported: boolean;
-  onAnswer(questionId: string, answer: string): void; onRepair(): void; onPause?(questionId: string): void; onTypeAnswer?(): void;
+  onAnswer(questionId: string, answer: string): void; onRepair(): void; onPause?(questionId: string): void; onTypeAnswer?(): void; onFollowUp?(): void;
   onDecide?(questionId: string, decision: WorkspaceQuestionDecision): void; assumptionDraft?: string; lifecycle?: boolean;
 }) {
   const question = conversation.pendingQuestion; if (!question) return null;
@@ -164,7 +164,9 @@ export function WorkspaceUserQuestion({ conversation, t, disabled, supported, on
         onClick={() => onDecide(question.id, { kind: "continue_with_assumption", assumption })}>{t("ws.question.assume")}</button>
       <small>{t("ws.question.assumeHint")}</small>
     </div> : null}
-    <footer className="wsd-ask-foot"><small>{t(hasChoices ? "ws.question.composerHint" : "ws.question.freeTextHint")} {t("ws.question.saved")} {t("ws.question.noDefault")}</small>{onPause ? <button type="button" className="hs-btn sec" data-question-action="pause" disabled={disabled || !supported || finishing} onClick={() => onPause(question.id)}>{t("ws.question.pause")}</button> : null}</footer>
+    <footer className="wsd-ask-foot"><small>{t(hasChoices ? "ws.question.composerHint" : "ws.question.freeTextHint")} {t("ws.question.saved")} {t("ws.question.noDefault")}</small>{onPause ? <button type="button" className="hs-btn sec" data-question-action="pause" disabled={disabled || !supported || finishing} onClick={() => onPause(question.id)}>{t("ws.question.pause")}</button> : null}
+      {onFollowUp ? <button type="button" className="hs-btn ghost" data-question-action="follow-up" disabled={blocked} onClick={onFollowUp}>{t("ws.interaction.followUp")}</button> : null}
+    </footer>
   </section>;
 }
 
@@ -172,13 +174,13 @@ export function WorkspaceUserQuestion({ conversation, t, disabled, supported, on
  * and never replace or lock it; cards offer only choices. With exactly one open ask the composer
  * answers it, so free text never needs a second input. No default answer; an unanswered card closes
  * when the run ends. */
-export function WorkspaceAsyncQuestions({ asks, t, disabled, onAnswer, onTypeAnswer, lifecycle = false }: {
-  asks: WorkspaceDevAsyncAsk[]; t: Translate; disabled: boolean; onAnswer(questionId: string, answer: string): void; onTypeAnswer?(questionId: string): void; lifecycle?: boolean;
+export function WorkspaceAsyncQuestions({ asks, t, disabled, onAnswer, onTypeAnswer, onFollowUp, lifecycle = false }: {
+  asks: WorkspaceDevAsyncAsk[]; t: Translate; disabled: boolean; onAnswer(questionId: string, answer: string): void; onTypeAnswer?(questionId: string): void; onFollowUp?(questionId: string): void; lifecycle?: boolean;
 }) {
   if (!asks.length) return null;
-  return <div className="wsd-ask-async-list" data-composer="async-questions">{asks.map(ask => <WorkspaceAsyncQuestion key={ask.requestId} ask={ask} t={t} disabled={disabled} onAnswer={onAnswer} onTypeAnswer={onTypeAnswer ? () => onTypeAnswer(ask.requestId) : undefined} viaComposer={Boolean(onTypeAnswer)} lifecycle={lifecycle} />)}</div>;
+  return <div className="wsd-ask-async-list" data-composer="async-questions">{asks.map(ask => <WorkspaceAsyncQuestion key={ask.requestId} ask={ask} t={t} disabled={disabled} onAnswer={onAnswer} onTypeAnswer={onTypeAnswer ? () => onTypeAnswer(ask.requestId) : undefined} onFollowUp={onFollowUp ? () => onFollowUp(ask.requestId) : undefined} viaComposer={Boolean(onTypeAnswer)} lifecycle={lifecycle} />)}</div>;
 }
-function WorkspaceAsyncQuestion({ ask, t, disabled, onAnswer, onTypeAnswer, viaComposer, lifecycle }: { ask: WorkspaceDevAsyncAsk; t: Translate; disabled: boolean; onAnswer(questionId: string, answer: string): void; onTypeAnswer?(): void; viaComposer: boolean; lifecycle: boolean }) {
+function WorkspaceAsyncQuestion({ ask, t, disabled, onAnswer, onTypeAnswer, onFollowUp, viaComposer, lifecycle }: { ask: WorkspaceDevAsyncAsk; t: Translate; disabled: boolean; onAnswer(questionId: string, answer: string): void; onTypeAnswer?(): void; onFollowUp?(): void; viaComposer: boolean; lifecycle: boolean }) {
   const item = ask.questions[0]; if (!item) return null;
   const titleId = `async-question-${ask.requestId}`;
   return <section className="wsd-ask is-async" aria-labelledby={titleId} data-delivery="async">
@@ -188,6 +190,8 @@ function WorkspaceAsyncQuestion({ ask, t, disabled, onAnswer, onTypeAnswer, viaC
     {answerChoices(item.options).length ? <WorkspaceQuestionOptions id={ask.requestId} options={item.options} optionDetails={lifecycle ? item.optionDetails : undefined}
       reason={ask.metadata.reason} t={t} disabled={disabled} onAnswer={onAnswer} onTypeAnswer={onTypeAnswer} />
       : onTypeAnswer ? <button className="hs-btn sec" type="button" data-question-action="type" disabled={disabled} onClick={onTypeAnswer}>{t("ws.interaction.typeAnswer")}</button> : null}
-    <footer className="wsd-ask-foot"><small>{viaComposer ? `${t(answerChoices(item.options).length ? "ws.question.async.composerHint" : "ws.question.freeTextHint")} ` : ""}{t("ws.question.async.note")}</small></footer>
+    <footer className="wsd-ask-foot"><small>{viaComposer ? `${t(answerChoices(item.options).length ? "ws.question.async.composerHint" : "ws.question.freeTextHint")} ` : ""}{t("ws.question.async.note")}</small>
+      {onFollowUp ? <button type="button" className="hs-btn ghost" data-question-action="follow-up" disabled={disabled} onClick={onFollowUp}>{t("ws.interaction.followUp")}</button> : null}
+    </footer>
   </section>;
 }

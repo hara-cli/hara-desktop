@@ -1,5 +1,6 @@
 import { PAUSED_CLOSEOUT_CAPABILITY } from "./workspace-paused-closeout.ts";
-import { approvalExpired, closedInteractions, INTERACTION_LIFECYCLE } from "./workspace-interaction-lifecycle.ts";
+import { RATE_LIMIT_WAIT_CAPABILITY, readRateLimit } from "./workspace-rate-limit.ts";
+import { approvalExpired, closedInteractions, INTERACTION_LIFECYCLE, QUESTION_WITHDRAWAL_CAPABILITY } from "./workspace-interaction-lifecycle.ts";
 import { workspaceQuestionDetails, type WorkspaceQuestionDecision } from "./workspace-question-details.ts";
 import { DEFAULT_RUNTIME_PLATFORM, type WorkspaceRuntimePlatform } from "./runtime-platform.ts";
 import { CONNECTION_PROBE_CAPABILITY, connectionProbeScope, connectionProbeKey, readConnectionProbe,
@@ -67,13 +68,23 @@ export interface WorkspaceDevQuestion { id: string; reason: "lookup_missing" | "
 /** Core unified interaction (workspace.interaction.v2). pendingQuestion remains the sync legacy shape. */
 export type WorkspaceDevInteraction =
   | { requestId: string; kind: "ask_user_question"; delivery: "sync" | "async"; questions: { question: string; header?: string; options: string[]; optionDetails?: unknown }[];
-    metadata: Pick<WorkspaceDevQuestion, "reason" | "intent" | "taskId" | "runId" | "failures" | "choices" | "headingTarget" | "why" | "missing" | "checked" | "canContinueWithAssumption"> }
+    metadata: Pick<WorkspaceDevQuestion, "reason" | "intent" | "taskId" | "runId" | "failures" | "choices" | "headingTarget" | "why" | "missing" | "checked" | "canContinueWithAssumption"> & { canFollowUp?: true } }
   | { requestId: string; kind: "permission"; delivery: "sync"; action: string; summary: string; requestedAt?: string; expiresAt?: string; metadata: { runId: string } }
   | { requestId: string; kind: "plan_review"; delivery: "sync"; plan: string; metadata: { taskId: string; runId: string } };
 export type WorkspaceDevAsyncAsk = Extract<WorkspaceDevInteraction, { kind: "ask_user_question" }>;
 /** Non-blocking asks only. They never replace or lock the composer; an older Core simply sends none. */
 export function workspaceAsyncAsks(conversation: { pendingInteractions?: WorkspaceDevInteraction[] } | null | undefined): WorkspaceDevAsyncAsk[] {
   return (conversation?.pendingInteractions ?? []).filter((row): row is WorkspaceDevAsyncAsk => row.kind === "ask_user_question" && row.delivery === "async");
+}
+export function canFollowUpQuestion(conversation: WorkspaceDevSnapshot["conversation"], questionId: string): boolean {
+  const pending = conversation.pendingQuestion;
+  return Boolean(conversation.runId
+    && (!pending || pending.reason === "explicit" || pending.reason === "lookup_ambiguous")
+    && conversation.pendingInteractions?.some(row => row.kind === "ask_user_question" && row.requestId === questionId
+      && row.metadata.runId === conversation.runId && row.metadata.canFollowUp === true
+      && (row.metadata.reason === "explicit" || row.metadata.reason === "lookup_ambiguous")
+      && (row.delivery === "async" || row.delivery === "sync" && pending?.id === row.requestId && pending.runId === row.metadata.runId))
+    && !closedInteractions(conversation.closedInteractions, undefined, true).some(row => row.requestId === questionId));
 }
 export interface WorkspaceRecoveryQuestion {
   id: string;
@@ -108,6 +119,7 @@ export interface WorkspaceDevSnapshot { workspaceId: string; resourceGeneration:
     nativeSessionFailure?: unknown;
     providerOutcome?: unknown;
     pausedCloseout?: unknown;
+    rateLimit?: unknown;
     connectionRecovery?: unknown;
     providerRequestRejection?: unknown;
     runtimeStages?: RuntimeStageReport[];
@@ -119,7 +131,7 @@ export interface WorkspaceDevSnapshot { workspaceId: string; resourceGeneration:
     nativeSession?: { runtimeId: "codex" | "pi" | "claude"; revision: number; status: "empty" | "ready" | "recovery_needed" | "new_session_required";
       contextTokens: number | null; contextLimit: number | null; lastAttempt: { input: number; output: number; cachedInput: number }; lastResetRequestId: string | null };
     resumeAdmission?: { allowed: boolean; reason: string | null } } }
-interface PendingMessage { method: "workspace.session.send" | "workspace.session.resume" | "workspace.session.answer" | "workspace.session.decide" | "workspace.session.resumeWithConnection"; payload: Record<string, unknown>;
+interface PendingMessage { method: "workspace.session.send" | "workspace.session.resume" | "workspace.session.answer" | "workspace.session.decide" | "workspace.session.resumeWithConnection" | "workspace.session.follow-up-question"; payload: Record<string, unknown>;
   message: string; state: "sending" | "unknown"; expectedRunId?: string; fromDraft?: boolean; replacedRecoveryIdentity?: string | null }
 export type WorkspaceSessionRestart = "keep" | "fresh";
 export type RuntimeLoginSource = "host" | "isolated";
@@ -263,6 +275,7 @@ export class WorkspaceDevModel {
   private readonly probingConnections = new Set<string>();
   private readonly nativeResets = new Map<string, { requestId: string; state: "sending" | "unknown" }>();
   private readonly questionPauses = new Set<string>();
+  private readonly rateLimitPauses = new Set<string>();
   private readonly asyncAnswers = new Set<string>();
   private readonly approvalDecisions = new Set<string>();
   private readonly mcpReviewRecords = new Map<string, { workspaceId: string; generation: string; epoch: number }>();
@@ -1139,6 +1152,29 @@ export class WorkspaceDevModel {
     } catch (error) { if (epoch === this.epoch) this.update({ ...workspaceErrorState(error) }); }
   }
   supportsInteractionLifecycle(): boolean { return this.rpc.supportsCapability?.(INTERACTION_LIFECYCLE) === true; }
+  supportsRateLimitWait(): boolean { return this.rpc.supportsCapability?.(RATE_LIMIT_WAIT_CAPABILITY) === true; }
+  supportsQuestionWithdrawal(): boolean { return this.rpc.supportsCapability?.(QUESTION_WITHDRAWAL_CAPABILITY) === true; }
+  async pauseRateLimit(runId: string): Promise<void> {
+    const w = this.view.workspace;
+    if (!w || !this.supportsRateLimitWait() || w.conversation.state !== "running"
+      || w.conversation.runId !== runId || readRateLimit(w.conversation.rateLimit, runId)?.state !== "waiting") return;
+    const key = this.key();
+    if (this.rateLimitPauses.has(key)) return;
+    const epoch = this.epoch;
+    this.rateLimitPauses.add(key);
+    try {
+      await this.rpc.request("workspace.session.pause-rate-limit", { workspaceId: w.workspaceId,
+        expectedGeneration: w.resourceGeneration, agentId: w.selectedAgentId, runId });
+    } catch {
+      // The wait may have ended while the request was in flight. Read back current state once.
+    } finally {
+      try { if (this.epoch === epoch) await this.refresh(); }
+      finally { this.rateLimitPauses.delete(key); }
+    }
+  }
+  followUpQuestionFromDraft(questionId: string): Promise<void> {
+    return this.sendSession(false, undefined, undefined, questionId);
+  }
   supportsUserQuestions(): boolean { return this.rpc.supportsCapability?.("workspace.user-interaction.v1") === true; }
   async pauseQuestion(questionId: string): Promise<void> {
     const w = this.view.workspace;
@@ -1276,7 +1312,7 @@ export class WorkspaceDevModel {
     return this.sendSession(resume, answer);
   }
 
-  private async sendSession(resume: boolean, answer?: { questionId: string; message: string; fromDraft?: boolean }, decision?: WorkspaceQuestionDecision): Promise<void> {
+  private async sendSession(resume: boolean, answer?: { questionId: string; message: string; fromDraft?: boolean }, decision?: WorkspaceQuestionDecision, followUpQuestionId?: string): Promise<void> {
     const workspace = this.view.workspace, key = this.key();
     if (!workspace || !key || this.runtimeChanges.has(key) || this.nativeResets.has(key) || this.view.sending || ["running", "draining"].includes(workspace.conversation.state)) return;
     const retained = this.pending.get(key);
@@ -1288,13 +1324,17 @@ export class WorkspaceDevModel {
     const fresh = !resume && !answer && this.supportsChatRecovery()
       && this.freshTaskScopes.get(key) === workspace.conversation.sessionId;
     const question = workspace.conversation.pendingQuestion ?? (answer && recovery?.reason === "tool_problem" ? recovery : null);
-    if (answer && this.supportsInteractionLifecycle() && closedInteractions(workspace.conversation.closedInteractions)
+    if (answer && (this.supportsInteractionLifecycle() || this.supportsQuestionWithdrawal())
+      && closedInteractions(workspace.conversation.closedInteractions, undefined, this.supportsQuestionWithdrawal())
       .some(row => row.requestId === answer.questionId)) { this.update({ error: "ws.question.stale" }); return; }
-    if (!fresh && question && (!answer || answer.questionId !== question.id)) { this.update({ error: "ws.question.answerRequired" }); return; }
+    if (followUpQuestionId && (fresh || !this.supportsQuestionWithdrawal() || !canFollowUpQuestion(workspace.conversation, followUpQuestionId))) {
+      this.update({ error: "ws.question.stale" }); return;
+    }
+    if (!followUpQuestionId && !fresh && question && (!answer || answer.questionId !== question.id)) { this.update({ error: "ws.question.answerRequired" }); return; }
     if (answer && (!question || !this.supportsUserQuestions())) { this.update({ error: "ws.question.unsupported" }); return; }
     const message = answer ? answer.message.trim() : resume ? "/continue" : this.view.draft.trim(); if (!message) return;
-    if (answer && message === "/continue") { this.update({ error: "ws.question.answerRequired" }); return; }
-    resume ||= (!fresh && message === "/continue") || Boolean(answer);
+    if ((answer || followUpQuestionId) && message === "/continue") { this.update({ error: "ws.question.answerRequired" }); return; }
+    resume ||= (!fresh && !followUpQuestionId && message === "/continue") || Boolean(answer);
     if (resume && !answer && recovery && (recovery.canContinue === false || workspaceQuestionDetails(recovery).outcomeUnknown)) {
       this.update({ error: "ws.question.answerRequired" }); return;
     }
@@ -1305,15 +1345,16 @@ export class WorkspaceDevModel {
       this.update({ error: "ws.notice.resumeBudget" }); return;
     }
     const pending: PendingMessage = {
-      method: decision ? "workspace.session.decide" : answer ? "workspace.session.answer" : resume ? "workspace.session.resume" : "workspace.session.send", message, state: "sending",
-      ...(answer?.fromDraft ? { fromDraft: true } : {}),
+      method: followUpQuestionId ? "workspace.session.follow-up-question" : decision ? "workspace.session.decide" : answer ? "workspace.session.answer" : resume ? "workspace.session.resume" : "workspace.session.send", message, state: "sending",
+      ...(answer?.fromDraft || followUpQuestionId ? { fromDraft: true } : {}),
+      ...(followUpQuestionId && workspace.conversation.runId ? { expectedRunId: workspace.conversation.runId } : {}),
       ...(fresh ? { replacedRecoveryIdentity: workspaceRecoveryIdentity(workspace.conversation) } : {}),
       payload: { workspaceId: workspace.workspaceId, expectedGeneration: workspace.resourceGeneration,
         agentId: workspace.selectedAgentId, requestId: this.nonce(), ...(decision ? { decision } : { message }),
-        ...(answer ? { questionId: answer.questionId } : { source: "ui" }),
+        ...(followUpQuestionId ? { questionId: followUpQuestionId } : answer ? { questionId: answer.questionId } : { source: "ui" }),
         ...(fresh ? { startFresh: true } : {}) } };
     // A normal send archives the old task in Core; suppress its resume card so clear/new work is not forced back.
-    if (!resume && !answer && !fresh) {
+    if (!resume && !answer && !fresh && !followUpQuestionId) {
       const identity = workspaceRecoveryIdentity(workspace.conversation);
       if (identity) { this.dismissedRecovery.set(key, identity); }
     }
@@ -1327,7 +1368,7 @@ export class WorkspaceDevModel {
       this.liveTraceOwner = { key, epoch: this.epoch, requestId };
       this.setLiveTrace(null);
     }
-    if (!resume && !answer && !fresh) this.update({ dismissedRecoveryIdentity: workspaceRecoveryIdentity(workspace.conversation) ?? this.view.dismissedRecoveryIdentity });
+    if (!resume && !answer && !fresh && !followUpQuestionId) this.update({ dismissedRecoveryIdentity: workspaceRecoveryIdentity(workspace.conversation) ?? this.view.dismissedRecoveryIdentity });
     await this.dispatchMessage(key, pending, timingScope, requestId);
   }
 
@@ -1411,7 +1452,7 @@ export class WorkspaceDevModel {
       if (receipt.workspaceId !== workspaceId || receipt.agentId !== agentId || receipt.resourceGeneration !== expectedGeneration || receipt.requestId !== requestId
         || !["accepted", "rejected", "unknown"].includes(receipt.state)
         || (receipt.state === "accepted" && (!receipt.runId || pending.expectedRunId
-          && (receipt.runId !== pending.expectedRunId || receipt.reason !== "connection_switched")))) throw new WorkspaceViewError("ws.notice.invalidReceipt");
+          && (receipt.runId !== pending.expectedRunId || receipt.reason !== (pending.method === "workspace.session.follow-up-question" ? "question_follow_up" : "connection_switched"))))) throw new WorkspaceViewError("ws.notice.invalidReceipt");
       if (receipt.state === "unknown") {
         if (this.key() === key) this.update({ syncNotice: "ws.notice.receiptPending" }); return;
       }

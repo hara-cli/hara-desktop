@@ -1,3 +1,4 @@
+import { interactionInstant } from "./workspace-interaction-lifecycle.ts";
 import { parseMessageTimingReport, type MessageTimingReport } from "./message-timing.ts";
 /** Closed metadata projection. Native output and conversation content never enter this view. */
 export const RUNTIME_STAGE_KINDS = ["queued", "retry", "spawn", "cold_start", "first_token", "first_output", "model_roundtrip", "tool_call", "complete"] as const;
@@ -11,6 +12,7 @@ export interface RuntimeStageEvent {
   seq: number; kind: RuntimeStageKind; phase: "start" | "end" | "mark"; offsetMs: number; durationMs: number | null;
   call: number | null; toolName: string | null; targetLabel?: string; outcome: "completed" | "error" | "cancelled" | null;
   source: "host" | "provider_stream" | "native_event"; errorKind: RuntimeStageFailure | null;
+  resetAt?: string | null; waitedOnce?: boolean;
 }
 export interface RuntimeStageReport {
   provenance?: { startedAt: string; coreInstanceId: string };
@@ -43,13 +45,18 @@ export function isSafeRuntimeTargetLabel(value: unknown): value is string {
     && !/^[a-f0-9]{24,}(?:\.[a-z0-9]+)?$/iu.test(value);
 }
 function parseEvent(value: unknown): RuntimeStageEvent | null {
-  if (!record(value) || !exact(value, ["seq", "kind", "phase", "offsetMs", "durationMs", "call", "toolName", "outcome", "source", "errorKind", ...(Object.prototype.hasOwnProperty.call(value, "targetLabel") ? ["targetLabel"] : [])])
+  if (!record(value)) return null;
+  const rateLimit = Object.hasOwn(value, "resetAt") || Object.hasOwn(value, "waitedOnce");
+  if (!exact(value, ["seq", "kind", "phase", "offsetMs", "durationMs", "call", "toolName", "outcome", "source", "errorKind", ...(Object.hasOwn(value, "targetLabel") ? ["targetLabel"] : []), ...(rateLimit ? ["resetAt", "waitedOnce"] : [])])
     || !integer(value.seq, 1_000_000, 1) || !member(value.kind, RUNTIME_STAGE_KINDS) || !member(value.phase, ["start", "end", "mark"])
     || !integer(value.offsetMs, 86_400_000) || !duration(value.durationMs) || !(value.call === null || integer(value.call, 1_000_000, 1))
     || !(value.toolName === null || typeof value.toolName === "string" && value.toolName === value.toolName.trim() && /^[a-z][a-z0-9_]{0,63}$/.test(value.toolName))
     || !(value.outcome === null || member(value.outcome, ["completed", "error", "cancelled"]))
     || !member(value.source, ["host", "provider_stream", "native_event"]) || !failure(value.errorKind)) return null;
   if (Object.prototype.hasOwnProperty.call(value, "targetLabel") && (value.kind !== "tool_call" || !isSafeRuntimeTargetLabel(value.targetLabel))) return null;
+  const resetAt = value.resetAt === null ? null : interactionInstant(value.resetAt);
+  if (rateLimit && (value.kind !== "retry" || value.errorKind !== "runtime_rate_limit"
+    || resetAt === undefined || typeof value.waitedOnce !== "boolean")) return null;
   if (value.kind === "queued" && (value.call !== null || value.toolName !== null || value.source !== "host")) return null;
   if (value.durationMs !== null && value.durationMs > value.offsetMs) return null;
   if (["queued", "spawn", "cold_start", "model_roundtrip", "tool_call"].includes(value.kind)) {
@@ -66,7 +73,8 @@ function parseEvent(value: unknown): RuntimeStageEvent | null {
       || value.kind === "first_token" && value.source === "host") return null;
   }
   return { seq: value.seq, kind: value.kind, phase: value.phase, offsetMs: value.offsetMs, durationMs: value.durationMs,
-    call: value.call, toolName: value.toolName, ...(typeof value.targetLabel === "string" ? { targetLabel: value.targetLabel } : {}), outcome: value.outcome, source: value.source, errorKind: value.errorKind };
+    call: value.call, toolName: value.toolName, ...(typeof value.targetLabel === "string" ? { targetLabel: value.targetLabel } : {}), outcome: value.outcome, source: value.source, errorKind: value.errorKind,
+    ...(rateLimit && typeof value.waitedOnce === "boolean" ? { resetAt, waitedOnce: value.waitedOnce } : {}) };
 }
 function validProvenance(value: unknown): value is NonNullable<RuntimeStageReport["provenance"]> {
   return record(value) && exact(value, ["startedAt", "coreInstanceId"]) && typeof value.startedAt === "string"

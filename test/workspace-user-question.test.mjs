@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { WorkspaceDevModel, workspaceAsyncAsks } from "../src/workspace-dev-state.ts";
+import { WorkspaceDevModel, canFollowUpQuestion, workspaceAsyncAsks } from "../src/workspace-dev-state.ts";
 import { WorkspaceRpcWaitError } from "../src/workspace-dev-errors.ts";
 import { workspaceConversationReplying } from "../src/workspace-resume.ts";
-import { closedInteractions } from "../src/workspace-interaction-lifecycle.ts";
+import { QUESTION_WITHDRAWAL_CAPABILITY, closedInteractions, localInteractionClock } from "../src/workspace-interaction-lifecycle.ts";
 import { questionOptionRows, workspaceQuestionDetails } from "../src/workspace-question-details.ts";
 import { makeT } from "../src/i18n.ts";
 const require = createRequire(import.meta.url);
@@ -419,4 +419,107 @@ test("restored async questions without choices still expose the shared composer 
     onTypeAnswer() {}, onAnswer() { assert.fail("opening a question cannot answer it"); } }));
   assert.match(html, /data-question-action="type">Type an answer/);
   assert.doesNotMatch(html, /radiogroup|<textarea/);
+});
+
+const ordinary = { ...q, reason: "explicit" };
+const eligible = { kind: "ask_user_question", delivery: "sync", requestId: ordinary.id,
+  metadata: { reason: ordinary.reason, runId: ordinary.runId, taskId: ordinary.taskId, canFollowUp: true } };
+const withdrawn = { kind: "ask_user_question", outcome: "withdrawn", requestId: ordinary.id,
+  runId: ordinary.runId, taskId: ordinary.taskId, afterMessageId: "follow-up-1", afterMessageAt: "2026-12-02T07:06:00.000Z" };
+
+function followUpFixture(options = {}) {
+  const f = fixture({ interactionLifecycle: true });
+  const request = f.rpc.request;
+  const capability = f.rpc.supportsCapability;
+  let pendingQuestion = ordinary, pendingInteractions = [eligible], terminal = [];
+  f.rpc.supportsCapability = name => name === QUESTION_WITHDRAWAL_CAPABILITY ? !options.oldCore : capability(name);
+  f.rpc.request = async (method, params) => {
+    if (method === "workspace.session.follow-up-question") {
+      f.calls.push({ method, params });
+      if (options.unknown) throw new WorkspaceRpcWaitError();
+      return { runId: ordinary.runId, duplicate: false };
+    }
+    if (method === "workspace.session.receipt" && options.unknown) {
+      f.calls.push({ method, params });
+      return { ...params, resourceGeneration: params.expectedGeneration, state: "accepted", runId: ordinary.runId,
+        reason: options.receiptReason ?? "question_follow_up" };
+    }
+    const result = await request(method, params);
+    if (result?.conversation && params.workspaceId === "A") {
+      Object.assign(result.conversation, { pendingQuestion, pendingInteractions, closedInteractions: terminal });
+    }
+    return result;
+  };
+  return { ...f, change(question, rows, closed = []) { pendingQuestion = question; pendingInteractions = rows; terminal = closed; } };
+}
+
+test("explicit follow-up is one same-run RPC with a new message nonce; ordinary answer stays on answer RPC", async () => {
+  const f = followUpFixture();
+  await f.ready();
+  f.model.setDraft("I already provided this information");
+  await f.model.followUpQuestionFromDraft(ordinary.id);
+  const writes = f.calls.filter(row => row.method.startsWith("workspace.session."));
+  assert.deepEqual(writes, [{ method: "workspace.session.follow-up-question", params: {
+    workspaceId: "A", expectedGeneration: "gen-A", agentId: "main", questionId: ordinary.id, requestId: "nonce-1",
+    message: "I already provided this information",
+  } }]);
+  assert.equal(f.model.getSnapshot().draft, "");
+  assert.equal(f.model.getSnapshot().workspace.conversation.pendingQuestion.id, ordinary.id, "ACK does not locally withdraw");
+  f.model.setDraft("An ordinary answer");
+  await f.model.answerDraft(ordinary.id);
+  assert.deepEqual(f.calls.filter(row => row.method === "workspace.session.answer").map(row => row.params.questionId), [ordinary.id]);
+});
+
+test("follow-up is never replayed when ACK is unknown; only the same-run follow-up receipt settles it", async () => {
+  for (const receiptReason of ["question_follow_up", "connection_switched"]) {
+    const f = followUpFixture({ unknown: true, receiptReason });
+    await f.ready();
+    f.model.setDraft("Keep one durable message");
+    await f.model.followUpQuestionFromDraft(ordinary.id);
+    if (receiptReason !== "question_follow_up") await f.model.followUpQuestionFromDraft(ordinary.id);
+    assert.equal(f.calls.filter(row => row.method === "workspace.session.follow-up-question").length, 1);
+    const receipt = f.calls.find(row => row.method === "workspace.session.receipt");
+    assert.equal(receipt.params.requestId, "nonce-1");
+    assert.equal(f.model.getSnapshot().pendingUnknown, receiptReason !== "question_follow_up");
+    assert.equal(f.model.getSnapshot().draft, receiptReason === "question_follow_up" ? "" : "Keep one durable message");
+  }
+});
+
+test("follow-up rejects old capability, closed/stale scope, a different run and non-ordinary asks", async () => {
+  for (const variant of [
+    { options: { oldCore: true } }, { questionId: "different-question" },
+    { rows: [{ ...eligible, metadata: { ...eligible.metadata, runId: "different-run" } }] },
+    { rows: [{ ...eligible, metadata: { ...eligible.metadata, canFollowUp: "true" } }] },
+    { question: { ...ordinary, reason: "budget_warning" }, rows: [{ ...eligible, metadata: { ...eligible.metadata, reason: "budget_warning" } }] },
+    { question: { ...ordinary, reason: "tool_problem" } }, { closed: [withdrawn] },
+  ]) {
+    const f = followUpFixture(variant.options);
+    f.change(variant.question ?? ordinary, variant.rows ?? [eligible], variant.closed);
+    await f.ready();
+    f.model.setDraft("Retain the draft");
+    await f.model.followUpQuestionFromDraft(variant.questionId ?? ordinary.id);
+    assert.equal(f.calls.some(row => row.method.startsWith("workspace.session.")), false);
+    assert.equal(f.model.getSnapshot().draft, "Retain the draft");
+  }
+});
+
+test("withdrawn receipt replaces the question with one localized read-only line, only in private chat", () => {
+  assert.deepEqual(closedInteractions([withdrawn]), []);
+  assert.deepEqual(closedInteractions([{ ...withdrawn, agentId: "main" }], ["main"], true), []);
+  assert.deepEqual(closedInteractions([
+    { ...withdrawn, afterMessageId: ordinary.id }, { ...withdrawn, afterMessageAt: "2026-02-30T07:06:00.000Z" },
+    { ...withdrawn, kind: "permission" },
+  ], undefined, true), []);
+  const [row] = closedInteractions([withdrawn], undefined, true);
+  assert.equal(row.requestId, ordinary.id);
+  const value = { ...conversation, ...ordinary, runId: ordinary.runId, pendingQuestion: ordinary, pendingInteractions: [eligible] };
+  assert.equal(canFollowUpQuestion(value, ordinary.id), true);
+  assert.equal(canFollowUpQuestion({ ...value, closedInteractions: [withdrawn] }, ordinary.id), false);
+  for (const locale of ["en", "zh-Hans", "zh-Hant"]) {
+    const t = makeT(locale);
+    const html = render(h(WorkspaceClosedInteraction, { row, t, locale }));
+    assert.ok(html.includes(t("ws.interaction.questionWithdrawn", { time: localInteractionClock(withdrawn.afterMessageAt, locale) })));
+    assert.equal((html.match(/<p\b/g) ?? []).length, 1);
+    assert.doesNotMatch(html, /<button|follow-up-1/);
+  }
 });

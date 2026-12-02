@@ -28,6 +28,7 @@ export function WorkspaceTraceResult({ report, t, onViewLog }: {
 }
 
 function statusLabel(trace: WorkspaceLiveTrace, t: T): string {
+  if (trace.waitingFor === "rate_limit") return t("ws.rateLimit.waiting");
   if (trace.waitingFor) return t(trace.waitingFor === "question" ? "ws.wait.question" : "ws.wait.approval");
   if (trace.phase === "settled") return t(trace.report.state === "error" ? "ws.trace.error" : trace.report.state === "cancelled"
     ? "ws.trace.cancelled" : trace.report.state === "incomplete" ? "ws.trace.incomplete" : "ws.wait.finalizing");
