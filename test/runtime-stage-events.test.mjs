@@ -283,7 +283,8 @@ test("old and new attempt provenance remain separate and legacy records never in
 test("collapsed failure details display known provenance in local time and keep the original instant for diagnostics", () => {
   const t = makeT("en");
   const provenance = { startedAt: "2026-12-01T16:57:58.000Z", coreInstanceId: uuid(20) };
-  const stage = report({ state: "error", durationMs: 148, errorKind: "runtime_failed", provenance, events: [] });
+  const stage = report({ state: "error", durationMs: 148, errorKind: "runtime_failed", provenance,
+    events: [event({ kind: "complete", phase: "mark", call: null, offsetMs: 148, durationMs: 148, outcome: "error", errorKind: "runtime_failed" })] });
   const render = report => renderToStaticMarkup(React.createElement(module.exports.WorkspaceRuntimeStages,
     { report, t, technicalDetails: true, forceVisible: true }));
   const html = render(stage);
