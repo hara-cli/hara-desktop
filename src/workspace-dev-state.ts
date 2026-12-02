@@ -531,22 +531,21 @@ export class WorkspaceDevModel {
       if (!forProbe || epoch !== this.epoch || this.view.error) return { probeScope: null };
       const savedId = connectionId ?? receipt?.connectionId;
       if (typeof savedId !== "string" || !savedId) return { probeScope: null };
+      const scope = connectionProbeScope(this.view.workspace, savedId);
+      const savedRow = this.view.workspace?.connections.connections.find(row => row.id === savedId);
+      if (!scope || !savedRow || savedRow.provider !== input.provider || savedRow.baseURL !== input.baseURL
+        || savedRow.label !== input.label || savedRow.defaultModel !== input.defaultModel) return { probeScope: null };
       const previous = workspace.connections.connections.find(row => row.id === savedId);
       const expectedRowRevision = connectionId ? (previous?.revision ?? 0) + 1 : 1;
-      const scope = connectionProbeScope(this.view.workspace, savedId);
       const replacingKey = typeof input.apiKey === "string" && input.apiKey.trim() !== "";
-      const fresh = scope && scope.revision > workspace.connections.revision && scope.connectionRevision === expectedRowRevision
+      // A credential rotation can also write cleanup metadata, so the catalog may advance twice.
+      const fresh = scope.revision > workspace.connections.revision && scope.connectionRevision === expectedRowRevision
         && (connectionId ? previous?.revision !== undefined && (!replacingKey || previous.credentialGeneration !== scope.credentialGeneration) : !previous);
-      // G8 keeps the row revision and credential generation on metadata-only edits. With no
-      // row version bump, require exactly one catalog write and the requested metadata.
-      const savedRow = this.view.workspace?.connections.connections.find(row => row.id === savedId);
-      const metadataOnly = connectionId && scope && previous && savedRow
-        && (input.apiKey === "" || input.apiKey === undefined)
+      // G8 keeps the row revision and credential generation on metadata-only edits.
+      const metadataOnly = connectionId && previous && (input.apiKey === "" || input.apiKey === undefined)
         && scope.revision === workspace.connections.revision + 1
         && scope.connectionRevision === previous.revision && scope.credentialGeneration === previous.credentialGeneration
-        && savedRow.provider === previous.provider && savedRow.provider === input.provider
-        && savedRow.baseURL === previous.baseURL && savedRow.baseURL === input.baseURL
-        && savedRow.label === input.label && savedRow.defaultModel === input.defaultModel;
+        && savedRow.provider === previous.provider && savedRow.baseURL === previous.baseURL;
       return { probeScope: fresh || metadataOnly ? scope : null };
     } catch {
       if (epoch === this.epoch) this.update({ error: connectionId ? "ws.connections.editUnknown" : "ws.connections.saveUnknown" });

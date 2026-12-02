@@ -12,7 +12,8 @@ const snapshot = workspaceId => ({
   workspaceId, resourceGeneration: "generation-" + workspaceId, label: workspaceId, selectedAgentId: "main",
   syntheticOnly: false, executionMode: "workspace", agents: [], approvals: [],
   connections: { revision: 3, defaultConnectionId: "other", connections: [
-    { id, label: "Fixture", status: "active", defaultModel: "model", keySaved: true, revision: 2, credentialGeneration: generation },
+    { id, label: "Fixture", status: "active", defaultModel: "model", provider: "openai", baseURL: "https://example.invalid/v1",
+      keySaved: true, revision: 2, credentialGeneration: generation },
   ] },
   conversation: { history: [], state: "idle" },
 });
@@ -168,6 +169,26 @@ test("edit must read back the new row revision and credential generation", async
     const saved = await model.saveConnectionForProbe({...draft, apiKey}, id);
     assert.equal(saved?.probeScope?.credentialGeneration ?? null, expected);
     assert.deepEqual(calls.map(call => call.method), ["workspace.connection.edit", "workspace.snapshot"]);
+  }
+});
+
+test("a rotating save accepts its own cleanup revision, but does not check another client's saved model", async () => {
+  for (const interveningEdit of [false, true]) {
+    const { model, states, writes, calls } = await fixture();
+    const edit = { ...draft, baseURL: "https://new-endpoint.invalid/v1", defaultModel: "requested" };
+    writes["workspace.connection.edit"] = () => {
+      Object.assign(states.A.connections.connections[0], {
+        baseURL: edit.baseURL, defaultModel: interveningEdit ? "other-client-model" : edit.defaultModel,
+        revision: 3, credentialGeneration: newGeneration,
+      });
+      // One write saves the new binding, one clears retired Key refs. A second client can
+      // then change metadata under G8 without bumping the row revision again.
+      states.A.connections.revision += interveningEdit ? 3 : 2;
+      return { edited: true };
+    };
+    const result = await model.saveConnectionForProbe(edit, id);
+    assert.equal(result?.probeScope?.revision ?? null, interveningEdit ? null : 5);
+    assert.equal(calls.filter(call => call.method === "workspace.connection.probe").length, 0);
   }
 });
 
