@@ -39,6 +39,7 @@ export function WorkspaceRuntimeStages({ report, t, onExport, disabled = false, 
     if (mounted.current && liveKey.current === key) setCopyState({ key, state: result });
   };
   if (!forceVisible && !showRuntimeStageReport(report, alwaysShow)) return null;
+  const technicalSummary = technicalDetails || report.state === "completed";
   const firstToken = report.events.find(event => event.kind === "first_token" && event.source !== "host");
   const firstOutput = report.events.find(event => event.kind === "first_output");
   const provenance = report.provenance;
@@ -47,7 +48,7 @@ export function WorkspaceRuntimeStages({ report, t, onExport, disabled = false, 
   }) : null;
   const activities = runtimeStageActivities(report).filter(event => !technicalDetails || event.kind !== "complete"), measured = (value: number | null) => formatRuntimeStageMs(value) ?? t("ws.stages.unknown");
   return <details ref={details} className={"wsd-runtime-stages" + (alwaysShow ? "" : " is-compact") + (technicalDetails ? " is-conversation-failure" : "")} data-stage-display={alwaysShow ? "always" : "compact"} data-runtime-attempt={report.attemptId}>
-    <summary><span>{t(technicalDetails ? "ws.wait.technicalDetails" : "ws.stages.title")}</span>{!technicalDetails ? <span className="wsd-runtime-stages-total">{measured(report.durationMs)}</span> : null}</summary>
+    <summary><span>{t(technicalSummary ? "ws.wait.technicalDetails" : "ws.stages.title")}</span>{!technicalSummary ? <span className="wsd-runtime-stages-total">{measured(report.durationMs)}</span> : null}</summary>
     <div className="wsd-runtime-stages-body">
       <p className="wsd-runtime-stages-status" role={technicalDetails ? undefined : "status"}>{t(`ws.stages.state.${report.state}`)}</p>
       <dl className="wsd-runtime-stages-metadata">

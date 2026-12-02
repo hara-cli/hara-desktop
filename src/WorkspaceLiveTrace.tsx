@@ -19,15 +19,19 @@ function Failure({ error, t }: { error: RuntimeStageReport["errorKind"]; t: T })
 }
 
 function TraceRows({ rows, t }: { rows: readonly TraceRow[]; t: T }) {
-  return rows.length ? <ol className="wsd-trace-rows">{rows.map(row => <li key={row.seq} className={row.kind === "tool" && row.outcome === "error" ? "is-error" : undefined}>
-    {row.kind === "retry" ? <>{t("ws.trace.retry", { n: row.count })} · <Failure error={row.error} t={t} /></>
-      : <><span className="wsd-trace-icon" aria-hidden="true">{row.outcome === "completed" ? <CheckIcon /> : <XMarkIcon />}</span><span>
-        {t(`ws.trace.action.${row.action}`)} · {row.target ? <bdi>{row.target}</bdi> : t("ws.trace.unnamed")}
-        {row.count > 1 ? <> · {t(row.outcome === "error" ? "ws.trace.tried" : "ws.trace.group", { n: row.count })}</> : null}
+  return rows.length ? <ol className="wsd-trace-rows">{rows.map(row => {
+    if (row.kind === "retry") return <li key={row.seq}>{t("ws.trace.retry", { n: row.count })} · <Failure error={row.error} t={t} /></li>;
+    const genericCompletion = row.action === "generic" && row.outcome === "completed";
+    return <li key={row.seq} className={row.outcome === "error" ? "is-error" : undefined}>
+      <span className="wsd-trace-icon" aria-hidden="true">{row.outcome === "completed" ? <CheckIcon /> : <XMarkIcon />}</span><span>
+        {genericCompletion ? t(row.count === 1 ? "ws.trace.toolUsed" : "ws.trace.toolsUsed", { n: row.count }) : t(`ws.trace.action.${row.action}`)}
+        {row.action !== "generic" && row.target ? <> · <bdi>{row.target}</bdi></> : null}
+        {!genericCompletion && row.count > 1 ? <> · {t(row.outcome === "error" ? "ws.trace.tried" : "ws.trace.group", { n: row.count })}</> : null}
         {row.outcome === "error" ? <> · <Failure error={row.error} t={t} /></>
           : row.outcome === "cancelled" ? <> · {t("ws.stages.state.cancelled")}</> : null}
-      </span></>}
-  </li>)}</ol> : null;
+      </span>
+    </li>;
+  })}</ol> : null;
 }
 
 export function WorkspaceLiveSteps({ model, t, enabled, follow, waitingForFolder = false }: {
@@ -76,7 +80,6 @@ export function WorkspaceTraceSummary({ report, t, children }: {
       {t(report.state === "completed" || report.state === "blocked" ? "ws.trace.summary" : `ws.trace.${report.state}`, { n: steps })}
       {failures ? <> · {t("ws.trace.failedSteps", { n: failures })}</> : null}
       {report.durationMs !== null ? <span className="wsd-trace-duration">
-        {report.durationMs > 30_000 ? <span className="hd-slow-dot" aria-label={t("ws.wait.slow")} /> : null}
         {formatWaitElapsed(report.durationMs, true)}
       </span> : null}
     </summary>
@@ -96,9 +99,9 @@ function statusLabel(trace: WorkspaceLiveTrace, runtime: string, t: T): string {
   const quiet = (tools.length ? tools : trace.active).filter(span => span.quiet).sort((a, b) => a.lastActivityMs - b.lastActivityMs);
   const span = quiet[0] ?? tools[0];
   if (span) {
-    const tool = t(`ws.trace.action.${traceToolAction(span.toolName)}`);
+    const action = traceToolAction(span.toolName), tool = t(`ws.trace.action.${action}`);
     const name = span.kind === "model_roundtrip" ? t("ws.trace.thinking")
-      : `${tool} · ${span.targetLabel ?? t("ws.trace.unnamed")}`;
+      : action !== "generic" && span.targetLabel ? `${tool} · ${span.targetLabel}` : tool;
     if (span.quiet) {
       const label = t(span.kind === "model_roundtrip" ? "ws.trace.noProgress" : "ws.trace.quiet",
         { name, time: formatWaitElapsed(trace.elapsedMs - span.lastActivityMs) });

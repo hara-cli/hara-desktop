@@ -11,6 +11,7 @@
 .wsd-trace-icon { display: inline-flex; flex: 0 0 14px; padding-top: 2px; }
 .wsd-trace-icon svg { width: 14px; height: 14px; }
 .wsd-trace-summary { margin-block: 4px; }
+.wsd-trace-summary:not([open]) > :not(summary) { display: none; }
 .wsd-trace-summary summary { cursor: pointer; width: fit-content; }
 .wsd-trace-summary summary:focus-visible { outline: 2px solid var(--hara-focus-ring); outline-offset: 2px; }
 .wsd-trace-summary .wsd-trace-duration { margin-inline-start: 8px; }

@@ -155,9 +155,43 @@ test("finished steps fold before the reply and retain timing diagnostics, with t
   const modern = renderToStaticMarkup(createElement(Transcript, { ...props, traceEnabled: true }));
   assert.ok(modern.includes("wsd-trace-summary"));
   assert.ok(modern.includes(t("ws.stages.copy")));
+  assert.ok(modern.includes(t("ws.wait.technicalDetails")));
+  assert.ok(!modern.includes(t("ws.stages.title")));
+  assert.doesNotMatch(modern, /<details[^>]*open=""/);
   assert.ok(modern.indexOf("wsd-trace-summary") < modern.indexOf("Read the notes already."));
   assert.doesNotMatch(modern, /wsd-timing-chip/);
   const old = renderToStaticMarkup(createElement(Transcript, props));
   assert.doesNotMatch(old, /wsd-trace-summary/);
   assert.match(old, /wsd-timing-chip/);
+});
+
+test("trace labels describe verified actions or counted tool use without exposing hidden names", () => {
+  const generic = starts(1, 1, "private_tool", null);
+  const another = starts(3, 2, "another_private_tool", null);
+  const named = starts(5, 3, "read_file", "notes.md");
+  const unlabelled = starts(7, 4, "write_file", null);
+  const failed = starts(9, 5, "list_files", "docs");
+  for (const locale of ["en", "zh-Hans", "zh-Hant"]) {
+    const t = makeT(locale), render = (events, durationMs = 90_000) => renderToStaticMarkup(createElement(WorkspaceTraceSummary, {
+      t, report: { ...report(events, "completed"), durationMs },
+    }));
+    const html = render([generic, ends(2, generic), another, ends(4, another), named, ends(6, named),
+      unlabelled, ends(8, unlabelled), failed, ends(10, failed, "runtime_failed")]);
+    assert.ok(html.includes(t("ws.trace.toolsUsed", { n: 2 })));
+    assert.ok(render([generic, ends(2, generic)]).includes(t("ws.trace.toolUsed")));
+    assert.ok(html.includes(t("ws.trace.action.read")));
+    assert.ok(html.includes("<bdi>notes.md</bdi>"));
+    assert.ok(html.includes(t("ws.trace.action.write")));
+    assert.ok(html.includes(t("ws.wait.failure.runtime_failed")));
+    assert.match(html, /class="is-error"/);
+    assert.doesNotMatch(html, /private_tool|hd-slow-dot|Name hidden|名字不显示|名稱隱藏/);
+    assert.match(html, /1m 30s/);
+
+    const genericActivity = frame().active.map(span => ({ ...span, toolName: "private_tool", targetLabel: undefined }));
+    const live = renderToStaticMarkup(createElement(WorkspaceTraceStatus, {
+      t, runtime: "Pi", canStop: true, stop() {}, trace: frame({ active: genericActivity }),
+    }));
+    assert.ok(live.includes(t("ws.trace.action.generic")));
+    assert.doesNotMatch(live, /private_tool|Name hidden|名字不显示|名稱隱藏/);
+  }
 });

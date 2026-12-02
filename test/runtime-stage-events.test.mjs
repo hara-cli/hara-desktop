@@ -141,8 +141,9 @@ const React = require("react"), { renderToStaticMarkup } = require("react-dom/se
 test("real turn panel renders all three locales, missing-token truth and separate overlapping waits", () => {
   for (const locale of ["en", "zh-Hans", "zh-Hant"]) {
     const t = makeT(locale), html = renderToStaticMarkup(React.createElement(module.exports.WorkspaceRuntimeStages, { report: report({ events: report().events.map(row => row.kind === "first_output" ? { ...row, source: "host" } : row) }), t, alwaysShow: true, onExport: async () => receipt() }));
-    for (const key of ["ws.stages.title", "ws.stages.firstUnknown", "ws.stages.overlap", "ws.stages.privacy", "ws.stages.export"]) assert.ok(html.includes(t(key)), key);
+    for (const key of ["ws.wait.technicalDetails", "ws.stages.firstUnknown", "ws.stages.overlap", "ws.stages.privacy", "ws.stages.export"]) assert.ok(html.includes(t(key)), key);
     assert.ok(html.includes(t("ws.stages.kind.model_roundtrip", { n: 1 })));
+    assert.equal(html.includes(t("ws.stages.title")), false);
     assert.ok(html.includes("1.09 s")); assert.ok(html.includes("1.15 s"));
     assert.equal(html.includes("content must not be exported"), false); assert.equal(html.includes("private reply"), false);
     assert.equal(html.includes('open=""'), false); assert.equal(html.includes("ws.stages."), false);
@@ -151,10 +152,11 @@ test("real turn panel renders all three locales, missing-token truth and separat
 test("transcript anchors the panel after its reply and before the next input, never in cleared history", () => {
   const all = [...history, { role: "user", content: "next public question" }], t = makeT("en");
   const html = renderToStaticMarkup(React.createElement(module.exports.Transcript, { history: all, stages: [report()], t, alwaysShowTimingDiagnostics: true }));
-  assert.ok(html.indexOf("private reply") < html.indexOf(t("ws.stages.title")));
-  assert.ok(html.indexOf(t("ws.stages.title")) < html.indexOf("next public question"));
+  assert.ok(html.indexOf("private reply") < html.indexOf(t("ws.wait.technicalDetails")));
+  assert.ok(html.indexOf(t("ws.wait.technicalDetails")) < html.indexOf("next public question"));
+  assert.equal(html.includes(t("ws.stages.title")), false);
   const cleared = renderToStaticMarkup(React.createElement(module.exports.Transcript, { history: all.slice(2), historyOffset: 2, stages: [report()], t, alwaysShowTimingDiagnostics: true }));
-  assert.equal(cleared.includes(t("ws.stages.title")), false);
+  assert.equal(cleared.includes(t("ws.wait.technicalDetails")), false);
 });
 const componentSource = readFileSync(new URL("../src/WorkspaceRuntimeStages.tsx", import.meta.url), "utf8");
 const compiled = ts.transpileModule(componentSource, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
