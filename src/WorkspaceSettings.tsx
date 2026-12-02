@@ -172,7 +172,7 @@ export function SettingsContent({ model, initialPage, root, production, theme, u
           : page === "general" ? <General key={key} workspace={workspace} root={root} role={selected?.role ?? "owner"} kind={selected?.kind ?? "personal"} /> : <fieldset className="wss-content" key={key} disabled={Boolean(readonly)}>
           {readonly ? <p className="wss-callout">{t("ws.settings.readOnly")}</p> : null}
           {page === "colleagues" ? <WorkspaceDeletedColleagues key={`${workspace.workspaceId}:${workspace.resourceGeneration}`} model={model} workspace={workspace} locale={locale} /> : null}
-          {page === "connections" ? production ? <WorkspaceConnections model={model} workspace={workspace} onDirty={leaveGuard.setDirty} /> : <p>{t("ws.settings.connectionsLab")}</p> : null}
+          {page === "connections" ? production ? <WorkspaceConnections model={model} workspace={workspace} onDirty={leaveGuard.setDirty} onUpdates={() => navigate("updates")} /> : <p>{t("ws.settings.connectionsLab")}</p> : null}
           {/* Per-workspace G1: inside the read-only fieldset, so members cannot change it (Core also enforces it). */}
           {page === "runtimes" && production && model.supportsDefaultRuntime?.() ? <WorkspaceDefaultRuntime key={`${workspace.workspaceId}:${workspace.resourceGeneration}`} model={model} workspace={workspace} /> : null}
           {page === "runtimes" ? production ? <WorkspaceRuntimeSettings model={model} workspace={workspace} onDirty={leaveGuard.setDirty} /> : <p>{t("ws.settings.runtimeLab")}</p> : null}

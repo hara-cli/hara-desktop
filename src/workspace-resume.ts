@@ -108,3 +108,16 @@ export function workspaceRecoveryPromptVisible(
   if (Array.isArray(conversation.history) && conversation.history.length === 0) return false;
   return true;
 }
+
+/** The closed projection authorizes displaying a choice for the currently visible failed run. */
+export function connectionRecoveryRun(conversation: WorkspaceDevSnapshot["conversation"] | null | undefined):
+  { runId: string; connectionId: string } | null {
+  if (!conversation?.runId || conversation.pendingQuestion || conversation.recoveryQuestion
+    || ["running", "draining"].includes(conversation.state) || !Number.isSafeInteger(conversation.revision) || conversation.revision < 1)
+    return null;
+  const value = conversation.connectionRecovery;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const { runId, connectionId } = value as Record<string, unknown>;
+  return runId === conversation.runId && typeof connectionId === "string" && connectionId
+    ? { runId, connectionId } : null;
+}

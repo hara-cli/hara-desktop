@@ -34,7 +34,7 @@ function mount(locale, initialState, foundPath = false, connectionForm) {
     },
   };
   const exports = {}, t = makeT(locale);
-  new Function("require", "exports", outputText)(name => ["./SettingsActionDialog", "./SettingsConnectionModelField", "./WorkspaceConnectionProbe", "./settings-device-copy", "./workspace-connection-probe"].includes(name) ? sharedSettingsUi(name) : name === "react" ? { ...React, ...hooks }
+  new Function("require", "exports", outputText)(name => ["./SettingsActionDialog", "./SettingsConnectionModelField", "./WorkspaceConnectionProbe", "./settings-device-copy", "./settings-advanced-state", "./workspace-connection-probe"].includes(name) ? sharedSettingsUi(name) : name === "react" ? { ...React, ...hooks }
     : name === "./SettingsChrome" ? settingsChrome.exports
     : name === "./runtime-expansion" ? expansion : name === "./WorkspaceRuntimeProxy" ? { WorkspaceRuntimeProxy: () => null }
     : name === "./workspace-shell-hooks" ? { useWorkspaceLocale: () => ({ t, locale }) }

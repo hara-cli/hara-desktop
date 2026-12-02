@@ -1,3 +1,4 @@
+import { CONNECTION_PLAN_PRESETS, knownConnectionPlan } from "./settings-advanced-state";
 import { HOST_LOGIN_ONLY_RUNTIMES, inheritsPersonalExtensions, manualRuntimeInstallUrl, runtimeDiscoveryReason, runtimeUnavailableReasonKey } from "./runtime-expansion";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { WorkspaceRuntimeProxy } from "./WorkspaceRuntimeProxy";
@@ -118,9 +119,24 @@ export function WorkspaceConnectionForm({ model, existing, firstKey = false, set
   const [saving, setSaving] = useState(false), [unknown, setUnknown] = useState(false), [reloadFailed, setReloadFailed] = useState(false);
   const [savedCheck, setSavedCheck] = useState<{ scope: ConnectionProbeScope | null; state: ConnectionProbeResult | "pending" | "failed" } | null>(null);
   const canSaveAndCheck = Boolean(settingsModels && model.supportsConnectionProbe?.());
+  const responses = Boolean(settingsModels && model.supportsConnectionResponses?.());
+  const [preset, setPreset] = useState(() => responses && existing ? knownConnectionPlan(existing.baseURL, existing.provider) ?? "" : "");
+  const choosePreset = (value: string) => {
+    if (value !== "" && value !== "agentPlan" && value !== "codingPlan") return;
+    if (apiKey && value !== preset) setKey("");
+    setPreset(value);
+    if (value) {
+      const plan = CONNECTION_PLAN_PRESETS[value];
+      setProvider("openai"); setBaseURL(plan.baseURL); setDefaultModel(plan.model);
+      if (!label.trim()) setLabel(t(`ws.connections.plan.${value}`));
+    } else if (preset) {
+      setBaseURL(""); setDefaultModel("");
+    }
+  };
   const saveFence = useRef(false), mounted = useRef(false);
   const saveReasonId = useId();
-  const keyRequired = !existing || existing.credentialRequired || existing.keySaved === false;
+  const routeChanged = existing && (existing.provider !== provider || existing.baseURL !== baseURL.trim());
+  const keyRequired = !existing || existing.credentialRequired || existing.keySaved === false || Boolean(routeChanged);
   const missingField = Boolean(settingsModels) && (!label.trim() || !baseURL.trim() || !defaultModel.trim() || keyRequired && !apiKey.trim());
   const dirty = !savedCheck && (label !== (existing?.label ?? "") || provider !== (existing?.provider ?? "openai")
     || baseURL !== (existing?.baseURL ?? "") || defaultModel !== (existing?.defaultModel ?? "") || apiKey !== "");
@@ -189,8 +205,14 @@ export function WorkspaceConnectionForm({ model, existing, firstKey = false, set
     void submit(canSaveAndCheck && submitter?.getAttribute("value") === "check");
   }}>
     <label>{t("ws.connections.name")}<input value={label} disabled={saving || unknown} onChange={event => setLabel(event.target.value)} maxLength={80} required /></label>
-    <label>{t("ws.connections.protocol")}<span className="wsd-connection-protocol"><select value={provider} disabled={saving || unknown} onChange={event => setProvider(event.target.value as "openai" | "anthropic")}><option value="openai">{t("ws.connections.openai")}</option><option value="anthropic">{t("ws.connections.anthropic")}</option></select></span></label>
-    <label>{t("ws.connections.baseURL")}<input type="url" value={baseURL} disabled={saving || unknown} onChange={event => setBaseURL(event.target.value)} placeholder="https://…" autoComplete="off" required /></label>
+    {responses ? <label>{t("ws.connections.service")}<span className="wsd-connection-protocol"><select value={preset} disabled={saving || unknown} onChange={event => choosePreset(event.target.value)}>
+      <option value="">{t("ws.connections.customType")}</option>
+      <option value="agentPlan">{t("ws.connections.plan.agentPlan")}</option>
+      <option value="codingPlan">{t("ws.connections.plan.codingPlan")}</option>
+    </select></span></label> : null}
+    <label>{t("ws.connections.protocol")}<span className="wsd-connection-protocol"><select value={provider} disabled={saving || unknown || Boolean(preset)} onChange={event => { setProvider(event.target.value as "openai" | "anthropic"); setKey(""); }}><option value="openai">{t(preset ? "ws.connections.responses" : "ws.connections.openai")}</option><option value="anthropic">{t("ws.connections.anthropic")}</option></select></span></label>
+    <label>{t("ws.connections.baseURL")}<input type="url" value={baseURL} disabled={saving || unknown} readOnly={Boolean(preset)} onChange={event => { setBaseURL(event.target.value); setKey(""); }} placeholder="https://…" autoComplete="off" required /></label>
+    {existing && settingsModels ? <p className="wss-connections-scope">{t("ws.connections.editImpact")}</p> : null}
     {settingsModels ? <SettingsConnectionModelField model={model} workspace={settingsModels} existing={existing} draft={{ provider, baseURL, keyEdited: apiKey !== "" }} value={defaultModel} disabled={saving || unknown} onChange={setDefaultModel} />
       : <label>{t("ws.connections.model")}<input value={defaultModel} disabled={saving || unknown} onChange={event => setDefaultModel(event.target.value)} autoComplete="off" required /></label>}
     <label>{t("ws.connections.apiKey")}{!keyRequired ? t("ws.connections.keepKey") : ""}<input type="password" value={apiKey} disabled={saving || unknown} onChange={event => setKey(event.target.value)} autoComplete="new-password" spellCheck={false} required={keyRequired} /></label>

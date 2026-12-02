@@ -14,12 +14,14 @@ const read = file => { const url = new URL(`../src/${file}`, import.meta.url); r
 
 /** Calls the cleanup added on purpose, by model method, each with its reason. Anything else new fails. */
 const ADDED = {
+  changeConnection: "A: select the confirmed deletion successor or undo the last confirmed switch, with the same guarded select RPC.",
   getSnapshot: "Settings interaction: read the local snapshot after an explicit reload of an unknown save; this getter sends no RPC",
   supportsDefaultRuntime: "S1b/G1: the per-workspace default engine is shown only when Core advertises workspace.default-runtime.v1",
   defaultRuntime: "S1b/G1: read the per-workspace default engine (Core contract 2026-11-13)",
   saveDefaultRuntime: "S1b/G1: save it with the optimistic lock (value.revision)",
   saveConnectionForProbe: "G1: the explicit Save and check action obtains a fresh saved-row scope before a network probe.",
   probeConnection: "G1: only the user-approved saved-row scope may dispatch one model verification through Core.",
+  supportsConnectionResponses: "G7: read the negotiated Responses capability locally before showing the official presets.",
   supportsConnectionProbe: "G1: show the manual saved-connection test only when Core advertises workspace.connection-probe.v1.",
   supportsConnectionModels: "#98: Pi can be checked only when Core lists connection models",
   supportsLiveTrace: "The Appearance page reads the negotiated workspace.live-trace.v1 capability locally to show the Live Trace preference.",
@@ -45,8 +47,13 @@ test("the Settings screens still make every model call they made before; new cal
   // The transferred boot check now carries a patch so a local fallback preference
   // cannot overwrite the live Core's newer settings.
   assert.ok(fixture.modelCalls.includes("model.saveUpdatePreferences(value)"));
-  const before = fixture.modelCalls.map(call => call === "model.saveUpdatePreferences(value)" ?
-    "model.saveUpdatePreferences(value, patch)" : call);
+  const changedSignatures = {
+    "model.saveUpdatePreferences(value)": "model.saveUpdatePreferences(value, patch)",
+    // The same select/delete calls use the catalog confirmed in the dialog, not a fresh unconfirmed revision.
+    "model.changeConnection(connection.id)": "model.changeConnection(row.id, false, snapshot)",
+    "model.changeConnection(confirmDelete.id, true)": "model.changeConnection(confirmDelete.id, true, expected)",
+  };
+  const before = fixture.modelCalls.map(call => changedSignatures[call] ?? call);
   assert.deepEqual(before.filter(call => !now.includes(call)), [], "no baseline call was dropped or changed its arguments");
   const added = now.filter(call => !before.includes(call));
   assert.deepEqual(added.filter(call => !ADDED[method(call)]), [], "unexplained new model calls");

@@ -51,10 +51,16 @@ export interface ConnectionAttentionSource<Row extends ConnectionAttentionRow = 
   connections: readonly Row[];
 }
 /** These plan names identify the saved address only (Core providers/volcengine.ts). */
-export function knownConnectionPlan(baseURL: string | undefined): "agentPlan" | "codingPlan" | null {
+export const CONNECTION_PLAN_PRESETS = {
+  agentPlan: { baseURL: "https://ark.cn-beijing.volces.com/api/plan/v3", model: "auto" },
+  codingPlan: { baseURL: "https://ark.cn-beijing.volces.com/api/coding/v3", model: "ark-code-latest" },
+} as const;
+
+export function knownConnectionPlan(baseURL: string | undefined, provider: string | undefined): keyof typeof CONNECTION_PLAN_PRESETS | null {
+  if (provider !== "openai") return null;
   switch (baseURL) {
-    case "https://ark.cn-beijing.volces.com/api/plan/v3": return "agentPlan";
-    case "https://ark.cn-beijing.volces.com/api/coding/v3": return "codingPlan";
+    case CONNECTION_PLAN_PRESETS.agentPlan.baseURL: return "agentPlan";
+    case CONNECTION_PLAN_PRESETS.codingPlan.baseURL: return "codingPlan";
     default: return null;
   }
 }

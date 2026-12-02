@@ -3,7 +3,7 @@ import { makeT, type Locale } from "./i18n";
 import type { WorkspaceDevModel } from "./workspace-dev-state";
 import type { ConnectionProbeResult, ConnectionProbeScope } from "./workspace-connection-probe";
 
-function probeMessage(receipt: ConnectionProbeResult, t: ReturnType<typeof makeT>): string {
+export function connectionProbeMessage(receipt: ConnectionProbeResult, t: ReturnType<typeof makeT>): string {
   const { outcome } = receipt;
   switch (outcome.kind) {
     case "available": return t("ws.connections.probe.available");
@@ -20,8 +20,9 @@ function probeMessage(receipt: ConnectionProbeResult, t: ReturnType<typeof makeT
   }
 }
 
-export function WorkspaceConnectionProbe({ model, scope, label, locale, disabled, onChangeKey, initialState = null }: {
+export function WorkspaceConnectionProbe({ model, scope, label, locale, disabled, onChangeKey, onResult, initialState = null }: {
   model: WorkspaceDevModel; scope: ConnectionProbeScope; label: string; locale: Locale; disabled: boolean; onChangeKey?(): void;
+  onResult?(result: ConnectionProbeResult | null): void;
   initialState?: ConnectionProbeResult | "failed" | null;
 }) {
   const t = makeT(locale);
@@ -33,9 +34,10 @@ export function WorkspaceConnectionProbe({ model, scope, label, locale, disabled
     const attempt = Symbol();
     request.current = attempt;
     setState("pending");
+    onResult?.(null);
     try {
       const receipt = await model.probeConnection(scope);
-      if (request.current === attempt) setState(receipt);
+      if (request.current === attempt) { setState(receipt); onResult?.(receipt); }
     } catch {
       if (request.current === attempt) setState("failed");
     } finally {
@@ -50,11 +52,11 @@ export function WorkspaceConnectionProbe({ model, scope, label, locale, disabled
     : outcome?.kind === "unknown" ? t("ws.connections.probe.thinkingNote") : null;
   const buttonLabel = t(changeKey ? "ws.connections.probe.changeKey"
     : receipt || state === "failed" ? "ws.connections.probe.again" : "ws.connections.probe.start");
-  return <div>
+  return <div className="wss-connection-probe">
     <button type="button" disabled={disabled || state === "pending"} onClick={changeKey ? onChangeKey : () => void test()} aria-label={`${buttonLabel} · ${label}`}>{buttonLabel}</button>
     <small role="status">
       {state === null ? t("ws.connections.probe.unchecked") : state === "pending" ? t("ws.connections.probe.pending") : state === "failed" ? t("ws.connections.probe.failed") : null}
-      {receipt ? <>{probeMessage(receipt, t)} · <time dateTime={receipt.checkedAt}>
+      {receipt ? <>{connectionProbeMessage(receipt, t)} · <time dateTime={receipt.checkedAt}>
         {new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(receipt.checkedAt))}
       </time>{detail ? <> · {detail}</> : null}</> : null}
     </small>

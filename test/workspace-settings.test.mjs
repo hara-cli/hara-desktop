@@ -77,6 +77,20 @@ test("the connection list identifies only exact official plan addresses and labe
  connection.provider = "anthropic";
  assert.match(render("WorkspaceConnections", { model: {}, workspace }), /自訂 · Anthropic 相容/);
 });
+test("official Responses presets are capability gated and require a Key while editing routes", () => {
+ const workspace = snapshot("A");
+ const row = { ...workspace.connections.connections[0], provider: "openai", baseURL: "https://ark.cn-beijing.volces.com/api/coding/v3" };
+ const form = model => render("WorkspaceConnectionForm", { model, settingsModels: workspace, existing: row });
+ assert.doesNotMatch(form({}), /<option value="codingPlan"/);
+ const capable = form({ supportsConnectionResponses: () => true });
+ assert.match(capable, /<option value="codingPlan" selected="">/);
+ assert.match(capable, /<option value="openai" selected="">Responses<\/option>/);
+ assert.match(capable, /<input type="url"[^>]*readOnly/);
+ workspace.connections.connections[0] = { ...row, provider: "anthropic" };
+ const other = render("WorkspaceConnections", { model: { supportsConnectionResponses: () => true }, workspace });
+ assert.match(other, /自訂 · Anthropic 相容/);
+ assert.doesNotMatch(other, /依地址辨識|Responses/);
+});
 test("pending connection migration is read-only without losing the space or displaying a damaged-data claim",()=>{
  const workspace=snapshot("A");workspace.connections={revision:0,defaultConnectionId:null,connections:[],readOnly:true,migrationPending:true,recovered:false};
  const html=render("WorkspaceConnections",{model:{},workspace});assert.match(html,/連線升級待確認/);assert.match(html,/歷史記錄與其他空間功能可繼續使用/);

@@ -1,3 +1,4 @@
+import { WorkspaceConnectionResume } from "./WorkspaceConnectionResume";
 import { agentAvatarAccent, agentConversationAccent } from "./agent-visual";
 import { WorkspaceAgentAppearance } from "./WorkspaceAgentAvatar";
 import { WorkspaceMessage } from "./WorkspaceMessage";
@@ -43,13 +44,13 @@ import { WorkspaceRuntimeStages } from "./WorkspaceRuntimeStages";
 import { runtimeStagesBefore, type RuntimeDiagnosticReceipt, type RuntimeStageReport } from "./runtime-stage-events";
 import { WorkspaceAsyncQuestions, WorkspaceUserQuestion } from "./WorkspaceUserQuestion";
 import type { WorkspaceRuntimePlatform } from "./runtime-platform.ts";
-import { WorkspaceDevModel, workspaceAsyncAsks, type ColleagueCreateDraft, type WorkspaceDevMessage, type WorkspaceDevAgent, type WorkspaceDevApproval, type WorkspaceFeatureView, type WorkspaceDevArchiveStatus } from "./workspace-dev-state";
+import { WorkspaceDevModel, workspaceAsyncAsks, type ColleagueCreateDraft, type WorkspaceDevMessage, type WorkspaceDevAgent, type WorkspaceDevApproval, type WorkspaceFeatureView, type WorkspaceDevArchiveStatus, type WorkspaceDevSnapshot } from "./workspace-dev-state";
 import { parseColleagueScheduleRequest, type ColleagueScheduleDraft } from "./colleague-schedule.js";
 import { useStableWorkspaceTheme } from "./WorkspaceSettingsPanels";
 import { Avatar, ColleaguesPage, ShellDialog, WorkspaceConversationCapsule } from "./WorkspaceShell";
 import { WorkspaceConversationPill } from "./WorkspaceConversationPill";
 import { workspaceQuestionDetails } from "./workspace-question-details";
-import { nativeSessionOriginAttempt, workspaceRecoveryPromptVisible } from "./workspace-resume";
+import { connectionRecoveryRun, nativeSessionOriginAttempt, workspaceRecoveryPromptVisible } from "./workspace-resume";
 import { useWorkspaceLocale, useWorkspaceOverview, workspacePlatform } from "./workspace-shell-hooks";
 import { conversationTimeline, normalizeShellRoute, pendingApprovals, transcriptBlocks, type AwaitItem } from "./workspace-shell-state";
 import { captureWorkspaceReadingPosition } from "./workspace-chat-scroll";
@@ -202,13 +203,13 @@ export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en
   }
   const chip = (report: RuntimeStageReport) => <WorkspaceTimingChip key={report.attemptId} report={report} timings={messageTimings} conversation={conversation} compactions={compactions} t={t} disabled={stageDisabled} onDiagnostics={() => setDiagnostics(previous => ({ attemptId: report.attemptId, request: (previous?.request ?? 0) + 1 }))} />;
   const summary = (report: RuntimeStageReport) => <WorkspaceTraceSummary key={report.attemptId} report={report} t={t}>
-    <WorkspaceRuntimeStages report={report} messageTimings={messageTimings} t={t} forceVisible onExport={onExportStage} disabled={stageDisabled} />
+    <WorkspaceRuntimeStages report={report} messageTimings={messageTimings} t={t} forceVisible technicalDetails={Boolean(report.errorKind)} onExport={onExportStage} disabled={stageDisabled} />
   </WorkspaceTraceSummary>;
   const renderStages = (boundary: number) => (stageBoundaries.get(boundary) ?? []).map(report => <Fragment key={report.attemptId}>
     {compactTraces.has(report.attemptId) ? (withoutAssistant.has(report.attemptId) ? summary(report) : null) : <>
     {withoutAssistant.has(report.attemptId) ? <div className="hs-who wsd-timing-orphan">{chip(report)}</div> : null}
     {alwaysShowTimingDiagnostics || diagnostics?.attemptId === report.attemptId || report.errorKind ? <WorkspaceRuntimeStages
-      report={report} t={t} messageTimings={messageTimings} alwaysShow={alwaysShowTimingDiagnostics} forceVisible expanded={diagnostics?.attemptId === report.attemptId} expandRequest={diagnostics?.request} onExport={onExportStage} disabled={stageDisabled} /> : null}</>}
+      report={report} t={t} messageTimings={messageTimings} alwaysShow={alwaysShowTimingDiagnostics} forceVisible technicalDetails={Boolean(report.errorKind)} expanded={diagnostics?.attemptId === report.attemptId} expandRequest={diagnostics?.request} onExport={onExportStage} disabled={stageDisabled} /> : null}</>}
   </Fragment>);
   const renderedCompactions = new Set<string>();
   const renderCompactions = (boundary: number) => compactions.filter(row => row.historyStart >= historyOffset && row.historyStart <= boundary && !renderedCompactions.has(row.id)).map(row => {
@@ -611,9 +612,19 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
     return { agent: row, preview: last.preview, timestamp: last.timestamp,
       order: Date.parse(last.timestamp ?? "") || shell.activity[row.agentId]?.observedAt || 0 };
   }).sort((a, b) => b.order - a.order), [colleagues, shell.snapshots, shell.activity]);
+  const [connectionResume, setConnectionResume] = useState<WorkspaceDevSnapshot | null>(null);
+  useEffect(() => { setConnectionResume(null); }, [scope, view.agentId]);
+  const recoveryTarget = connectionResume && workspace && connectionResume.workspaceId === workspace.workspaceId
+    && connectionResume.resourceGeneration === workspace.resourceGeneration && connectionResume.selectedAgentId === workspace.selectedAgentId
+    ? connectionResume : null;
+  const openConnectionRecovery = () => {
+    if (workspace && !view.sending && !view.pendingUnknown && !view.freshTask
+      && model.supportsConnectionResume?.() && connectionRecoveryRun(workspace.conversation)) setConnectionResume(workspace);
+    else openSettingsPage("connections");
+  };
   const closeSettings = () => { setSettings(false); };
   const openSettingsPage = (page: SettingsPage) => { setSettingsPage(page); setSettings(true); };
-  const modalOpen = settings || onboarding.surface === "sheet" || creating || !!workspaceRename || !!channelDialog || !!rosterMove || approvalDialog?.scope === scope || archiveConfirm?.scope === scope;
+  const modalOpen = Boolean(recoveryTarget) || settings || onboarding.surface === "sheet" || creating || !!workspaceRename || !!channelDialog || !!rosterMove || approvalDialog?.scope === scope || archiveConfirm?.scope === scope;
   useEffect(() => { if (mentionOpen) mentionMenu.current?.querySelector<HTMLButtonElement>("button")?.focus(); }, [mentionOpen]);
   const attachReference = async () => {
     if (attaching || disconnected) return; setAttaching(true); const selectedScope = model.mediaScope;
@@ -816,7 +827,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
               <strong>{t("ws.permissions.risks")}</strong><ul>{workspace.conversation.nativeRisks.map(event => <li key={event.id}>{t(event.kind === "external-publish" ? "ws.permissions.publish" : "ws.permissions.delete")} · {t("ws.permissions.observed")}</li>)}</ul>
             </aside> : null}
             <Transcript media={model} locale={locale} onOpenAgent={id => { if (agents.some(row => row.agentId === id && row.state === "active")) void openAgent(id); }} history={workspace.conversation.history.slice(view.localHistoryStart)} agent={agent} t={t} detailed={theme.settings?.executionDetails === "detailed" && theme.settings?.collapseDetails === false}
-              conversation={workspace.conversation} hiddenFailureAttemptId={compactWaitFailure ? waitReport?.attemptId : undefined} compactions={workspace.conversation.contextCompactions} messageTimings={workspace.conversation.messageTimings} alwaysShowTimingDiagnostics={theme.settings?.alwaysShowTimingDiagnostics === true} stages={stageReports} traceEnabled={liveTraceSupported} historyOffset={view.localHistoryStart} onExportStage={exportStageReport} stageDisabled={Boolean(disconnected) || view.loading} />
+              conversation={workspace.conversation} hiddenFailureAttemptId={compactWaitFailure ? waitReport?.attemptId : nativeOriginAttempt ?? undefined} compactions={workspace.conversation.contextCompactions} messageTimings={workspace.conversation.messageTimings} alwaysShowTimingDiagnostics={theme.settings?.alwaysShowTimingDiagnostics === true} stages={stageReports} traceEnabled={liveTraceSupported} historyOffset={view.localHistoryStart} onExportStage={exportStageReport} stageDisabled={Boolean(disconnected) || view.loading} />
             <WorkspaceOptimisticMessage model={model} t={t} />
             {!disconnected && !liveTraceSupported ? <AssistantDraft model={model} t={t} follow={followPreview} /> : null}
             {!disconnected && liveTraceSupported ? <WorkspaceLiveSteps key={`${scope}:${workspace.conversation.sessionId}`}
@@ -839,7 +850,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
               onNewSession={model.supportsNativeSessions() && workspace.conversation.nativeSession
                 ? () => void model.newNativeSession(nativeOriginAttempt ? { snapshot: workspace, attemptId: nativeOriginAttempt } : undefined) : undefined}
               continueDisabled={!hasConnection || view.runtimeBlocked || busy} dismissedIdentity={view.dismissedRecoveryIdentity}
-              onContinue={() => void model.send(true)} onRepair={() => { setSettingsPage("connections");setSettings(true); }}
+              onContinue={() => void model.send(true)} onRepair={openConnectionRecovery}
               runtimeUpdate={(() => { const row = workspace.runtimes?.options.find(item => item.runtimeId === agent?.runtime.id);
                 return agent && model.supportsRuntimeForm?.() && row?.use === "confirm_update" && row.fingerprint ? { engine: agent.runtime.label, version: row.version } : null; })()}
               onConfirmUpdate={() => { const row = workspace.runtimes?.options.find(item => item.runtimeId === agent?.runtime.id);
@@ -868,7 +879,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
               onTypeAnswer={() => input.current?.focus()} onAnswer={(questionId, answer) => void model.answer(questionId, answer)} onPause={questionId => void model.pauseQuestion(questionId)} onRepair={() => { setSettingsPage("connections"); setSettings(true); }} /> : null}
             {!disconnected && liveTraceSupported ? <AssistantDraft model={model} t={t} follow={followPreview} /> : null}
             <WorkspaceWaiting key={`${scope}:${workspace.conversation.sessionId}`} model={model} t={t} name={agent?.identity.displayName ?? "Hara"} mascot={!agent || agent.kind === "main"} runtime={agent?.runtime.label ?? "Hara"} disabled={Boolean(disconnected) || view.runtimeChanging}
-              onExportStage={exportStageReport} onSettings={action => openSettingsPage(action === "change-connection" ? "connections" : "runtimes")} /><div ref={end} />
+              onExportStage={exportStageReport} onSettings={action => { if (action === "change-connection") openConnectionRecovery(); else openSettingsPage("runtimes"); }} /><div ref={end} />
           </div>}
       </div>
       {workspace && inChannel ? <LocalChannelComposer showAutonomy={false} key={`${scope}:${channelView.channelId}`} view={channelView} model={channels} colleagues={colleagues} t={t} disconnected={!!disconnected} hasConnection={hasConnection} configure={() => void connect()} /> : null}
@@ -938,6 +949,9 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
       <div className="wsd-card-actions"><button onClick={() => setRosterMove(null)}>{t("ws.cancel")}</button><button className="hs-btn pri" disabled={!sectionName.trim()} onClick={() => { updateRosterPref(rosterMove.agentId, { section: sectionName.trim() }); setRosterMove(null); }}>{r("move")}</button></div>
     </ShellDialog> : null}
     {onboarding.surface === "sheet" && !settings && workspace ? <WorkspaceOnboarding state={onboarding} model={model} workspace={workspace} steps={ONBOARDING_STEP_VIEWS} /> : null}
+    {recoveryTarget && workspace ? <WorkspaceConnectionResume key={JSON.stringify([recoveryTarget.workspaceId, recoveryTarget.resourceGeneration, recoveryTarget.conversation.sessionId, recoveryTarget.conversation.revision])}
+      model={model} captured={recoveryTarget} current={workspace} disabled={Boolean(disconnected) || view.loading || view.sending || view.pendingUnknown}
+      t={t} onClose={() => setConnectionResume(null)} onSettings={() => { setConnectionResume(null); openSettingsPage("connections"); }} /> : null}
     {settings ? <WorkspaceSettings key={`settings:${view.workspaceId}`} onboarding={onboarding.available && onboarding.workspaceId ? { workspaceId: onboarding.workspaceId, readOnly: onboarding.progress?.readOnly === true, rerun: async () => { const result = await onboarding.rerun(); if (result === "started") closeSettings(); return result; } } : undefined} mainModel={model} initialPage={settingsPage} root={root} production={production} theme={theme} updater={updates.controller} versionInfo={updates.info} updateAvailability={updates.availability} retryUpdateVersion={updates.retry}
       onClose={closeSettings} onCreateSkill={id => void draftSkill(id)} /> : null}
   </div></div></div></WorkspaceAgentAppearance.Provider>;

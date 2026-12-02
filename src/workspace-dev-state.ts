@@ -23,7 +23,7 @@ import { runtimeProxyView, type WorkspaceRuntimeProxyView } from "./workspace-ru
 import { ONBOARDING_CAPABILITY, ONBOARDING_STEPS_READY, onboardingView, type OnboardingFields, type OnboardingProgress } from "./workspace-onboarding-state.ts";
 import { WorkspaceRpcWaitError, WorkspaceViewError } from "./workspace-dev-errors.ts";
 import { CREATE_BATCH_CAPABILITY, CREATE_BATCH_LIMIT, createBatchView, type CreateBatchRow, type CreateBatchView } from "./workspace-create-batch.ts";
-import { connectionRecoveryReason, nativeSessionOriginAttempt, workspaceRecoveryIdentity } from "./workspace-resume.ts";
+import { connectionRecoveryRun, connectionRecoveryReason, nativeSessionOriginAttempt, workspaceRecoveryIdentity } from "./workspace-resume.ts";
 import type { UpdatePreferences } from "./workspace-updater-state";
 import type { AgentRuntimeId, AgentRuntimeOption } from "./client";
 import { agentAccent, agentAvatarStyle, type AgentAccent, type AgentAvatarStyle } from "./agent-visual.ts";
@@ -104,6 +104,7 @@ export interface WorkspaceDevSnapshot { workspaceId: string; resourceGeneration:
     folderAccessRequest?: unknown;
     nativeSessionFailure?: unknown;
     providerOutcome?: unknown;
+    connectionRecovery?: unknown;
     providerRequestRejection?: unknown;
     runtimeStages?: RuntimeStageReport[];
     liveTrace?: unknown;
@@ -114,8 +115,8 @@ export interface WorkspaceDevSnapshot { workspaceId: string; resourceGeneration:
     nativeSession?: { runtimeId: "codex" | "pi" | "claude"; revision: number; status: "empty" | "ready" | "recovery_needed" | "new_session_required";
       contextTokens: number | null; contextLimit: number | null; lastAttempt: { input: number; output: number; cachedInput: number }; lastResetRequestId: string | null };
     resumeAdmission?: { allowed: boolean; reason: string | null } } }
-interface PendingMessage { method: "workspace.session.send" | "workspace.session.resume" | "workspace.session.answer" | "workspace.session.decide"; payload: Record<string, unknown>;
-  message: string; state: "sending" | "unknown"; fromDraft?: boolean; replacedRecoveryIdentity?: string | null }
+interface PendingMessage { method: "workspace.session.send" | "workspace.session.resume" | "workspace.session.answer" | "workspace.session.decide" | "workspace.session.resumeWithConnection"; payload: Record<string, unknown>;
+  message: string; state: "sending" | "unknown"; expectedRunId?: string; fromDraft?: boolean; replacedRecoveryIdentity?: string | null }
 export type WorkspaceSessionRestart = "keep" | "fresh";
 export type RuntimeLoginSource = "host" | "isolated";
 /** Core runtime-form projection; absent on an older Core. Only "ready" is execution authority. */
@@ -660,11 +661,16 @@ export class WorkspaceDevModel {
   async editConnection(connectionId: string, input: Record<string, unknown>): Promise<boolean> {
     return Boolean(await this.saveConnection(input, connectionId));
   }
-  async changeConnection(connectionId: string, remove = false): Promise<void> {
+  async changeConnection(connectionId: string, remove = false, expected = this.view.workspace): Promise<void> {
+    const current = this.view.workspace;
+    if (!expected || !current || this.view.loading || this.key(expected) !== this.key(current)
+      || expected.connections.revision !== current.connections.revision)
+      throw new WorkspaceViewError("ws.notice.scopeChanged");
     await this.workspaceRequest(remove ? "workspace.connection.delete" : "workspace.connection.select", {
-      connectionId, expectedRevision: this.view.workspace!.connections.revision, ...(remove ? { approved: true } : {}) });
+      connectionId, expectedRevision: expected.connections.revision, ...(remove ? { approved: true } : {}) });
     await this.refresh();
   }
+  supportsConnectionResponses(): boolean { return this.rpc.supportsCapability?.("workspace.connection-responses.v1") === true; }
   supportsConnectionProbe(): boolean { return this.rpc.supportsCapability?.(CONNECTION_PROBE_CAPABILITY) === true; }
   async probeConnection(scope: ConnectionProbeScope): Promise<ConnectionProbeResult> {
     const { view } = this;
@@ -1304,16 +1310,22 @@ export class WorkspaceDevModel {
       this.liveTraceOwner = { key, epoch: this.epoch, requestId };
       this.setLiveTrace(null);
     }
-    this.pending.set(key, pending); this.update({ sending: true, pendingUnknown: false, error: "",
-      dismissedRecoveryIdentity: (!resume && !answer && !fresh) ? (workspaceRecoveryIdentity(workspace.conversation) ?? this.view.dismissedRecoveryIdentity) : this.view.dismissedRecoveryIdentity });
+    if (!resume && !answer && !fresh) this.update({ dismissedRecoveryIdentity: workspaceRecoveryIdentity(workspace.conversation) ?? this.view.dismissedRecoveryIdentity });
+    await this.dispatchMessage(key, pending, timingScope, requestId);
+  }
+
+  private async dispatchMessage(key: string, pending: PendingMessage, timingScope: ReturnType<typeof waitScope>, requestId: string): Promise<void> {
+    this.pending.set(key, pending); this.update({ sending: true, pendingUnknown: false, error: "" });
     try {
       const accepted = await this.rpc.request<{ runId?: string }>(pending.method, pending.payload);
-      if (decision && (typeof accepted?.runId !== "string" || !accepted.runId)) throw new WorkspaceRpcWaitError(pending.method);
+      if (pending.method === "workspace.session.decide" && (typeof accepted?.runId !== "string" || !accepted.runId)
+        || pending.expectedRunId && accepted?.runId !== pending.expectedRunId) throw new WorkspaceRpcWaitError(pending.method);
       this.waitClock.accept(timingScope, requestId, accepted?.runId); this.notifyWait();
       this.recordLiveTraceRun(requestId, accepted?.runId);
-      if (this.previewRequest?.requestId === pending.payload.requestId && accepted?.runId) {
-        if (this.previewRequest.runId && this.previewRequest.runId !== accepted.runId) this.clearPreview();
-        else this.previewRequest.runId = accepted.runId;
+      const preview = this.previewRequest;
+      if (preview && preview.requestId === requestId && accepted?.runId) {
+        if (preview.runId && preview.runId !== accepted.runId) this.clearPreview();
+        else preview.runId = accepted.runId;
       }
       if (this.pending.get(key) !== pending) return; this.pending.delete(key);
       const freshAccepted = this.acceptFreshTask(key, pending);
@@ -1336,6 +1348,38 @@ export class WorkspaceDevModel {
       if (error instanceof WorkspaceRpcWaitError) await this.checkReceipt(key, unknown);
     }
   }
+  supportsConnectionResume(): boolean { return this.rpc.supportsCapability?.("workspace.connection-resume.v1") === true; }
+
+  async resumeWithConnection(snapshot: WorkspaceDevSnapshot, scope: ConnectionProbeScope): Promise<void> {
+    const workspace = this.view.workspace;
+    const recovery = connectionRecoveryRun(workspace?.conversation);
+    const target = scope && connectionProbeScope(workspace, scope.connectionId);
+    const key = this.key(workspace);
+    if (!workspace || !recovery || !target || !this.supportsConnectionResume() || this.view.loading
+      || this.view.freshTask || this.view.runtimeChanging || this.view.runtimeBlocked || this.pending.has(key)
+      || this.key(snapshot) !== key || snapshot.conversation.sessionId !== workspace.conversation.sessionId
+      || snapshot.conversation.revision !== workspace.conversation.revision
+      || snapshot.conversation.runId !== recovery.runId || connectionProbeKey(target) !== connectionProbeKey(scope)) {
+      throw new WorkspaceViewError("ws.notice.scopeChanged");
+    }
+    const requestId = this.nonce();
+    const pending: PendingMessage = {
+      method: "workspace.session.resumeWithConnection", message: "", state: "sending", expectedRunId: recovery.runId,
+      payload: { workspaceId: workspace.workspaceId, expectedGeneration: workspace.resourceGeneration,
+        agentId: workspace.selectedAgentId, runId: recovery.runId, expectedConversationRevision: workspace.conversation.revision,
+        requestId, connectionId: scope.connectionId, expectedRevision: scope.revision, expectedConnectionRevision: scope.connectionRevision,
+        expectedCredentialGeneration: scope.credentialGeneration, approved: true },
+    };
+    const timingScope = waitScope(workspace);
+    const { runId, revision, runtimeStages, messageTimings } = workspace.conversation;
+    this.waitClock.begin(timingScope, requestId, [...(runtimeStages ?? []).map(row => row.attemptId),
+      ...(messageTimings ?? []).map(row => row.attemptId)], { runId, revision });
+    if (this.supportsLiveTrace()) {
+      this.liveTraceOwner = { key, epoch: this.epoch, requestId };
+      this.setLiveTrace(null);
+    }
+    await this.dispatchMessage(key, pending, timingScope, requestId);
+  }
   async verifyPending(): Promise<void> {
     const key = this.key(), pending = this.pending.get(key);
     if (this.nativeResets.get(key)?.state === "unknown") { await this.refresh(); return; }
@@ -1348,7 +1392,9 @@ export class WorkspaceDevModel {
         "workspace.session.receipt", { workspaceId, expectedGeneration, agentId, requestId });
       if (this.pending.get(key) !== pending) return;
       if (receipt.workspaceId !== workspaceId || receipt.agentId !== agentId || receipt.resourceGeneration !== expectedGeneration || receipt.requestId !== requestId
-        || !["accepted", "rejected", "unknown"].includes(receipt.state) || (receipt.state === "accepted" && !receipt.runId)) throw new WorkspaceViewError("ws.notice.invalidReceipt");
+        || !["accepted", "rejected", "unknown"].includes(receipt.state)
+        || (receipt.state === "accepted" && (!receipt.runId || pending.expectedRunId
+          && (receipt.runId !== pending.expectedRunId || receipt.reason !== "connection_switched")))) throw new WorkspaceViewError("ws.notice.invalidReceipt");
       if (receipt.state === "unknown") {
         if (this.key() === key) this.update({ syncNotice: "ws.notice.receiptPending" }); return;
       }

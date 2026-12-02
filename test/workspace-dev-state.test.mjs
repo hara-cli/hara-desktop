@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { connectionProbeScope } from "../src/workspace-connection-probe.ts";
 import { WorkspaceDevModel } from "../src/workspace-dev-state.ts";
 import { WorkspaceRpcWaitError } from "../src/workspace-dev-errors.ts";
 import { workspaceConversationReplying, workspaceRecoveryState } from "../src/workspace-resume.ts";
@@ -718,4 +719,70 @@ test("workspace.changed replaces the scoped runtime snapshot and ignores another
   f.model.workspaceChanged("A");
   await tick();
   assert.equal(f.model.getSnapshot().workspace.runtimeOptions[0].selectable, true);
+});
+
+const replacementId = "mc_00000000-0000-4000-8000-000000000008";
+const blockedRun = "00000000-0000-4000-8000-000000000009";
+function connectionRecoveryFixture(capable = true) {
+  const f = fixture(true, capable ? ["workspace.connection-resume.v1"] : []);
+  const blocked = () => {
+    const workspace = snapshot();
+    return { ...workspace, syntheticOnly: false, executionMode: "workspace", connections: { revision: 4, defaultConnectionId: "original", connections: [
+      { id: replacementId, status: "active", revision: 2, credentialGeneration: "gen_test", keySaved: true },
+    ] }, conversation: { ...workspace.conversation, revision: 8, runId: blockedRun, state: "blocked", taskState: "blocked",
+      connectionRecovery: { runId: blockedRun, connectionId: "original" } } };
+  };
+  f.handlers["workspace.select"] = blocked;
+  f.handlers["workspace.snapshot"] = blocked;
+  return { ...f, blocked };
+}
+test("confirmed G5 resumes the same run with the captured target and leaves the default unchanged", async () => {
+  const { model, calls, handlers, ready } = connectionRecoveryFixture();
+  await ready();
+  const workspace = model.getSnapshot().workspace;
+  handlers["workspace.session.resumeWithConnection"] = async () => ({ runId: blockedRun, duplicate: false });
+  await model.resumeWithConnection(workspace, connectionProbeScope(workspace, replacementId));
+  assert.deepEqual(calls.filter(row => row.method.startsWith("workspace.session.")), [{
+    method: "workspace.session.resumeWithConnection", params: { workspaceId: "A", expectedGeneration: "generation-1", agentId: "main",
+      runId: blockedRun, expectedConversationRevision: 8, requestId: "nonce-1", connectionId: replacementId,
+      expectedRevision: 4, expectedConnectionRevision: 2, expectedCredentialGeneration: "gen_test", approved: true },
+  }]);
+  assert.equal(model.getSnapshot().workspace.connections.defaultConnectionId, "original");
+});
+
+test("old capability, changed conversation and changed key all stop G5 before dispatch", async () => {
+  for (const gate of ["old", "conversation", "key"]) {
+    const { model, calls, blocked, handlers, ready } = connectionRecoveryFixture(gate !== "old");
+    await ready();
+    const original = model.getSnapshot().workspace, target = connectionProbeScope(original, replacementId);
+    if (gate !== "old") {
+      const current = blocked();
+      if (gate === "conversation") current.conversation.revision++;
+      else current.connections.connections[0].credentialGeneration = "gen_rotated";
+      handlers["workspace.snapshot"] = () => current;
+      await model.refresh();
+    }
+    await assert.rejects(model.resumeWithConnection(original, target), { messageKey: "ws.notice.scopeChanged" });
+    assert.equal(calls.filter(row => row.method === "workspace.session.resumeWithConnection").length, 0);
+  }
+});
+
+test("lost G5 ACK is verified with the same nonce; an alien run receipt stays pending", async () => {
+  const { model, calls, handlers, ready } = connectionRecoveryFixture();
+  await ready();
+  const original = model.getSnapshot().workspace, target = connectionProbeScope(original, replacementId);
+  handlers["workspace.session.resumeWithConnection"] = async () => { throw new Error("connection interrupted"); };
+  let runId = "alien";
+  handlers["workspace.session.receipt"] = params => ({ ...params, resourceGeneration: params.expectedGeneration,
+    state: "accepted", runId, reason: "connection_switched" });
+  await model.resumeWithConnection(original, target);
+  assert.equal(model.getSnapshot().pendingUnknown, true);
+  await assert.rejects(model.resumeWithConnection(original, target), { messageKey: "ws.notice.scopeChanged" });
+  await model.verifyPending();
+  assert.equal(model.getSnapshot().pendingUnknown, true);
+  runId = blockedRun;
+  await model.verifyPending();
+  assert.equal(model.getSnapshot().pendingUnknown, false);
+  assert.equal(calls.filter(row => row.method === "workspace.session.resumeWithConnection").length, 1);
+  assert.deepEqual(calls.filter(row => row.method === "workspace.session.receipt").map(row => row.params.requestId), ["nonce-1", "nonce-1"]);
 });

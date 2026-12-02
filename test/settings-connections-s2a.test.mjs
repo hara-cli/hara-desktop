@@ -34,7 +34,11 @@ const page = (ws, locale) => render(createElement(module.exports.WorkspaceConnec
 for (const locale of ["zh-Hans", "en", "zh-Hant"]) test(`connection rows keep the main task visible and move URLs and long notes into Advanced (${locale})`, () => {
   const t = settingsTranslator(makeT(locale)), html = page(workspace([row("one"), row("two")]), locale);
   const fold = html.indexOf('data-settings-advanced="connections"'), before = html.slice(0, fold), inside = html.slice(fold);
-  for (const text of ["OpenRouter", t("ws.connections.setCurrent"), t("ws.connections.add"), t("ws.connections.currentSemantics")]) assert.ok(before.includes(text), text);
+  for (const text of ["OpenRouter", t("ws.connections.add"), t("ws.connections.currentSemantics")]) assert.ok(before.includes(text), text);
+  assert.match(before, /wss-connection-list/);
+  assert.equal(before.includes(t("ws.connections.setCurrent")), false, "switch lives in the row menu rather than a duplicate inline button");
+  const reordered = page(workspace([row("two"), row("one")]), locale);
+  assert.ok(reordered.indexOf("OpenRouter") < reordered.indexOf("<strong>Local"), "current connection is displayed first");
   assert.equal(before.includes("one.example.invalid"), false, "service URL is not shown on the row");
   assert.ok(inside.includes("https://one.example.invalid/v1") && inside.includes("https://two.example.invalid/v1"), "URLs remain readable under Advanced");
   assert.ok(inside.includes(esc(t("ws.connections.keyNote"))) && inside.includes(esc(t("ws.connections.scopeNote"))));
@@ -43,9 +47,12 @@ for (const locale of ["zh-Hans", "en", "zh-Hant"]) test(`connection rows keep th
   assert.ok(before.includes(`aria-label="${t("ws.settings.rowMenu", { name: "OpenRouter" })}"`));
 });
 
-test("delete from the row menu still goes through the original confirmation and RPC", () => {
-  assert.match(panels, /\{ id: "delete", label: t\("ws\.connections\.deleteMenu"\), danger: true, onSelect: \(\) => \{ setNotice\(""\); setConfirmDelete\(connection\); \} \}/);
-  assert.match(panels, /onClick=\{\(\) => void perform\(\(\) => model\.changeConnection\(confirmDelete\.id, true\)\)\}>\{t\("ws\.connections\.deleteConfirm"\)\}/);
+test("delete confirmation captures the catalog and verifies the successor before deleting", () => {
+  assert.match(panels, /setDeleteSnapshot\(workspace\); setConfirmDelete\(connection\)/);
+  assert.match(panels, /model\.changeConnection\(replacement, false, expected\)/);
+  assert.match(panels, /next\.connections\.defaultConnectionId !== replacement/);
+  assert.match(panels, /model\.changeConnection\(confirmDelete\.id, true, expected\)/);
+  assert.match(panels, /onClick=\{deleteConnection\}/);
 });
 
 for (const locale of ["zh-Hans", "en", "zh-Hant"]) test(`states that need the user are pinned bars with one action (${locale})`, () => {
