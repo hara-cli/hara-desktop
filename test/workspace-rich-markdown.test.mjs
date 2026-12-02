@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { workspaceCodeTooLong, workspaceRichStreamBoundary } from "../src/workspace-rich-markdown.ts";
 import { highlightWorkspaceCode } from "../src/workspace-syntax.ts";
+import { requestWorkspaceSyntax } from "../src/workspace-syntax-client.ts";
 
 test("the coloring budget counts UTF-8 bytes, lines, and individual line length", () => {
   const within = "x".repeat(4096);
@@ -36,4 +37,69 @@ test("syntax coloring preserves all source text and returns only fixed semantic 
   assert.deepEqual([...used].filter(category => category && !["keyword", "string", "number", "comment", "function", "type"].includes(category)), []);
   assert.equal(await highlightWorkspaceCode("fixture", "toString"), null);
   assert.equal(await highlightWorkspaceCode("fixture", "../../app"), null);
+});
+
+class FixtureWorker {
+  static instances = [];
+  onmessage = null;
+  requests = [];
+  terminated = false;
+  constructor(url, options) {
+    assert.equal(url.pathname.endsWith("/workspace-syntax-worker.ts"), true);
+    assert.equal(options.type, "module");
+    FixtureWorker.instances.push(this);
+  }
+  postMessage(request) { this.requests.push(request); }
+  terminate() { this.terminated = true; }
+  answer(lines) { this.onmessage?.({ data: { id: this.requests.at(-1).id, lines } }); }
+}
+
+test("a stalled worker ends at the budget and its queued neighbor gets a new worker", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const saved = globalThis.Worker;
+  globalThis.Worker = FixtureWorker;
+  try {
+    const scope = new AbortController();
+    const stalled = requestWorkspaceSyntax("fixture stalled job", "sql", scope.signal);
+    const next = requestWorkspaceSyntax("const n = 1", "ts", scope.signal);
+    const first = FixtureWorker.instances.at(-1);
+    assert.equal(first.requests.length, 1);
+    t.mock.timers.tick(1_499);
+    assert.equal(first.terminated, false);
+    t.mock.timers.tick(1);
+    assert.equal(first.terminated, true);
+    assert.equal(await stalled, null);
+    const second = FixtureWorker.instances.at(-1);
+    assert.notEqual(first, second);
+    assert.equal(second.requests[0].language, "ts");
+    first.answer([[{ content: "late" }]]);
+    second.answer([[{ content: "const", category: "keyword" }]]);
+    assert.deepEqual(await next, [[{ content: "const", category: "keyword" }]]);
+    const last = requestWorkspaceSyntax("queued", "ts", scope.signal);
+    scope.abort();
+    assert.equal(await last, null);
+    assert.equal(second.terminated, true);
+  } finally { globalThis.Worker = saved; }
+});
+
+test("aborting a document cancels active and queued blocks without respawning workers for the old scope", async () => {
+  const saved = globalThis.Worker;
+  globalThis.Worker = FixtureWorker;
+  try {
+    const scope = new AbortController();
+    const count = FixtureWorker.instances.length;
+    const prompts = Array.from({ length: 18 }, (_, i) => requestWorkspaceSyntax(`value ${i}`, "ts", scope.signal));
+    assert.equal(await prompts.at(-1), null, "only one active and sixteen waiting");
+    assert.equal(FixtureWorker.instances.length, count + 1);
+    scope.abort();
+    assert.deepEqual(await Promise.all(prompts), Array(18).fill(null));
+    assert.equal(FixtureWorker.instances.length, count + 1);
+    assert.equal(FixtureWorker.instances.at(-1).terminated, true);
+  } finally { globalThis.Worker = saved; }
+});
+
+test("highlighting declines a token stream large enough to cause a big DOM update", async () => {
+  const code = Array.from({ length: 3_000 }, () => 'console.log("fixture", 42);').join("\n");
+  assert.equal(workspaceCodeTooLong(code, code.split("\n")), false);
+  assert.equal(await highlightWorkspaceCode(code, "js"), null);
 });

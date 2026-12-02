@@ -47,6 +47,7 @@ const highlighter = createHighlighterCore({
   engine: createJavaScriptRegexEngine({ forgiving: true }),
 });
 const loaded = new Map<string, Promise<void>>();
+const MAX_PAINT_TOKENS = 8_192;
 
 export async function highlightWorkspaceCode(source: string, label: string): Promise<SyntaxToken[][] | null> {
   const language = (Object.hasOwn(aliases, label) ? aliases[label] : label) as keyof typeof languages;
@@ -58,7 +59,9 @@ export async function highlightWorkspaceCode(source: string, label: string): Pro
     loaded.set(language, loading);
   }
   await loading;
-  return engine.codeToTokensBase(source, { lang: language, theme: "hara-syntax" }).map(line => line.map(token => ({
+  const raw = engine.codeToTokensBase(source, { lang: language, theme: "hara-syntax" });
+  if (raw.reduce((count, line) => count + line.length, 0) > MAX_PAINT_TOKENS) return null;
+  return raw.map(line => line.map(token => ({
     content: token.content,
     category: token.color ? categoryColors.get(token.color.toLowerCase()) : undefined,
   })));

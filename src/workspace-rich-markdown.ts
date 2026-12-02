@@ -1,6 +1,7 @@
 import { marked } from "marked";
 import type { makeT } from "./i18n";
 import type { SyntaxToken } from "./workspace-syntax";
+import { requestWorkspaceSyntax } from "./workspace-syntax-client.ts";
 
 type T = ReturnType<typeof makeT>;
 const MAX_CODE_BYTES = 512 * 1024;
@@ -57,7 +58,7 @@ export function prepareWorkspaceMarkdown(root: HTMLElement, t: T) {
   const visible: Array<{ element: HTMLElement; paint: () => void }> = [];
   const disposals: Array<() => void> = [];
   const copyTargets: WorkspaceCodeCopyTarget[] = [];
-  let disposed = false;
+  const syntaxScope = new AbortController();
   for (const pre of root.querySelectorAll<HTMLPreElement>("pre")) {
     const code = pre.querySelector<HTMLElement>(":scope > code");
     if (!code) continue;
@@ -87,12 +88,12 @@ export function prepareWorkspaceMarkdown(root: HTMLElement, t: T) {
     }
     if (lines.length > 16) expandButton(group, t, lines.length, expanded => pre.classList.toggle("is-folded", !expanded));
     if (!tooLong && language && source) visible.push({ element: pre, paint: () => {
-      void import("./workspace-syntax").then(({ highlightWorkspaceCode }) => highlightWorkspaceCode(source, language)).then(lines => {
-        if (!disposed && lines && root.contains(code)) {
+      void requestWorkspaceSyntax(source, language, syntaxScope.signal).then(lines => {
+        if (!syntaxScope.signal.aborted && lines && root.contains(code)) {
           paintSyntax(code, source, lines);
           if (code.textContent === source) code.append("\n");
         }
-      }).catch(() => { /* Keep the original plain text if a grammar is unavailable. */ });
+      });
     } });
   }
   for (const table of root.querySelectorAll<HTMLTableElement>("table")) {
@@ -154,7 +155,7 @@ export function prepareWorkspaceMarkdown(root: HTMLElement, t: T) {
     }) : null;
   for (const item of visible) if (visibility) visibility.observe(item.element); else item.paint();
   return { copyTargets, dispose() {
-    disposed = true;
+    syntaxScope.abort();
     visibility?.disconnect();
     disposals.forEach(dispose => dispose());
   } };
