@@ -91,26 +91,30 @@ test("a push arriving during refresh schedules another snapshot and retains fina
  assert.equal(reads,2);assert.equal(f.model.getSnapshot().workspace.conversation.messageTimings[0].points.T9,8000);
 });
 const require=createRequire(import.meta.url),root=fileURLToPath(new URL("../",import.meta.url));
-const bundle=await build({stdin:{contents:'export { Transcript } from "./src/WorkspaceLocalDev.tsx";export { WorkspaceTimingChip, WorkspaceWaiting, friendlyTool } from "./src/WorkspaceWaitTiming.tsx"; export { currentProviderFailure, waitFailureKind } from "./src/wait-timing.ts";',resolveDir:root,loader:"tsx"},bundle:true,format:"cjs",platform:"node",jsx:"automatic",external:["react"],loader:{".css":"empty",".svg":"dataurl"},write:false});
+const bundle=await build({stdin:{contents:'export { Transcript } from "./src/WorkspaceLocalDev.tsx";export { WorkspaceWaiting, friendlyTool } from "./src/WorkspaceWaitTiming.tsx"; export { currentProviderFailure, waitFailureKind } from "./src/wait-timing.ts";',resolveDir:root,loader:"tsx"},bundle:true,format:"cjs",platform:"node",jsx:"automatic",external:["react"],loader:{".css":"empty",".svg":"dataurl"},write:false});
 const module={exports:{}};new Function("require","module","exports",bundle.outputFiles[0].text)(require,module,module.exports);
 const React=require("react"),{renderToStaticMarkup}=require("react-dom/server");
-test("M1 renders timing below bubbles with a slow dot and folded failures in all locales",()=>{
- for(const locale of ["en","zh-Hans","zh-Hant"]){const t=makeT(locale),done=report({state:"completed",durationMs:8200}),history=[{role:"user",content:"question"},{role:"assistant",text:"answer",tools:[]}];
- const render=(extra={})=>renderToStaticMarkup(React.createElement(module.exports.Transcript,{history,stages:[done],messageTimings:[timing({T5:1000,T8:6000,T9:8200})],conversation:c({state:"completed",taskState:"completed",completion:{state:"verified"}}),t,...extra}));
- const html=render();assert.ok(html.includes("wsd-timing-chip"));assert.ok(html.includes("8.2s"));assert.equal(html.includes("✓"),false);assert.ok(html.indexOf("wsd-bubble")<html.indexOf("hd-message-meta"));assert.equal(html.includes("wsd-runtime-stages"),false);assert.equal(html.includes("ws.wait."),false);
- assert.equal(render({messageTimings:[timing({T8:6000})]}).includes("✓"),false);
- const slow=render({stages:[report({state:"completed",durationMs:32000})],messageTimings:[timing({T8:30000,T9:32000})]});assert.ok(slow.includes("hd-slow-dot"));assert.equal(slow.replace(/<[^>]*>/g,"").includes(t("ws.wait.slow")),false);assert.equal(slow.includes("wsd-runtime-stages"),false);
- const failed=render({stages:[report({state:"error",durationMs:8000,errorKind:"runtime_network"})]});assert.ok(failed.includes("wsd-runtime-stages"));assert.equal(failed.includes('open=""'),false);
- assert.equal(module.exports.friendlyTool("private-tool-name",t),t("ws.wait.tool.generic"));}
+test("normal chat shows one menu entry and keeps technical details out of the timeline",()=>{
+ for(const locale of ["en","zh-Hans","zh-Hant"]){
+   const t=makeT(locale), history=[{role:"user",content:"question"},{role:"assistant",text:"answer",tools:[]}];
+   const render=(stage)=>renderToStaticMarkup(React.createElement(module.exports.Transcript,{history,stages:[stage],t,onViewLog(){}}));
+   const html=render(report({state:"completed",durationMs:32000}));
+   assert.doesNotMatch(html,/wsd-timing-chip|hd-slow-dot|wsd-runtime-stages|32s/);
+   assert.ok(html.includes(t("ws.trace.log")));
+   const failed=render(report({state:"error",durationMs:8000,errorKind:"runtime_network"}));
+   assert.match(failed,/data-trace-result="error"/);
+   assert.doesNotMatch(failed,/wsd-runtime-stages|open=""/);
+   assert.equal(module.exports.friendlyTool("private-tool-name",t),t("ws.wait.tool.generic"));
+ }
 });
-test("full diagnostics remains opt-in, compaction stays at its absolute boundary",()=>{
+test("compaction stays at its absolute boundary",()=>{
  const t=makeT("en"),value={id:uuid(12),agentId:ids.agentId,sessionId:ids.sessionId,runId:ids.runId,at:new Date(0).toISOString(),runtimeId:"codex",method:"codex-native",status:"completed",historyStart:2,beforeTokens:null,afterTokens:null,summary:{goals:[],decisions:[],unfinished:[],references:[],cards:[],recent:[]},usage:{requests:1,inputTokens:null,outputTokens:null,cachedInputTokens:null}};
- const html=renderToStaticMarkup(React.createElement(module.exports.Transcript,{history:[{role:"user",content:"one"},{role:"assistant",text:"two",tools:[]},{role:"user",content:"three"}],compactions:[value],stages:[report({state:"completed",durationMs:8000})],t,alwaysShowTimingDiagnostics:true}));
- assert.ok(html.indexOf("two")<html.indexOf("wsd-context-compaction"));assert.ok(html.indexOf("wsd-context-compaction")<html.indexOf("three"));assert.ok(html.includes("wsd-runtime-stages"));assert.equal(html.includes('open=""'),false);
+ const html=renderToStaticMarkup(React.createElement(module.exports.Transcript,{history:[{role:"user",content:"one"},{role:"assistant",text:"two",tools:[]},{role:"user",content:"three"}],compactions:[value],stages:[report({state:"completed",durationMs:8000})],t,onViewLog(){}}));
+ assert.ok(html.indexOf("two")<html.indexOf("wsd-context-compaction"));assert.ok(html.indexOf("wsd-context-compaction")<html.indexOf("three"));assert.doesNotMatch(html,/wsd-runtime-stages/);
 });
-test("normal chat has no busy interval; reduced motion and accessible popover exits are implemented",()=>{
- const source=readFileSync(new URL("../src/WorkspaceLocalDev.tsx",import.meta.url),"utf8"),ui=readFileSync(new URL("../src/WorkspaceWaitTiming.tsx",import.meta.url),"utf8"),css=readFileSync(new URL("../src/wait-timing.css",import.meta.url),"utf8");
- assert.equal(source.includes('setInterval(() => { void model.refresh(); }, 1000)'),false);assert.ok(ui.includes('event.key === "Escape"'));assert.ok(ui.includes('aria-expanded={open}'));assert.ok(css.includes('prefers-reduced-motion'));assert.ok(css.includes('[data-motion="off"]'));
+test("normal chat has no busy interval, and its log entry uses the accessible message menu",()=>{
+ const source=readFileSync(new URL("../src/WorkspaceLocalDev.tsx",import.meta.url),"utf8"),menu=readFileSync(new URL("../src/MessageActions.tsx",import.meta.url),"utf8"),css=readFileSync(new URL("../src/wait-timing.css",import.meta.url),"utf8");
+ assert.equal(source.includes('setInterval(() => { void model.refresh(); }, 1000)'),false);assert.ok(menu.includes('event.key === "Escape"'));assert.ok(menu.includes('log.open()'));assert.ok(css.includes('prefers-reduced-motion'));assert.ok(css.includes('[data-motion="off"]'));
 });
 
 test("a dropped terminal push is recovered after three stale seconds without replay",async t=>{

@@ -16,7 +16,7 @@ test("blocked and error checkpoints replace replying even while a physical reque
     assert.equal(workspaceConversationReplying(conversation), false);
     assert.equal(render(h(WorkspaceTaskActivity, { conversation, name: "Hara", t })), "");
     const card = render(h(WorkspaceTaskRecovery, { conversation, t, disabled: false, onContinue() {}, onRepair() {} }));
-    assert.ok(card.includes('role="alert"')); assert.ok(card.includes("Synthetic budget limit &lt;exceeded&gt;"));
+    assert.ok(card.includes('role="alert"')); assert.ok(card.includes(t("ws.resume.failureUnknown"))); assert.doesNotMatch(card, /Synthetic budget limit/);
     assert.ok(card.includes(t("ws.resume.budget"))); assert.ok(/<button[^>]*disabled/.test(card));
   }
 });
@@ -34,7 +34,7 @@ test("only active work shows replying; completion, cancellation and a retained q
   for (const state of ["error", "failed"]) {
     const conversation = { state, taskState: null, blockReason: "Synthetic failure" };
     assert.equal(render(h(WorkspaceTaskActivity, { conversation, name: "Hara", t })), "");
-    assert.ok(render(h(WorkspaceTaskRecovery, { conversation, t, disabled: false, onContinue() {}, onRepair() {} })).includes("Synthetic failure"));
+    assert.ok(render(h(WorkspaceTaskRecovery, { conversation, t, disabled: false, onContinue() {}, onRepair() {} })).includes(t("ws.resume.failureUnknown")));
   }
 });
 test("all connection recovery reasons replace generic continuation with repair guidance in three languages", () => {
@@ -110,7 +110,7 @@ test("error and failed checkpoints always explain the failure, including a missi
       const conversation = { state, taskState, blockReason };
       const html = render(h(WorkspaceTaskRecovery, { ...props, conversation }));
       assert.ok(html.includes('role="alert"'));
-      assert.ok(html.includes(blockReason?.trim() ? "Synthetic failure &lt;details&gt;" : t("ws.resume.failureUnknown")));
+      assert.ok(html.includes(t("ws.resume.failureUnknown"))); assert.doesNotMatch(html, /Synthetic failure/);
       assert.equal(html.includes("<details>"), false);
     }
     for (const reason of CONNECTION_RECOVERY_REASONS) {
@@ -295,8 +295,9 @@ test("only current Codex origin evidence renders the reset card in each locale",
   const props = {conversation,runtimeStages:[terminal],t,disabled:false,onContinue(){},onRepair(){},onNewSession(){}};
   const html = render(h(WorkspaceTaskRecovery,props));
   assert.match(html,/data-recovery="native-origin"/);
-  assert.ok(html.includes(messages[locale]) && html.includes(t("ws.native.recoveryTitle")));
-  assert.ok(render(h(WorkspaceTaskRecovery,{...props,conversation:{...conversation,blockReason:null}})).includes(t("ws.native.newHint")));
+  assert.ok(html.includes(t("ws.native.originMismatch")) && html.includes(t("ws.native.recoveryTitle")));
+  assert.equal(html.includes(messages[locale]), false);
+  assert.ok(render(h(WorkspaceTaskRecovery,{...props,conversation:{...conversation,blockReason:null}})).includes(t("ws.native.originMismatch")));
   assert.equal((html.match(/data-new-native-session/g)??[]).length,1);
   assert.doesNotMatch(html,/data-recovery-retry/);
   assert.doesNotMatch(render(h(WorkspaceTaskRecovery,{...props,onNewSession:undefined})),/data-new-native-session/);

@@ -1,3 +1,4 @@
+import { PAUSED_CLOSEOUT_CAPABILITY } from "./workspace-paused-closeout.ts";
 import { approvalExpired, closedInteractions, INTERACTION_LIFECYCLE } from "./workspace-interaction-lifecycle.ts";
 import { workspaceQuestionDetails, type WorkspaceQuestionDecision } from "./workspace-question-details.ts";
 import { DEFAULT_RUNTIME_PLATFORM, type WorkspaceRuntimePlatform } from "./runtime-platform.ts";
@@ -106,6 +107,7 @@ export interface WorkspaceDevSnapshot { workspaceId: string; resourceGeneration:
     folderAccessRequest?: unknown;
     nativeSessionFailure?: unknown;
     providerOutcome?: unknown;
+    pausedCloseout?: unknown;
     connectionRecovery?: unknown;
     providerRequestRejection?: unknown;
     runtimeStages?: RuntimeStageReport[];
@@ -181,6 +183,7 @@ export class WorkspaceDevModel {
   private liveTraceOwner?: { key: string; epoch: number; requestId: string; runId?: string };
   private liveTraceFrame: WorkspaceLiveTrace | null = null;
   private readonly liveTraceListeners = new Set<() => void>();
+  supportsPausedCloseout(): boolean { return this.rpc.supportsCapability?.(PAUSED_CLOSEOUT_CAPABILITY) === true; }
   supportsProviderOutcome(): boolean { return this.rpc.supportsCapability?.("workspace.provider-outcome.v1") === true; }
   supportsLiveTrace(): boolean { return this.rpc.supportsCapability?.(LIVE_TRACE_CAPABILITY) === true; }
   getLiveTraceSnapshot = (): WorkspaceLiveTrace | null => {

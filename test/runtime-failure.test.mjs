@@ -46,8 +46,7 @@ test("all categories render distinct localized explanations and summaries withou
     const t = makeT(locale), html = render(h(WorkspaceTaskRecovery, props("PRIVATE " + envelope({ runtime, kind }) + " PRIVATE", locale, runtime)));
     assert.ok(html.includes(`data-failure-kind="${kind}"`));
     assert.ok(html.includes(t(`ws.resume.runtime.${kind}.title`).replace(/'/g, "&#x27;")));
-    assert.ok(html.includes('data-runtime-diagnostic="true"'));
-    assert.ok(html.includes(t("ws.runtimeDiagnostic.copy")));
+    assert.doesNotMatch(html, /data-runtime-diagnostic|0\.163\.0/);
     assert.doesNotMatch(html, /PRIVATE|hara_runtime_failure_v1|ws\.resume\.|ws\.runtimeDiagnostic\.|Raft/);
     assert.match(html, /data-recovery-retry="true"/);
   }
@@ -146,7 +145,7 @@ test("legacy auth-required records do not assert the host is signed out", () => 
 test("Pi diagnostics use Hara connection repair and never offer a native or private login", () => {
   for (const locale of ["en", "zh-Hans", "zh-Hant"]) {
     const html=render(h(WorkspaceTaskRecovery,props(envelope({runtime:"pi",version:"1.5.0",loginSource:"isolated"}),locale,"pi")));
-    assert.match(html,/data-runtime-diagnostic="true"/);assert.match(html,/data-runtime-connection-guidance="true"/);
+    assert.doesNotMatch(html,/data-runtime-diagnostic|1\.5\.0/);assert.match(html,/data-runtime-connection-guidance="true"/);
     assert.equal(html.includes(makeT(locale)("ws.runtimeDiagnostic.piConnection")),true);
     assert.equal(html.includes(makeT(locale)("ws.runtimeDiagnostic.homeMismatch")),false);
     assert.doesNotMatch(html,/data-runtime-login-guidance|codex login|opencode auth login|pi login/);
@@ -170,8 +169,8 @@ test("inherited extension diagnostics remain closed, backward compatible and loc
     assert.equal(Object.hasOwn(parseRuntimeFailure(envelope({ runtime }), runtime), "extensionsIsolation"), false);
     for (const locale of ["en", "zh-Hans", "zh-Hant"]) {
       const html = render(h(WorkspaceTaskRecovery, props(error, locale, runtime)));
-      assert.ok(html.includes(makeT(locale)("ws.runtimeDiagnostic.extensionsIsolation")));
-      assert.ok(html.includes(makeT(locale)("ws.runtimes.extensionsInherited")));
+      assert.equal(html.includes(makeT(locale)("ws.runtimeDiagnostic.extensionsIsolation")), false);
+      assert.ok(runtimeDiagnosticSummary(parseRuntimeFailure(error, runtime), makeT(locale)).includes(makeT(locale)("ws.runtimes.extensionsInherited")));
       assert.doesNotMatch(html, /extensionsIsolation: inherited/);
     }
   }
@@ -183,7 +182,7 @@ test("inherited extension diagnostics remain closed, backward compatible and loc
 });
 
 
-test("redacted native first line survives escaped JSON and appears first in card and clipboard summary", async () => {
+test("redacted native first line survives legacy diagnostic serialization and stays outside the conversation", async () => {
   const firstLine = 'Error: invalid transport in mcp_servers."disabled" {transport}';
   for (const runtime of ["codex", "copilot", "cursor", "grok"]) for (const locale of ["en", "zh-Hans", "zh-Hant"]) {
     const error = envelope({ runtime, errorFirstLine: firstLine, ...(runtime === "codex" ? {} : { extensionsIsolation: "inherited" }) });
@@ -192,7 +191,7 @@ test("redacted native first line survives escaped JSON and appears first in card
     const summary = runtimeDiagnosticSummary(parsed, makeT(locale));
     assert.ok(summary.split("\n")[0].endsWith(firstLine));
     const html = render(h(WorkspaceTaskRecovery, props(error, locale, runtime)));
-    assert.match(html, /Error: invalid transport/);
+    assert.doesNotMatch(html, /Error: invalid transport/);
     const copied = []; await copyRuntimeDiagnostic(summary, async text => copied.push(text));
     assert.equal(copied[0], summary);
   }
@@ -232,7 +231,7 @@ test("native recovery shows the specific safe reason and manual restore retry on
     assert.ok(html.includes('data-native-failure-kind="timeout"'));
     assert.ok(html.includes(t("ws.native.restoreTimeout", { seconds: 10 })));
     assert.ok(html.includes(t("ws.native.retryRestore"))); assert.ok(html.includes(t("ws.native.new")));
-    assert.ok(html.includes("thread/resume")); assert.ok(html.includes('data-runtime-diagnostic="true"'));
+    assert.doesNotMatch(html, /thread\/resume|data-runtime-diagnostic/);
     assert.equal(clicks, 0); assert.deepEqual(p.conversation, before);
     assert.doesNotMatch(html, /PRIVATE|hara_runtime_failure_v1|ws\.runtimeDiagnostic\.|ws\.native\./);
     for (const lock of [{ disabled: true }, { continueDisabled: true }, { conversation: { ...p.conversation, state: "draining" } },
@@ -244,7 +243,7 @@ test("native recovery shows the specific safe reason and manual restore retry on
     for (const other of [{ kind: "timeout", rpcMethod: "turn/start", rpcTimeoutMs: 10000 }, { kind: "runtime_auth_rejected" }]) {
       const next = render(h(WorkspaceTaskRecovery, { ...p, conversation: { ...p.conversation, blockReason: envelope(other) } }));
       assert.ok(next.includes(t(`ws.resume.runtime.${other.kind}.body`)));
-      assert.ok(next.includes('data-runtime-diagnostic="true"'));
+      assert.doesNotMatch(next, /data-runtime-diagnostic/);
       assert.equal(next.includes("data-recovery-retry"), false, "unknown delivery never offers a restore retry");
     }
     const contextFull = render(h(WorkspaceTaskRecovery, { ...p, conversation: { ...p.conversation, nativeSession: { status: "new_session_required" } } }));

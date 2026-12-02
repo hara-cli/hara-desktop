@@ -115,13 +115,13 @@ test("snapshot and push require the accepted run in the original window selectio
 });
 
 const bundled = await build({
-  stdin: { contents: 'export { WorkspaceTraceStatus, WorkspaceTraceSummary } from "./src/WorkspaceLiveTrace.tsx"; export { Transcript } from "./src/WorkspaceLocalDev.tsx";',
+  stdin: { contents: 'export { WorkspaceTraceStatus, WorkspaceTraceResult } from "./src/WorkspaceLiveTrace.tsx"; export { Transcript } from "./src/WorkspaceLocalDev.tsx";',
     resolveDir: fileURLToPath(new URL("../", import.meta.url)), loader: "tsx" },
   bundle: true, format: "cjs", platform: "node", jsx: "automatic", external: ["react"], loader: { ".css": "empty", ".svg": "dataurl" }, write: false,
 });
 const compiled = { exports: {} };
 new Function("require", "module", "exports", bundled.outputFiles[0].text)(createRequire(import.meta.url), compiled, compiled.exports);
-const { Transcript, WorkspaceTraceStatus, WorkspaceTraceSummary } = compiled.exports;
+const { Transcript, WorkspaceTraceStatus, WorkspaceTraceResult } = compiled.exports;
 
 test("the three locales share one status, one stop, and waiting suppresses quiet", () => {
   for (const locale of ["en", "zh-Hans", "zh-Hant"]) {
@@ -141,57 +141,42 @@ test("the three locales share one status, one stop, and waiting suppresses quiet
     }));
     assert.ok(pendingFolder.includes(t("ws.folderAccess.waiting")));
     assert.doesNotMatch(pendingFolder, /notes\.md/);
-    const incomplete = renderToStaticMarkup(createElement(WorkspaceTraceSummary, { t, report: report([], "incomplete") }));
+    const incomplete = renderToStaticMarkup(createElement(WorkspaceTraceResult, { t, report: report([], "incomplete") }));
     assert.ok(incomplete.includes(t("ws.trace.incomplete")));
-    assert.match(incomplete, /<details[^>]*open=""/);
+    assert.match(incomplete, /data-trace-result="incomplete"/);
+    assert.doesNotMatch(incomplete, /<details|wsd-trace-duration/);
   }
 });
 
-test("finished steps fold before the reply and retain timing diagnostics, with the old Core view intact", () => {
+test("a successful turn has a log on its final reply and no inline timing or steps", () => {
   const step = starts(1, 1), t = makeT("en");
-  const history = [{ role: "user", content: "Read the notes", text: "Read the notes" },
+  const history = [{ role: "user", content: "Read the notes" },
+    { role: "assistant", text: "I’ll take a look.", tools: [] },
     { role: "assistant", text: "Read the notes already.", tools: [] }];
   const props = { history, t, stages: [report([step, ends(2, step)], "completed")] };
-  const modern = renderToStaticMarkup(createElement(Transcript, { ...props, traceEnabled: true }));
-  assert.ok(modern.includes("wsd-trace-summary"));
-  assert.ok(modern.includes(t("ws.stages.copy")));
-  assert.ok(modern.includes(t("ws.wait.technicalDetails")));
-  assert.ok(!modern.includes(t("ws.stages.title")));
-  assert.doesNotMatch(modern, /<details[^>]*open=""/);
-  assert.ok(modern.indexOf("wsd-trace-summary") < modern.indexOf("Read the notes already."));
-  assert.doesNotMatch(modern, /wsd-timing-chip/);
-  const old = renderToStaticMarkup(createElement(Transcript, props));
-  assert.doesNotMatch(old, /wsd-trace-summary/);
-  assert.match(old, /wsd-timing-chip/);
+  const html = renderToStaticMarkup(createElement(Transcript, { ...props, onViewLog() {} }));
+  assert.equal((html.match(/View log/g) ?? []).length, 1);
+  assert.ok(html.indexOf("Read the notes already.") < html.indexOf("View log"));
+  assert.doesNotMatch(html, /wsd-trace-result|wsd-runtime-stages|wsd-timing-chip|notes\.md/);
+  const old = renderToStaticMarkup(createElement(Transcript, { ...props, stages: [] }));
+  assert.doesNotMatch(old, /View log|wsd-trace-result|wsd-timing-chip/);
 });
 
-test("trace labels describe verified actions or counted tool use without exposing hidden names", () => {
-  const generic = starts(1, 1, "private_tool", null);
-  const another = starts(3, 2, "another_private_tool", null);
-  const named = starts(5, 3, "read_file", "notes.md");
-  const unlabelled = starts(7, 4, "write_file", null);
-  const failed = starts(9, 5, "list_files", "docs");
+test("failed steps stay in one line and active labels omit private tool names and ordinary elapsed time", () => {
+  const named = starts(1, 1, "read_file", "notes.md");
+  const failed = starts(3, 2, "list_files", "docs");
   for (const locale of ["en", "zh-Hans", "zh-Hant"]) {
-    const t = makeT(locale), render = (events, durationMs = 90_000) => renderToStaticMarkup(createElement(WorkspaceTraceSummary, {
-      t, report: { ...report(events, "completed"), durationMs },
-    }));
-    const html = render([generic, ends(2, generic), another, ends(4, another), named, ends(6, named),
-      unlabelled, ends(8, unlabelled), failed, ends(10, failed, "runtime_failed")]);
-    assert.ok(html.includes(t("ws.trace.toolsUsed", { n: 2 })));
-    assert.ok(render([generic, ends(2, generic)]).includes(t("ws.trace.toolUsed")));
-    assert.ok(html.includes(t("ws.trace.action.read")));
-    assert.ok(html.includes("<bdi>notes.md</bdi>"));
-    assert.ok(html.includes(t("ws.trace.action.write")));
-    assert.ok(html.includes(t("ws.wait.failure.runtime_failed")));
-    assert.match(html, /class="is-error"/);
-    assert.doesNotMatch(html, /private_tool|hd-slow-dot|Name hidden|名字不显示|名稱隱藏/);
-    assert.match(html, /1m 30s/);
-
+    const t = makeT(locale);
+    const error = report([named, ends(2, named), failed, ends(4, failed, "runtime_failed")], "error");
+    const html = renderToStaticMarkup(createElement(WorkspaceTraceResult, { t, report: error, onViewLog() {} }));
+    assert.ok(html.includes(t("ws.trace.failedSteps", { n: 1 })));
+    assert.ok(html.includes(t("ws.trace.log")));
+    assert.doesNotMatch(html, /notes\.md|wsd-trace-duration|<details|wsd-runtime-stages/);
     const genericActivity = frame().active.map(span => ({ ...span, toolName: "private_tool", targetLabel: undefined }));
     const live = renderToStaticMarkup(createElement(WorkspaceTraceStatus, {
-      t, runtime: "Pi", canStop: true, stop() {}, trace: frame({ active: genericActivity }),
+      t, canStop: true, stop() {}, trace: frame({ active: genericActivity }),
     }));
     assert.ok(live.includes(t("ws.trace.action.generic")));
-    assert.doesNotMatch(live, /private_tool|Name hidden|名字不显示|名稱隱藏/);
+    assert.doesNotMatch(live, /private_tool|Name hidden|名字不显示|名稱隱藏|wsd-trace-duration/);
   }
 });

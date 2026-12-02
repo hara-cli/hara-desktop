@@ -6,9 +6,9 @@ import { messageShortRole } from "./conversation-message-layout";
 import type { WorkspaceDevAgent } from "./workspace-dev-state";
 import type { makeT } from "./i18n";
 
-export function WorkspaceMessage({ text, user = false, continuation = false, showAuthor = false, agent, locale, metadata, children, t, onReply }: {
-  text: string; user?: boolean; continuation?: boolean; showAuthor?: boolean; agent?: WorkspaceDevAgent; locale: string; metadata?: ReactNode; children: ReactNode;
-  t: ReturnType<typeof makeT>; onReply?: () => void;
+export function WorkspaceMessage({ text, user = false, continuation = false, showAuthor = false, agent, locale, children, t, onReply, onViewLog }: {
+  text: string; user?: boolean; continuation?: boolean; showAuthor?: boolean; agent?: WorkspaceDevAgent; locale: string; children: ReactNode;
+  t: ReturnType<typeof makeT>; onReply?: () => void; onViewLog?: () => void;
 }) {
   const body = useRef<HTMLDivElement>(null), role = messageShortRole(agent?.identity);
   return <article aria-label={user ? redesignText(locale, "yourMessage") : redesignText(locale, "messageFrom", { name: agent?.identity.displayName ?? "Hara" })} className={`wsd-message-group hd-chat-message${user ? " is-user" : " is-agent"}${continuation ? " cont" : ""}${showAuthor ? " has-author" : " is-direct"}`}>
@@ -17,9 +17,8 @@ export function WorkspaceMessage({ text, user = false, continuation = false, sho
       {showAuthor && !user ? <Avatar agent={agent} /> : null}
       <div className="hd-message-body">
         <div ref={body} className="hs-bub wsd-bubble">{children}</div>
-        <MessageActions text={text} body={body} locale={locale} copyLabel={redesignText(locale, "copyMessage")} copiedLabel={t("taskCopied")} failedLabel={t("copyFailed")} onReply={onReply} />
+        <MessageActions text={text} body={body} locale={locale} copyLabel={redesignText(locale, "copyMessage")} copiedLabel={t("taskCopied")} failedLabel={t("copyFailed")} onReply={onReply} log={onViewLog ? { label: t("ws.trace.log"), open: onViewLog } : undefined} />
       </div>
     </div>
-    {metadata ? <div className="hd-message-meta">{metadata}</div> : null}
   </article>;
 }

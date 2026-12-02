@@ -23,10 +23,8 @@ import { userVisibleText } from "./user-visible-text";
 import type { AgentRuntimeId } from "./client";
 import { WorkspaceContextCompaction } from "./WorkspaceContextCompaction";
 import type { ContextCompactionView } from "./context-compaction";
-import { WorkspaceOptimisticMessage, WorkspaceTimingChip, WorkspaceWaiting, compactFailureHandled } from "./WorkspaceWaitTiming";
+import { WorkspaceOptimisticMessage, WorkspaceWaiting, compactFailureHandled } from "./WorkspaceWaitTiming";
 import { currentProviderFailure, currentWaitReport, timingForRun, waitFailureKind, waitSnapshotPending, type WaitConversation } from "./wait-timing";
-import type { MessageTimingReport } from "./message-timing.ts";
-import { runtimeVersionFor } from "./runtime-version-drift";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { GlobeAltIcon,
@@ -39,11 +37,12 @@ import { workspaceMessageText } from "./workspace-settings-copy";
 import type { WorkspaceDevConnection } from "./workspace-dev-rpc";
 import { WorkspaceStartupModel } from "./workspace-startup";
 import { WorkspaceBoot } from "./WorkspaceBoot";
+import { WorkspacePausedCloseout } from "./WorkspacePausedCloseout";
+import { pausedActionAvailable, readPausedCloseout, type PausedAction } from "./workspace-paused-closeout";
 import { WorkspaceTaskRecovery } from "./WorkspaceTaskRecovery";
-import { WorkspaceLiveSteps, WorkspaceTraceSummary } from "./WorkspaceLiveTrace";
-import { traceRows } from "./workspace-live-trace";
+import { WorkspaceTraceResult } from "./WorkspaceLiveTrace";
 import { WorkspaceRuntimeStages } from "./WorkspaceRuntimeStages";
-import { runtimeStagesBefore, type RuntimeDiagnosticReceipt, type RuntimeStageReport } from "./runtime-stage-events";
+import { runtimeStageIdentity, runtimeStagesBefore, type RuntimeStageReport } from "./runtime-stage-events";
 import { WorkspaceAsyncQuestions, WorkspaceUserQuestion } from "./WorkspaceUserQuestion";
 import type { WorkspaceRuntimePlatform } from "./runtime-platform.ts";
 import { WorkspaceDevModel, workspaceAsyncAsks, type ColleagueCreateDraft, type WorkspaceDevMessage, type WorkspaceDevAgent, type WorkspaceDevApproval, type WorkspaceFeatureView, type WorkspaceDevArchiveStatus, type WorkspaceDevSnapshot } from "./workspace-dev-state";
@@ -196,41 +195,39 @@ function SettledApprovalCard({ state, name, agentId, t, locale, onOpenAgent }: {
     <p>{t(copy, { name: label })}</p>
   </section>;
 }
-export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en", showAuthor = false, previousMessageAt: initialMessageAt, detailed = false, stages = [], traceEnabled = false, historyOffset = 0, onExportStage, stageDisabled = false, alwaysShowTimingDiagnostics = false, messageTimings = [], conversation, hiddenFailureAttemptId, contextCompactions, compactions = contextCompactions ?? [] }: {
+export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en", showAuthor = false, previousMessageAt: initialMessageAt, detailed = false, stages = [], historyOffset = 0, onViewLog, conversation, hiddenFailureAttemptId, contextCompactions, compactions = contextCompactions ?? [] }: {
   locale?: string; showAuthor?: boolean; previousMessageAt?: string; media?: WorkspaceMediaAccess; onOpenAgent?: (id: string) => void; conversation?: WaitConversation; contextCompactions?: readonly ContextCompactionView[]; compactions?: readonly ContextCompactionView[];
-  messageTimings?: readonly MessageTimingReport[]; hiddenFailureAttemptId?: string;
+  hiddenFailureAttemptId?: string;
   history: WorkspaceDevMessage[]; agent?: WorkspaceDevAgent; t: Translate; detailed?: boolean; stages?: RuntimeStageReport[];
-  alwaysShowTimingDiagnostics?: boolean; traceEnabled?: boolean; historyOffset?: number; onExportStage?: (report: RuntimeStageReport) => Promise<RuntimeDiagnosticReceipt>; stageDisabled?: boolean;
+  historyOffset?: number; onViewLog?: (report: RuntimeStageReport) => void;
 }) {
   let previous: WorkspaceDevMessage | undefined;
   let previousMessageAt = initialMessageAt;
-  const stageBoundaries = runtimeStagesBefore(hiddenFailureAttemptId ? stages.filter(row => row.attemptId !== hiddenFailureAttemptId) : stages, history, historyOffset);
-  const [diagnostics, setDiagnostics] = useState<{ attemptId: string; request: number } | null>(null);
-  const assistantReports = new Map<number, RuntimeStageReport[]>(), withoutAssistant = new Set<string>();
-  const compactTraces = new Set<string>();
-  const traceCoverage: { start: number; end: number }[] = [];
-  for (const [boundary, reports] of stageBoundaries) for (const report of reports) {
-    if (report.state === "running" || conversation?.runId === report.runId && ["running", "draining"].includes(conversation.state)) continue;
-    const trace = traceEnabled ? traceRows(report) : null;
-    if (trace && (trace.rows.length || trace.steps || report.state === "incomplete" || report.state === "cancelled" || report.state === "error")) {
-      compactTraces.add(report.attemptId);
-      if (trace.steps) traceCoverage.push({ start: report.historyStart, end: boundary });
+  const stageBoundaries = runtimeStagesBefore(stages.filter(report => report.state !== "running"
+    && !(conversation?.runId === report.runId && ["running", "draining"].includes(conversation.state))), history, historyOffset);
+  const assistantReports = new Map<number, RuntimeStageReport>();
+  const results = new Map<number, RuntimeStageReport>();
+  for (const [boundary, reports] of stageBoundaries) {
+    // Core returns attempts in order. One turn has one entry even after retries.
+    const report = reports[reports.length - 1];
+    if (!report || report.attemptId === hiddenFailureAttemptId) continue;
+    if (report.state !== "completed") {
+      results.set(boundary, report);
+      continue;
     }
-    let last = -1;
-    for (let index = Math.max(0, report.historyStart - historyOffset); index < Math.min(history.length, boundary - historyOffset); index++) if (history[index].role === "assistant") last = index;
-    if (last < 0) withoutAssistant.add(report.attemptId);
-    else assistantReports.set(last, [...(assistantReports.get(last) ?? []), report]);
+    for (let index = Math.min(history.length, boundary - historyOffset) - 1; index >= report.historyStart - historyOffset; index--) {
+      const message = history[index];
+      if (message.role === "assistant" && message.text.trim()) {
+        assistantReports.set(index, report);
+        break;
+      }
+    }
   }
-  const chip = (report: RuntimeStageReport) => <WorkspaceTimingChip key={report.attemptId} report={report} timings={messageTimings} conversation={conversation} compactions={compactions} t={t} disabled={stageDisabled} onDiagnostics={() => setDiagnostics(previous => ({ attemptId: report.attemptId, request: (previous?.request ?? 0) + 1 }))} />;
-  const summary = (report: RuntimeStageReport) => <WorkspaceTraceSummary key={report.attemptId} report={report} t={t}>
-    <WorkspaceRuntimeStages report={report} messageTimings={messageTimings} t={t} forceVisible technicalDetails={Boolean(report.errorKind)} onExport={onExportStage} disabled={stageDisabled} />
-  </WorkspaceTraceSummary>;
-  const renderStages = (boundary: number) => (stageBoundaries.get(boundary) ?? []).map(report => <Fragment key={report.attemptId}>
-    {compactTraces.has(report.attemptId) ? (withoutAssistant.has(report.attemptId) ? summary(report) : null) : <>
-    {withoutAssistant.has(report.attemptId) ? <div className="hs-who wsd-timing-orphan">{chip(report)}</div> : null}
-    {alwaysShowTimingDiagnostics || diagnostics?.attemptId === report.attemptId || report.errorKind ? <WorkspaceRuntimeStages
-      report={report} t={t} messageTimings={messageTimings} alwaysShow={alwaysShowTimingDiagnostics} forceVisible technicalDetails={Boolean(report.errorKind)} expanded={diagnostics?.attemptId === report.attemptId} expandRequest={diagnostics?.request} onExport={onExportStage} disabled={stageDisabled} /> : null}</>}
-  </Fragment>);
+  const renderStages = (boundary: number) => {
+    const report = results.get(boundary);
+    return report ? <WorkspaceTraceResult key={report.attemptId} t={t} report={report}
+      onViewLog={onViewLog ? () => onViewLog(report) : undefined} /> : null;
+  };
   const renderedCompactions = new Set<string>();
   const renderCompactions = (boundary: number) => compactions.filter(row => row.historyStart >= historyOffset && row.historyStart <= boundary && !renderedCompactions.has(row.id)).map(row => {
     renderedCompactions.add(row.id); return <WorkspaceContextCompaction key={row.id} value={row} t={t} />;
@@ -245,8 +242,7 @@ export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en
       if (detailed || settled.length || item.results.some(({ result }) => result.isError)) previous = undefined;
       // Settled approval cards stay visible in brief mode (do not hide inside ops disclosure).
       const settledCards = settled.map(row => <div className="wsd-message-group" key={`settled-${row.key}`}><SettledApprovalCard state={row.state} name={row.name} agentId={row.agentId} t={t} locale={locale} onOpenAgent={onOpenAgent} /></div>);
-      const shownInTrace = traceCoverage.some(({ start, end }) => item.index + historyOffset > start && item.index + historyOffset < end);
-      if (!detailed && (shownInTrace || !item.results.some(({ result }) => result.isError))) {
+      if (!showAuthor || !detailed && !item.results.some(({ result }) => result.isError)) {
         return settledCards.length ? <div key={`settled-batch-${item.index}`}>{settledCards}</div> : null;
       }
       return <div className="wsd-message-group" key={`execution-${item.index}`}>
@@ -262,12 +258,10 @@ export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en
     previous = message;
     if (message.createdAt && Number.isFinite(Date.parse(message.createdAt))) previousMessageAt = message.createdAt;
     const text = message.role === "user" ? userVisibleText(message.content) : message.text;
-    const reports = message.role === "assistant" ? assistantReports.get(index) : undefined;
-    const metadata = reports?.filter(report => !compactTraces.has(report.attemptId)).map(chip);
+    const report = assistantReports.get(index);
     return <Fragment key={`${message.role}-${index}`}>
       {separator ? <div className="hd-time-separator"><time dateTime={message.createdAt}>{messageTimeLabel(message.createdAt!, locale)}</time></div> : null}
-      {reports?.filter(report => compactTraces.has(report.attemptId)).map(summary)}
-      <WorkspaceMessage text={text} user={message.role === "user"} continuation={continuation} showAuthor={showAuthor} agent={agent} locale={locale} metadata={metadata} t={t}>
+      <WorkspaceMessage text={text} user={message.role === "user"} continuation={continuation} showAuthor={showAuthor} agent={agent} locale={locale} t={t} onViewLog={report && onViewLog ? () => onViewLog(report) : undefined}>
         {message.role === "user" ? text : <Md text={text} media={media} locale={locale} mediaUnavailableLabel={t("ws.media.unavailable")} revealMediaLabel={t("ws.media.reveal")}
           copyCodeLabel={t("copyCode")} copiedLabel={t("taskCopied")} copyFailedLabel={t("copyFailed")} />}
       </WorkspaceMessage>
@@ -391,7 +385,10 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   const stageReports = useMemo(() => model.runtimeStageReports(), [model, workspace]);
   const liveTraceSupported = model.supportsLiveTrace?.() === true;
   const followPreview = useCallback(() => { if (nearBottom.current) end.current?.scrollIntoView({ block: "end", behavior: "auto" }); }, []);
-  const exportStageReport = useCallback((report: RuntimeStageReport) => model.exportRuntimeDiagnostic(report), [model]);
+  const [logIdentity, setLogIdentity] = useState<string | null>(null);
+  const logReport = !view.loading ? stageReports.find(report => runtimeStageIdentity(report) === logIdentity) : undefined;
+  useEffect(() => { if (!logReport && logIdentity) setLogIdentity(null); }, [logReport, logIdentity]);
+  const openLog = (report: RuntimeStageReport) => setLogIdentity(runtimeStageIdentity(report));
   const listBotModels = useCallback((runtimeId: string) => model.listRuntimeModels(runtimeId), [model]);
   const listConnectionModels = useCallback((agentId: string, connectionId: string) => model.listConnectionModels(agentId, connectionId), [model]);
   const colleagues = useMemo(() => agents.filter(row => row.kind === "colleague" && row.state !== "archived"), [agents]);
@@ -584,7 +581,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   useEffect(() => { if (nearBottom.current && inChannel && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight; }, [channelView.channel?.messages.length, channelView.channel?.approvals.length, channelView.channel?.state, inChannel]);
   useEffect(() => { if (inChannel) { nearBottom.current = true; if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight; } }, [channelView.channelId, inChannel]);
   // workspace.changed push coalesces refreshes; Startup reconnect performs a fresh snapshot.
-  // Live seconds belong to WaitElapsed, never to a whole-conversation poll.
+  // Wait status owns its timing subscription so the transcript does not poll.
   useEffect(() => {
     if (disconnected || inChannel || !busy) return;
     return model.watchStaleConversation();
@@ -666,7 +663,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   };
   const closeSettings = () => { setSettings(false); };
   const openSettingsPage = (page: SettingsPage) => { setSettingsPage(page); setSettings(true); };
-  const modalOpen = Boolean(recoveryTarget) || settings || onboarding.surface === "sheet" || creating || !!workspaceRename || !!channelDialog || !!rosterMove || approvalDialog?.scope === scope || archiveConfirm?.scope === scope;
+  const modalOpen = Boolean(logReport) || Boolean(recoveryTarget) || settings || onboarding.surface === "sheet" || creating || !!workspaceRename || !!channelDialog || !!rosterMove || approvalDialog?.scope === scope || archiveConfirm?.scope === scope;
   useEffect(() => { if (mentionOpen) mentionMenu.current?.querySelector<HTMLButtonElement>("button")?.focus(); }, [mentionOpen]);
   const attachReference = async () => {
     if (attaching || disconnected) return; setAttaching(true); const selectedScope = model.mediaScope;
@@ -793,6 +790,34 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   const providerFailure = workspace ? currentProviderFailure(workspace.conversation, model.supportsProviderOutcome?.() === true, failurePending) : null;
   const nativeOriginAttempt = workspace ? nativeSessionOriginAttempt(workspace.conversation, stageReports) : null;
   const compactWaitFailure = Boolean(workspace && !failurePending && compactFailureHandled(workspace.conversation, waitReport, Boolean(providerFailure), nativeOriginAttempt !== null));
+  const hasPausedProjection = workspace && workspace.conversation.pausedCloseout !== undefined
+    && model.supportsPausedCloseout?.() && !failurePending && !view.freshTask
+    && !busy && !retainedQuestion && !question && !folderAccess && !compactWaitFailure && !nativeOriginAttempt
+    && !liveApprovals.length && !asyncAsks.length;
+  const pausedCard = workspace && hasPausedProjection ? readPausedCloseout(workspace.conversation.pausedCloseout, workspace.conversation.runId) : null;
+  const canShowLegacyRecovery = Boolean(workspace && !hasPausedProjection && (retainedQuestion || !failurePending && !compactWaitFailure)
+    && workspaceRecoveryPromptVisible(workspace.conversation, view.dismissedRecoveryIdentity));
+  const pausedReport = pausedCard ? stageReports.find(report => report.runId === pausedCard.runId && report.attemptId === pausedCard.attemptId) : undefined;
+  const handlePausedAction = (action: Exclude<PausedAction, "review">) => {
+    const latest = model.getSnapshot();
+    const current = latest.workspace;
+    if (!pausedCard || !workspace || scopeRef.current !== scope || disconnected || latest.loading
+      || latest.sending || latest.pendingUnknown || latest.runtimeChanging || latest.freshTask
+      || current?.workspaceId !== workspace.workspaceId || current.resourceGeneration !== workspace.resourceGeneration
+      || current.selectedAgentId !== workspace.selectedAgentId || current.conversation.sessionId !== workspace.conversation.sessionId
+      || current.conversation.revision !== workspace.conversation.revision) return;
+    const card = readPausedCloseout(current.conversation.pausedCloseout, current.conversation.runId);
+    if (!card || card.attemptId !== pausedCard.attemptId || !pausedActionAvailable(card, action)) return;
+    if (action === "reply") {
+      input.current?.focus();
+    } else if (action === "new_chat") {
+      setRecoveryReply(null);
+      model.prepareFreshTask();
+      input.current?.focus();
+    } else if (hasConnection && !latest.runtimeBlocked && current.conversation.resumeAdmission?.allowed !== false) {
+      void model.send(true);
+    }
+  };
   const interactionScope = JSON.stringify([scope, workspace?.conversation.sessionId]);
   const approvalSlots = useInteractionSlots(interactionScope, [
     ...closed.filter(row => row.kind === "permission").map(row => <div key={row.requestId}><WorkspaceClosedInteraction row={row} t={t} locale={locale} /></div>),
@@ -883,11 +908,9 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
               <strong>{t("ws.permissions.risks")}</strong><ul>{workspace.conversation.nativeRisks.map(event => <li key={event.id}>{t(event.kind === "external-publish" ? "ws.permissions.publish" : "ws.permissions.delete")} · {t("ws.permissions.observed")}</li>)}</ul>
             </aside> : null}
             <Transcript media={model} locale={locale} onOpenAgent={id => { if (agents.some(row => row.agentId === id && row.state === "active")) void openAgent(id); }} history={workspace.conversation.history.slice(view.localHistoryStart)} agent={agent} t={t} detailed={theme.settings?.executionDetails === "detailed" && theme.settings?.collapseDetails === false}
-              conversation={workspace.conversation} hiddenFailureAttemptId={compactWaitFailure ? waitReport?.attemptId : nativeOriginAttempt ?? undefined} compactions={workspace.conversation.contextCompactions} messageTimings={workspace.conversation.messageTimings} alwaysShowTimingDiagnostics={theme.settings?.alwaysShowTimingDiagnostics === true} stages={stageReports} traceEnabled={liveTraceSupported} historyOffset={view.localHistoryStart} onExportStage={exportStageReport} stageDisabled={Boolean(disconnected) || view.loading} />
+              conversation={workspace.conversation} hiddenFailureAttemptId={pausedCard?.attemptId ?? (compactWaitFailure || canShowLegacyRecovery ? waitReport?.attemptId : nativeOriginAttempt ?? undefined)} compactions={workspace.conversation.contextCompactions} stages={stageReports} historyOffset={view.localHistoryStart} onViewLog={openLog} />
             <WorkspaceOptimisticMessage model={model} t={t} />
             {!disconnected && !liveTraceSupported ? <AssistantDraft model={model} t={t} follow={followPreview} /> : null}
-            {!disconnected && liveTraceSupported ? <WorkspaceLiveSteps key={`${scope}:${workspace.conversation.sessionId}`}
-              model={model} t={t} enabled={theme.appearance.showLiveTrace !== false} waitingForFolder={Boolean(folderAccess)} follow={followPreview} /> : null}
             {pendingSchedule?.scope === scope && pendingSchedule.agentId === agent?.agentId ? <section className="vg-chat-schedule-card" aria-label={t("ws.scheduleDraft.title")}>
               <header><strong>{t("ws.scheduleDraft.title")}</strong><small>{t("ws.scheduleDraft.colleague")} · {agent.identity.displayName}</small></header>
               <label>{t("ws.scheduleDraft.name")}<input maxLength={60} value={pendingSchedule.draft.name} disabled={scheduleBusy} onChange={(event) => setPendingSchedule({ ...pendingSchedule, draft: { ...pendingSchedule.draft, name: event.target.value } })} /></label>
@@ -899,8 +922,10 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
             </section> : null}
             {scheduleNotice?.scope === scope && scheduleNotice.agentId === agent?.agentId && !pendingSchedule ? <p className="vg-schedule-notice" role="status">{t("ws.scheduleDraft.createdNotice", { name: scheduleNotice.name })}</p> : null}
             {approvalSlots}
-            {retainedQuestion || !failurePending && !compactWaitFailure ? <WorkspaceTaskRecovery runtimeStages={stageReports} conversation={workspace.conversation} t={t} disabled={Boolean(disconnected) || view.sending || view.runtimeChanging || view.pendingUnknown}
-              runtimeVersion={runtimeVersionFor(workspace.runtimes?.options, agent?.runtime.id)}
+            {pausedCard ? <WorkspacePausedCloseout key={pausedCard.attemptId} card={pausedCard} t={t}
+              disabled={Boolean(disconnected) || view.loading || view.sending || view.runtimeChanging || view.pendingUnknown}
+              resumeDisabled={!hasConnection || view.runtimeBlocked || workspace.conversation.resumeAdmission?.allowed === false}
+              onAction={handlePausedAction} onViewLog={pausedReport ? () => openLog(pausedReport) : undefined} /> : canShowLegacyRecovery ? <WorkspaceTaskRecovery runtimeStages={stageReports} conversation={workspace.conversation} t={t} disabled={Boolean(disconnected) || view.sending || view.runtimeChanging || view.pendingUnknown}
               runtimeId={agent?.runtime.id} loginSource={workspace.runtimes?.options.find(row => row.runtimeId === agent?.runtime.id)?.loginSource} onLogin={() => openSettingsPage("runtimes")} onRescan={() => void model.detectRuntimes().catch(() => {})}
               onRuntimeSettings={() => openSettingsPage("runtimes")}
               onNewSession={model.supportsNativeSessions() && workspace.conversation.nativeSession
@@ -914,6 +939,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
                 void model.applyRuntimeForm(agent, { runtimeId: agent.runtime.id as AgentRuntimeId, confirm: { fingerprint: row.fingerprint, loginSource: row.loginSource ?? "host" } })
                   .then(result => { if (!result.failed) void model.send(true); }).catch(() => { /* The card stays; Settings shows the reason. */ }); }}
               onDecide={questionDecisions}
+              onViewLog={waitReport ? () => openLog(waitReport) : undefined}
               onAnswerRecovery={model.supportsChatRecovery?.() ? questionId => {
                 model.cancelFreshTask();
                 setRecoveryReply({ scope, questionId });
@@ -932,7 +958,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
             {questionSlots}
             {!disconnected && liveTraceSupported ? <AssistantDraft model={model} t={t} follow={followPreview} /> : null}
             <WorkspaceWaiting key={`${scope}:${workspace.conversation.sessionId}`} model={model} t={t} name={agent?.identity.displayName ?? "Hara"} mascot={!agent || agent.kind === "main"} runtime={agent?.runtime.label ?? "Hara"} disabled={Boolean(disconnected) || view.runtimeChanging}
-              onExportStage={exportStageReport} onSettings={action => { if (action === "change-connection") openConnectionRecovery(); else openSettingsPage("runtimes"); }} /><div ref={end} />
+              onViewLog={openLog} showLiveTrace={theme.appearance.showLiveTrace !== false} onSettings={action => { if (action === "change-connection") openConnectionRecovery(); else openSettingsPage("runtimes"); }} /><div ref={end} />
           </div>}
       </div>
       {workspace && inChannel ? <LocalChannelComposer showAutonomy={false} key={`${scope}:${channelView.channelId}`} view={channelView} model={channels} typedAnswer={channelTypedAnswer} clearTypedAnswer={() => setChannelReply(null)} colleagues={colleagues} t={t} disconnected={!!disconnected} hasConnection={hasConnection} configure={() => void connect()} /> : null}
@@ -974,6 +1000,14 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
 
     {undoNotice?.scope === scope ? <WorkspaceUndoToast key={undoNotice.id} notice={undoNotice} locale={locale} onClose={() => setUndoNotice(null)} /> : null}
     {production && !settings && updates.availability === "ready" ? <WorkspaceUpdateNotice controller={updates.controller} info={updates.info} onView={() => openSettingsPage("updates")} /> : null}
+    {logReport ? <ShellDialog label={t("ws.trace.logTitle")} onClose={() => setLogIdentity(null)} dismissOnBackdrop>
+      <button type="button" className="hs-icon wsd-close" aria-label={t("ws.close")} onClick={() => setLogIdentity(null)}><XMarkIcon className="hico" /></button>
+      <h2>{t("ws.trace.logTitle")}</h2>
+      <WorkspaceRuntimeStages conversationLog key={logIdentity} report={{
+        ...logReport, runtime: { ...logReport.runtime, model: null },
+        events: logReport.events.map(({ targetLabel, ...event }) => ({ ...event, toolName: null })),
+      }} t={t} forceVisible expanded={theme.settings?.alwaysShowTimingDiagnostics === true} messageTimings={workspace?.conversation.messageTimings} />
+    </ShellDialog> : null}
     {creating ? <ShellDialog label={t("ws.space.new")} onClose={() => setCreating(false)}><button className="hs-icon wsd-close" aria-label={t("ws.close")} onClick={() => setCreating(false)}><XMarkIcon className="hico" /></button>
       <h2>{t("ws.create.title")}</h2><p>{t("ws.create.body")}</p><label>{t("ws.create.name")}<input aria-label={t("ws.create.name")} value={name} maxLength={80} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !isImeCompositionKey(event.nativeEvent) && name.trim()) void create(); }} /></label>
       <button className="hs-btn pri" onClick={() => void create()} disabled={view.loading || !name.trim()}>{t("ws.space.new")}</button></ShellDialog> : null}

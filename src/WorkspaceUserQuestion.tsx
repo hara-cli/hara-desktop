@@ -103,7 +103,6 @@ export function WorkspaceToolFailureDetails({ details, t }: { details: ReturnTyp
     <span>{t(`ws.question.cause.${failure.cause}`)} · {t(`ws.question.outcome.${failure.outcome}`)}
       {failure.attempts !== null ? <> · {t("ws.question.attempts", { n: failure.attempts })}</> : null}</span>
     {failure.lastAt ? <small>{t("ws.interaction.lastFailure")} · <time dateTime={failure.lastAt}>{localInteractionTime(failure.lastAt, detectLocale())}</time></small> : null}
-    {failure.technicalCode ? <details><summary>{t("ws.runtimeDiagnostic.title")}</summary><code>{failure.technicalCode}</code></details> : null}
   </li>)}</ul></>;
 }
 

@@ -149,14 +149,15 @@ test("real turn panel renders all three locales, missing-token truth and separat
     assert.equal(html.includes('open=""'), false); assert.equal(html.includes("ws.stages."), false);
   }
 });
-test("transcript anchors the panel after its reply and before the next input, never in cleared history", () => {
+test("transcript anchors the log entry to its reply and drops it when history is cleared", () => {
   const all = [...history, { role: "user", content: "next public question" }], t = makeT("en");
-  const html = renderToStaticMarkup(React.createElement(module.exports.Transcript, { history: all, stages: [report()], t, alwaysShowTimingDiagnostics: true }));
-  assert.ok(html.indexOf("private reply") < html.indexOf(t("ws.wait.technicalDetails")));
-  assert.ok(html.indexOf(t("ws.wait.technicalDetails")) < html.indexOf("next public question"));
-  assert.equal(html.includes(t("ws.stages.title")), false);
-  const cleared = renderToStaticMarkup(React.createElement(module.exports.Transcript, { history: all.slice(2), historyOffset: 2, stages: [report()], t, alwaysShowTimingDiagnostics: true }));
-  assert.equal(cleared.includes(t("ws.wait.technicalDetails")), false);
+  const stage = report();
+  const html = renderToStaticMarkup(React.createElement(module.exports.Transcript, { history: all, stages: [stage], t, onViewLog() {} }));
+  assert.ok(html.indexOf("private reply") < html.indexOf(t("ws.trace.log")));
+  assert.ok(html.indexOf(t("ws.trace.log")) < html.indexOf("next public question"));
+  assert.doesNotMatch(html, /wsd-runtime-stages|wsd-timing-chip/);
+  const cleared = renderToStaticMarkup(React.createElement(module.exports.Transcript, { history: all.slice(2), historyOffset: 2, stages: [stage], t, onViewLog() {} }));
+  assert.equal(cleared.includes(t("ws.trace.log")), false);
 });
 const componentSource = readFileSync(new URL("../src/WorkspaceRuntimeStages.tsx", import.meta.url), "utf8");
 const compiled = ts.transpileModule(componentSource, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;

@@ -12,8 +12,8 @@ function plainMessageText(node: HTMLElement | null, fallback: string): string {
   return clone.textContent?.trim() || fallback;
 }
 
-export function MessageActions({ text, body, locale, copyLabel, copiedLabel, failedLabel, onReply }: {
-  text: string; body: RefObject<HTMLElement | null>; locale: string; copyLabel: string; copiedLabel: string; failedLabel: string; onReply?: () => void;
+export function MessageActions({ text, body, locale, copyLabel, copiedLabel, failedLabel, onReply, log }: {
+  text: string; body: RefObject<HTMLElement | null>; locale: string; copyLabel: string; copiedLabel: string; failedLabel: string; onReply?: () => void; log?: { label: string; open(): void };
 }) {
   const details = useRef<HTMLDetailsElement>(null), [open, setOpen] = useState(false);
   const r = (key: Parameters<typeof redesignText>[1]) => redesignText(locale, key);
@@ -41,6 +41,11 @@ export function MessageActions({ text, body, locale, copyLabel, copiedLabel, fai
       <div className="hd-message-options">
         <MessageCopyButton text={open ? plainMessageText(body.current, text) : text} copyLabel={r("copyPlainText")} copiedLabel={copiedLabel} failedLabel={failedLabel} showLabel />
         <button type="button" onClick={selectText}>{r("selectMessageText")}</button>
+        {log ? <button type="button" onClick={() => {
+          details.current?.querySelector("summary")?.focus();
+          if (details.current) details.current.open = false;
+          log.open();
+        }}>{log.label}</button> : null}
       </div>
     </details>
   </div>;

@@ -1,6 +1,7 @@
 import { currentClientLocale, WorkspacePublicRpcError } from "./core-i18n.ts";
 import { parseWorkspaceAssistantPreview, type WorkspaceAssistantPreview } from "./assistant-preview.ts";
 import { FOLDER_ACCESS_CAPABILITY } from "./workspace-folder-grants.ts";
+import { PAUSED_CLOSEOUT_CAPABILITY } from "./workspace-paused-closeout.ts";
 import { LIVE_TRACE_CAPABILITY } from "./workspace-live-trace.ts";
 import { parseMessageTimingInput, type MessageTimingInput } from "./message-timing.ts";
 import type { WorkspaceDevRpc } from "./workspace-dev-state";
@@ -65,7 +66,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
       const failed = () => { clean();reject(new WorkspaceViewError("ws.rpc.connectFailed")); };
       const timer = setTimeout(failed, 10000);this.socket.addEventListener("open", opened, { once: true });this.socket.addEventListener("error", failed, { once: true });this.socket.addEventListener("close", failed, { once: true });
     });
-    const result = await this.request<{ capabilities: string[]; syntheticOnly: boolean; executionMode?: string; runtimePlatform?: unknown }>("initialize", { token, clientCapabilities: ["workspace.extensions.manager.v1", "workspace.extensions.owner-review.v1", "workspace.assistant-preview.v1", FOLDER_ACCESS_CAPABILITY, ...(ENABLE_LIVE_TRACE ? [LIVE_TRACE_CAPABILITY] : [])] });
+    const result = await this.request<{ capabilities: string[]; syntheticOnly: boolean; executionMode?: string; runtimePlatform?: unknown }>("initialize", { token, clientCapabilities: ["workspace.extensions.manager.v1", "workspace.extensions.owner-review.v1", "workspace.assistant-preview.v1", FOLDER_ACCESS_CAPABILITY, PAUSED_CLOSEOUT_CAPABILITY, ...(ENABLE_LIVE_TRACE ? [LIVE_TRACE_CAPABILITY] : [])] });
     const capabilities = Array.isArray(result.capabilities) && result.capabilities.length <= 128
       && result.capabilities.every(value => typeof value === "string" && /^[a-z][a-z0-9.-]{0,100}$/.test(value)) ? result.capabilities : [];
     if (this.production ? !capabilities.includes("workspace.v1") || result.syntheticOnly !== false || result.executionMode !== "workspace"
