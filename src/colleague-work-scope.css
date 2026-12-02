@@ -1,4 +1,3 @@
-@import "./hara-tokens.generated.css" layer(hara-tokens);
 .hd-work-scope-card { margin: 0 0 var(--hara-space-4); padding: var(--hara-space-4); border: 1px solid var(--hara-border-default); border-radius: var(--hara-radius-card); background: var(--hara-bg-surface); color: var(--hara-text-primary); font-family: var(--hara-font-ui); font-size: var(--hara-font-size-body); line-height: 1.55; overflow-wrap: anywhere; }
 .hd-work-scope-card > header { display: flex; align-items: baseline; justify-content: space-between; gap: var(--hara-space-2); }
 .hd-work-scope-card > header h3 { margin: 0; color: var(--hara-text-primary); font: var(--hara-font-weight-semibold) var(--hara-font-size-title-sm)/1.4 var(--hara-font-ui); }

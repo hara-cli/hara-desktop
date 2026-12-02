@@ -1,4 +1,3 @@
-@import "./hara-tokens.generated.css" layer(hara-tokens);
 /* Getting-started guide (hd-ob-*). Workspace surface/ink variables follow the app theme; radii, brand and status use DESIGN tokens only. */
 .wob-scrim{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:var(--hara-space-6);background:var(--hara-scrim)}
 .wob-sheet{width:min(960px,100%);max-height:min(752px,100%);display:flex;flex-direction:column;overflow:hidden;background:var(--wsd-surface);color:var(--wsd-ink);border:1px solid var(--wsd-line);border-radius:var(--hara-radius-lg);box-shadow:var(--hara-glass-c-shadow)}

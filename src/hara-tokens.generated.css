@@ -1,5 +1,5 @@
 /*
- * Hara design tokens · version 2.2.0 · sourceSha fbfb8b5ae64b2b11cd2c156f6a78af68b86f522a9244524245a86c2bfcabad6a
+ * Hara design tokens · version 2.3.0 · sourceSha 31d85b1d51a2dc747b18b8431c70424795a2a7e3afdb1986f854fa40d88f84ee
  * GENERATED from uiux/design-language/hara/DESIGN.md by build_tokens.mjs — do not edit by hand.
  */
 
@@ -117,6 +117,7 @@
   --hara-border-default: rgba(195, 187, 209, 0.10);
   --hara-border-active: rgba(167, 139, 250, 0.38);
   --hara-border-subtle: rgba(195, 187, 209, 0.06);
+  --hara-border-control: #888491;
   --hara-scrim: rgba(10, 9, 13, 0.50);
   --hara-glow: rgba(124, 58, 237, 0.04);
   --hara-menu: #2A1E3D;
@@ -164,6 +165,7 @@
   --hara-border-default: rgba(255, 255, 255, 0.08);
   --hara-border-active: rgba(167, 139, 250, 0.40);
   --hara-border-subtle: rgba(255, 255, 255, 0.05);
+  --hara-border-control: #76767E;
   --hara-scrim: rgba(0, 0, 0, 0.55);
   --hara-glow: rgba(124, 58, 237, 0.04);
   --hara-menu: #24242C;
@@ -198,6 +200,7 @@
   --hara-border-default: rgba(91, 86, 117, 0.16);
   --hara-border-active: rgba(124, 58, 237, 0.48);
   --hara-border-subtle: rgba(91, 86, 117, 0.10);
+  --hara-border-control: #8E849F;
   --hara-scrim: rgba(26, 21, 48, 0.32);
   --hara-glow: rgba(124, 58, 237, 0.12);
   --hara-menu: #FFFFFF;
