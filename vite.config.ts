@@ -14,6 +14,8 @@ const workspaceDev = process.env.VITE_HARA_WORKSPACE_DEV === "1";
 // https://vite.dev/config/
 export default defineConfig(async () => ({
   plugins: [react()],
+  // The syntax worker imports individual grammars as separate module chunks.
+  worker: { format: "es" },
   build: {
     target: platform === "windows" ? "chrome95" : "safari13",
   },
