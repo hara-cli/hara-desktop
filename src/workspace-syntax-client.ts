@@ -3,6 +3,17 @@ import type { SyntaxToken } from "./workspace-syntax";
 export type SyntaxRequest = { id: number; source: string; language: string };
 export type SyntaxResponse = { id: number; lines: SyntaxToken[][] | null };
 
+export const MAX_WORKSPACE_CODE_BYTES = 512 * 1024;
+const MAX_LINE_BYTES = 4 * 1024;
+const encoder = new TextEncoder();
+
+export function workspaceCodeTooLong(source: string, knownLines?: readonly string[]): boolean {
+  if (source.length > MAX_WORKSPACE_CODE_BYTES) return true;
+  const lines = knownLines ?? source.split("\n");
+  return lines.length > 10_000 || encoder.encode(source).length > MAX_WORKSPACE_CODE_BYTES
+    || lines.some(line => line.length > MAX_LINE_BYTES || encoder.encode(line).length > MAX_LINE_BYTES);
+}
+
 const MAX_QUEUED_BLOCKS = 16;
 const WORKER_BUDGET_MS = 1_500;
 type Job = {
@@ -56,7 +67,8 @@ function finish(job: Job, lines: SyntaxResponse["lines"], discardWorker = false)
 
 /** One active worker and a bounded queue, shared by visible conversation code blocks. */
 export function requestWorkspaceSyntax(source: string, language: string, signal: AbortSignal): Promise<SyntaxResponse["lines"]> {
-  if (signal.aborted || typeof Worker === "undefined" || pending.length >= MAX_QUEUED_BLOCKS) return Promise.resolve(null);
+  if (signal.aborted || typeof Worker === "undefined" || pending.length >= MAX_QUEUED_BLOCKS
+    || workspaceCodeTooLong(source)) return Promise.resolve(null);
   return new Promise(resolve => {
     const cancel = () => {
       if (active === job) { finish(job, null, true); return; }

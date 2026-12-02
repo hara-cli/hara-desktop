@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { workspaceCodeTooLong, workspaceRichStreamBoundary } from "../src/workspace-rich-markdown.ts";
+import { workspaceRichStreamBoundary } from "../src/workspace-rich-markdown.ts";
 import { highlightWorkspaceCode } from "../src/workspace-syntax.ts";
-import { requestWorkspaceSyntax } from "../src/workspace-syntax-client.ts";
+import { MAX_WORKSPACE_CODE_BYTES, requestWorkspaceSyntax, workspaceCodeTooLong } from "../src/workspace-syntax-client.ts";
 
 test("the coloring budget counts UTF-8 bytes, lines, and individual line length", () => {
   const within = "x".repeat(4096);
@@ -102,4 +102,23 @@ test("highlighting declines a token stream large enough to cause a big DOM updat
   const code = Array.from({ length: 3_000 }, () => 'console.log("fixture", 42);').join("\n");
   assert.equal(workspaceCodeTooLong(code, code.split("\n")), false);
   assert.equal(await highlightWorkspaceCode(code, "js"), null);
+});
+
+test("adversarial model fences over the coloring budget never reach a Worker", async () => {
+  const saved = globalThis.Worker;
+  globalThis.Worker = FixtureWorker;
+  try {
+    const signal = new AbortController().signal;
+    const workerCount = FixtureWorker.instances.length;
+    const longLine = "/*界*/".repeat(600);
+    const shortLines = Array(1024).fill("/* fixture repeated token */".repeat(24)).join("\n");
+    assert(longLine.length < 4096);
+    assert(Buffer.byteLength(longLine, "utf8") > 4096);
+    assert(Math.max(...shortLines.split("\n").map(line => line.length)) < 4096);
+    assert(shortLines.length > MAX_WORKSPACE_CODE_BYTES);
+    for (const source of [longLine, shortLines]) {
+      assert.equal(await requestWorkspaceSyntax(source, "sql", signal), null);
+    }
+    assert.equal(FixtureWorker.instances.length, workerCount);
+  } finally { globalThis.Worker = saved; }
 });

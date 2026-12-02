@@ -1,17 +1,9 @@
 import { marked } from "marked";
 import type { makeT } from "./i18n";
 import type { SyntaxToken } from "./workspace-syntax";
-import { requestWorkspaceSyntax } from "./workspace-syntax-client.ts";
+import { MAX_WORKSPACE_CODE_BYTES, requestWorkspaceSyntax, workspaceCodeTooLong } from "./workspace-syntax-client.ts";
 
 type T = ReturnType<typeof makeT>;
-const MAX_CODE_BYTES = 512 * 1024;
-const MAX_LINE_BYTES = 4 * 1024;
-const encoder = new TextEncoder();
-
-export function workspaceCodeTooLong(source: string, lines: readonly string[]): boolean {
-  return lines.length > 10_000 || source.length > MAX_CODE_BYTES || encoder.encode(source).length > MAX_CODE_BYTES
-    || lines.some(line => line.length > MAX_LINE_BYTES || encoder.encode(line).length > MAX_LINE_BYTES);
-}
 
 function expandButton(container: HTMLElement, t: T, rows: number, update: (expanded: boolean) => void) {
   const button = document.createElement("button");
@@ -163,7 +155,7 @@ export function prepareWorkspaceMarkdown(root: HTMLElement, t: T) {
 
 /** During streaming, render only complete rich blocks. The unfinished suffix stays text. */
 export function workspaceRichStreamBoundary(text: string): number {
-  if (text.length > MAX_CODE_BYTES || !text.includes("\n") || !/[~`|]/.test(text)) return 0;
+  if (text.length > MAX_WORKSPACE_CODE_BYTES || !text.includes("\n") || !/[~`|]/.test(text)) return 0;
   let offset = 0, boundary = 0;
   let tokens;
   try { tokens = marked.lexer(text, { gfm: true }); } catch { return 0; }
