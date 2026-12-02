@@ -1,3 +1,4 @@
+import { interactionInstant } from "./workspace-interaction-lifecycle.ts";
 import { isSafeRuntimeTargetLabel } from "./runtime-stage-events.ts";
 
 export const TOOL_RECOVERY_ACTIONS = ["retry", "retry_all", "change_approach", "check_outcome", "skip_step", "stop"] as const;
@@ -50,7 +51,7 @@ export function workspaceQuestionDetails(raw: unknown) {
     const outcome = item?.outcome;
     if (!item || !member(ACTIONS, action) || !member(CAUSES, cause) || (outcome !== "failed" && outcome !== "unknown")) return [];
     const attempts = typeof item.attempts === "number" && Number.isSafeInteger(item.attempts) && item.attempts > 0 ? item.attempts : null;
-    return [{ action, cause, outcome: outcome as "failed" | "unknown", attempts,
+    return [{ action, cause, lastAt: interactionInstant(item.lastAt), outcome: outcome as "failed" | "unknown", attempts,
       tool: member(AUDITED_TOOLS, item.tool) ? item.tool : undefined, target: isSafeRuntimeTargetLabel(item.target) ? item.target : undefined,
       technicalCode: member(CODES, item.technicalCode) ? item.technicalCode : undefined,
       retryable: action === "read" && cause === "transient" && outcome === "failed" && item.retryable === true }];
@@ -80,4 +81,18 @@ export function workspaceQuestionDetails(raw: unknown) {
   const headingTarget = auditLabel === value?.headingTarget ? auditLabel : undefined;
   return { failures, choices, checked, headingTarget, outcomeUnknown, why: explanation(value?.why), missing: explanation(value?.missing),
     canContinueWithAssumption: value?.canContinueWithAssumption === true && (value.reason === "explicit" || value.reason === "lookup_ambiguous") };
+}
+
+/** Keep legacy answer values unchanged; only Host-verified roster rows add explanation or priority. */
+export function questionOptionRows(options: string[], raw: unknown) {
+  const details = Array.isArray(raw) ? raw.slice(0, 32).map(row) : [];
+  const rows = options.map(label => {
+    const matches = details.filter(detail => detail?.label === label);
+    const detail = matches.length === 1 && options.indexOf(label) === options.lastIndexOf(label) ? matches[0] : undefined;
+    return { label, note: detail?.source === "workspace_roster" ? explanation(detail.note) : undefined,
+      recommended: detail?.source === "workspace_roster" && detail.recommended === true };
+  });
+  const recommended = rows.filter(option => option.recommended);
+  if (recommended.length === 1) return [...recommended, ...rows.filter(option => !option.recommended)];
+  return rows.map(option => ({ ...option, recommended: false }));
 }

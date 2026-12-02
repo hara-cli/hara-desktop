@@ -1,3 +1,5 @@
+import { useInteractionSlots, WorkspaceClosedInteraction } from "./WorkspaceClosedInteraction";
+import { approvalExpired, closedInteractions, interactionInstant, localInteractionTime } from "./workspace-interaction-lifecycle";
 import { WorkspaceConnectionResume } from "./WorkspaceConnectionResume";
 import { agentAvatarAccent, agentConversationAccent } from "./agent-visual";
 import { WorkspaceAgentAppearance } from "./WorkspaceAgentAvatar";
@@ -80,11 +82,27 @@ const BrowserExtension = lazy(() => import("./WorkspaceBrowserExtension"));
 type Translate = ReturnType<typeof makeT>;
 const TOOL_LABELS: Record<string, Key> = Object.fromEntries(["task_intake", "task_checkpoint", "todo_write", "workspace_read", "workspace_write", "workspace_verify", "workspace_instruction_update", "workspace_memory_write", "workspace_memory_promote", "agent_list", "agent_create", "group_create", "agent_contact", "schedule_create", "schedule_list", "schedule_cancel"]
   .map(name => [name, `ws.execution.${name}` as Key]));
-export function ApprovalCard({ card, model, t, disabled = false, onSettled, inDialog = false, locale = "en", onRestoreArchived }: { card: WorkspaceDevApproval;
+export function ApprovalCard({ card, model, t, disabled = false, onSettled, inDialog = false, locale = "en", onRestoreArchived, lifecycle = false }: { card: WorkspaceDevApproval;
   model: { respond(card: WorkspaceDevApproval, approved: boolean, draft?: ColleagueCreateDraft): Promise<void>;
     getSnapshot(): { workspace: { approvals: WorkspaceDevApproval[]; runtimeOptions?: { id: string; label: string; available: boolean }[]; agents?: WorkspaceDevAgent[] } | null };
     runtimePlatform?(): WorkspaceRuntimePlatform };
-  t: Translate; disabled?: boolean; onSettled?: () => void; inDialog?: boolean; locale?: string; onRestoreArchived?: (agent: WorkspaceDevAgent) => Promise<void> }) {
+  t: Translate; lifecycle?: boolean; disabled?: boolean; onSettled?: () => void; inDialog?: boolean; locale?: string; onRestoreArchived?: (agent: WorkspaceDevAgent) => Promise<void> }) {
+  const deadline = lifecycle && interactionInstant(card.requestedAt) ? interactionInstant(card.expiresAt) : undefined;
+  const [, updateClock] = useState(0);
+  useEffect(() => {
+    if (!deadline) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const updateDeadline = () => {
+      clearTimeout(timer);
+      updateClock(value => value + 1);
+      const remaining = Date.parse(deadline) - Date.now();
+      if (remaining > 0) timer = setTimeout(updateDeadline, Math.min(remaining, 2147483647));
+    };
+    updateDeadline();
+    window.addEventListener("focus", updateDeadline);
+    document.addEventListener("visibilitychange", updateDeadline);
+    return () => { clearTimeout(timer); window.removeEventListener("focus", updateDeadline); document.removeEventListener("visibilitychange", updateDeadline); };
+  }, [deadline]);
   const schedule = card.kind === "schedule_create", group = card.kind === "group_create", colleague = card.kind === undefined || card.kind === "agent_create";
   // Self-contained: an older model without platform data keeps the macOS tiers it shipped with.
   const platform: WorkspaceRuntimePlatform = model.runtimePlatform?.() ?? { writeProtection: "seatbelt", permissionTiers: ["full-protected", "controlled"] };
@@ -97,15 +115,17 @@ export function ApprovalCard({ card, model, t, disabled = false, onSettled, inDi
     && row.identity.displayName.trim().toLocaleLowerCase() === draft.displayName.trim().toLocaleLowerCase()) : undefined;
   const [restoreFailed, setRestoreFailed] = useState(false);
   const r = (key: Parameters<typeof redesignText>[1], values?: Record<string, string | number>) => redesignText(locale, key, values);
-  const heading = (label: string) => <header className="hd-card-head">{schedule ? <CalendarDaysIcon aria-hidden="true" /> : colleague ? <UserPlusIcon aria-hidden="true" /> : group ? <UsersIcon aria-hidden="true" /> : <ShieldCheckIcon aria-hidden="true" />}<strong>{label}</strong><span className="hd-card-state">{r("pending")}</span></header>;
+  const heading = (label: string) => <header className="hd-card-head">{schedule ? <CalendarDaysIcon aria-hidden="true" /> : colleague ? <UserPlusIcon aria-hidden="true" /> : group ? <UsersIcon aria-hidden="true" /> : <ShieldCheckIcon aria-hidden="true" />}<strong>{label}</strong><span className="hd-card-state">{r("pending")}</span>{deadline ? <small className="hd-approval-deadline">{t("ws.interaction.deadline")} · <time dateTime={deadline}>{localInteractionTime(deadline, locale)}</time></small> : null}</header>;
   const edit = (key: keyof ColleagueCreateDraft, value: string) => setDraft(previous => previous ? { ...previous, [key]: value } : previous);
   const decide = async (approved: boolean) => {
-    if (fence.current || disabled || approved && colleague && (!draft?.username.trim() || !draft.displayName.trim() || !draft.title.trim() || !runtimeOptions.some(row => row.id === draft.runtimeId))) return;
+    if (fence.current || disabled || lifecycle && approvalExpired(card) || approved && colleague && (!draft?.username.trim() || !draft.displayName.trim() || !draft.title.trim() || !runtimeOptions.some(row => row.id === draft.runtimeId))) return;
     fence.current = true; setPending(true);
     try { await model.respond(card, approved, approved && colleague ? draft ?? undefined : undefined);
       if (!model.getSnapshot().workspace?.approvals.some(row => row.id === card.id)) onSettled?.();
     } finally { fence.current = false; setPending(false); }
   };
+  if (deadline && approvalExpired(card)) return <p id={`${inDialog ? "approval-dialog" : "approval"}-${card.id}`} tabIndex={-1}
+    role="status" className="wsd-interaction-closed" data-interaction-closed="expired">{t("ws.interaction.approval.expired")} · <time dateTime={deadline}>{localInteractionTime(deadline, locale)}</time></p>;
   if (card.kind === "extension_call") return <section className="hs-card wsd-approval" role="group" aria-label={t("ws.extensionApproval.label")} id={`${inDialog ? "approval-dialog" : "approval"}-${card.id}`} tabIndex={-1}>
     {heading(t("ws.extensionApproval.label"))}<h3>{card.draft.sourceName} / {card.draft.toolName}</h3>
     <p>{t(card.draft.action === "read" ? "ws.extensionApproval.read" : "ws.extensionApproval.exec")}</p>
@@ -477,18 +497,36 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   const retainedQuestion = model.supportsChatRecovery?.() ? workspace?.conversation.recoveryQuestion : null;
   const recoveryAnswerId = !view.freshTask && recoveryReply?.scope === scope && retainedQuestion?.id === recoveryReply?.questionId
     ? retainedQuestion?.id : undefined;
-  const question = view.freshTask ? null : workspace?.conversation.pendingQuestion ?? null;
+  const lifecycle = model.supportsInteractionLifecycle?.() === true;
+  const closed = lifecycle ? closedInteractions(workspace?.conversation.closedInteractions) : [];
+  const closedIds = new Set(closed.map(row => row.requestId));
+  const pendingQuestion = workspace?.conversation.pendingQuestion ?? null;
+  const interactions = workspace?.conversation.pendingInteractions ?? [];
+  const question = view.freshTask || pendingQuestion && (closedIds.has(pendingQuestion.id)
+    || lifecycle && !interactions.some(item => item.kind === "ask_user_question" && item.delivery === "sync"
+      && item.requestId === pendingQuestion.id && item.metadata.runId === pendingQuestion.runId)) ? null : pendingQuestion;
   const questionDecisions = agent?.runtime.id === "pi" && model.supportsQuestionDecisions?.()
     ? model.decideQuestion.bind(model) : undefined;
   const canSend = Boolean(workspace && agent?.state === "active" && hasConnection && (!view.runtimeBlocked || question || recoveryAnswerId)
     && view.draft.trim() && !view.sending && !view.runtimeChanging && !busy && !view.pendingUnknown && !disconnected);
   // A retained answer, a new task and the normal composer use the same input.
-  const asyncAsks = workspace && model.supportsAsyncQuestions?.() === true ? workspaceAsyncAsks(workspace.conversation) : [];
-  const asyncTarget = busy && asyncAsks.length === 1 ? asyncAsks[0] : null;
+  const asyncAsks = workspace && model.supportsAsyncQuestions?.() === true ? workspaceAsyncAsks(workspace.conversation).filter(ask => !closedIds.has(ask.requestId)) : [];
+  const [channelReply, setChannelReply] = useState<{ scope: string; channelId: string; agentId: string; questionId: string } | null>(null);
+  const channelTypedAnswer = channelReply?.scope === scope && channelReply.channelId === channelView.channelId ? channelReply : undefined;
+  const [typedReply, setTypedReply] = useState<{ scope: string; sessionId: string; questionId: string; delivery: "sync" | "async" } | null>(null);
+  const boundReply = !view.freshTask && typedReply?.scope === scope && typedReply?.sessionId === workspace?.conversation.sessionId ? typedReply : null;
+  const syncTarget = boundReply?.delivery === "sync" && question?.id === boundReply.questionId ? question : null;
+  const asyncTarget = view.freshTask || boundReply?.delivery === "sync" ? null : boundReply ? asyncAsks.find(ask => ask.requestId === boundReply.questionId)
+    : !lifecycle && busy && asyncAsks.length === 1 ? asyncAsks[0] : null;
+  const typeAnswer = (questionId: string, delivery: "sync" | "async") => {
+    if (workspace) setTypedReply({ scope, sessionId: workspace.conversation.sessionId, questionId, delivery });
+    input.current?.focus();
+  };
   const canAnswerAsync = Boolean(asyncTarget && view.draft.trim() && !disconnected);
+  const staleReply = Boolean(boundReply && !syncTarget && !asyncTarget);
   const submitComposer = () => {
     if (asyncTarget) { if (canAnswerAsync) void model.answerAsync(asyncTarget.requestId, view.draft, true); }
-    else if (canSend) {
+    else if (!staleReply && canSend) {
       if (recoveryAnswerId && !question) { void model.answer(recoveryAnswerId, view.draft, true); return; }
       const draft = !view.freshTask && !question && scheduleSupported && agent?.kind === "colleague" ? parseColleagueScheduleRequest(view.draft) : null;
       if (draft && agent && scope) {
@@ -496,7 +534,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
         setScheduleError(""); setScheduleNotice(null); model.setDraft(""); setInspector(true);
         return;
       }
-      void (question ? model.answerDraft() : model.send());
+      void (question ? model.answerDraft(question.id) : model.send());
     }
   };
   const confirmSchedule = async () => {
@@ -604,8 +642,12 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   };
   const create = async () => { await model.createWorkspace(name); if (!model.getSnapshot().error) { setCreating(false); navigate("chat"); } };
   const timeline = workspace ? conversationTimeline([workspace], workspace.selectedAgentId, shell.now) : [];
-  const liveApprovals = timeline.flatMap(item => item.kind === "approval" ? [item.approval] : []);
+  const liveApprovals = lifecycle ? (workspace?.approvals ?? []).filter(card => !closedIds.has(card.id) &&
+    (!card.status || card.status === "pending") && card.workspaceId === workspace?.workspaceId && card.resourceGeneration === workspace.resourceGeneration
+    && card.agentId === workspace.selectedAgentId && interactions.some(item => item.kind === "permission" && item.requestId === card.id))
+    : timeline.flatMap(item => item.kind === "approval" ? [item.approval] : []);
   const dialogCard = approvalDialog?.scope === scope ? liveApprovals.find(card => card.id === approvalDialog.id) : undefined;
+  const closedDialogCard = approvalDialog?.scope === scope ? closed.find(row => row.requestId === approvalDialog.id && row.kind === "permission") : undefined;
   const dmRows = useMemo(() => colleagues.map(row => {
     const snapshot = shell.snapshots.find(value => value.selectedAgentId === row.agentId);
     const last = rosterConversationActivity(snapshot?.conversation.history ?? []);
@@ -751,6 +793,19 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   const providerFailure = workspace ? currentProviderFailure(workspace.conversation, model.supportsProviderOutcome?.() === true, failurePending) : null;
   const nativeOriginAttempt = workspace ? nativeSessionOriginAttempt(workspace.conversation, stageReports) : null;
   const compactWaitFailure = Boolean(workspace && !failurePending && compactFailureHandled(workspace.conversation, waitReport, Boolean(providerFailure), nativeOriginAttempt !== null));
+  const interactionScope = JSON.stringify([scope, workspace?.conversation.sessionId]);
+  const approvalSlots = useInteractionSlots(interactionScope, [
+    ...closed.filter(row => row.kind === "permission").map(row => <div key={row.requestId}><WorkspaceClosedInteraction row={row} t={t} locale={locale} /></div>),
+    ...liveApprovals.map(card => <div data-pill-target="approval" key={card.id}><ApprovalCard card={card} model={model} t={t} locale={locale} lifecycle={lifecycle} onRestoreArchived={model.supportsAgentArchive() ? async target => { await model.setAgentArchived(target, false); } : undefined} disabled={Boolean(disconnected)} /></div>),
+  ]);
+  const questionSlots = useInteractionSlots(interactionScope, [
+    ...closed.filter(row => row.kind === "ask_user_question").map(row => <div key={row.requestId}><WorkspaceClosedInteraction row={row} t={t} locale={locale} /></div>),
+    ...(question && workspace ? [<div key={question.id}><WorkspaceUserQuestion conversation={workspace.conversation} t={t} lifecycle={lifecycle}
+              onDecide={questionDecisions} assumptionDraft={view.draft}
+              disabled={Boolean(disconnected) || view.sending || view.pendingUnknown} supported={model.supportsUserQuestions?.() === true}
+              onTypeAnswer={() => typeAnswer(question.id, "sync")} onAnswer={(questionId, answer) => void model.answer(questionId, answer)} onPause={questionId => void model.pauseQuestion(questionId)} onRepair={() => { setSettingsPage("connections"); setSettings(true); }} /></div>] : []),
+    ...(lifecycle ? asyncAsks.map(ask => <div key={ask.requestId}><WorkspaceAsyncQuestions asks={[ask]} t={t} lifecycle onTypeAnswer={id => typeAnswer(id, "async")} disabled={Boolean(disconnected)} onAnswer={(id, answer) => void model.answerAsync(id, answer)} /></div>) : []),
+  ]);
   const rateLimitCard = compactWaitFailure && (providerFailure ? providerFailure.kind === "rate_limited" : waitFailureKind(waitReport) === "runtime_rate_limit");
   const visibleQuestion = question ?? (!view.freshTask && workspace && workspaceRecoveryPromptVisible(workspace.conversation, view.dismissedRecoveryIdentity) ? retainedQuestion : null);
   const capsule = {
@@ -811,8 +866,9 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
         {workspace && (route.section === "chat" || inChannel) && (inChannel ? !disconnected : hasConnection && !view.runtimeChanging) ? <a className="hd-skip-composer" href="#workspace-composer-input" onClick={event => { event.preventDefault(); event.currentTarget.closest(".hs-chat")?.querySelector<HTMLTextAreaElement>("#workspace-composer-input")?.focus(); }}>{r("skipToComposer")}</a> : null}
         {route.section === "workspace" && workspace ? <WorkspaceOverview shell={shell} agents={colleagues} t={t} onOpen={id => void openAgent(id)} />
           : inChannel && workspace ? <LocalChannelThread key={`${scope}:${channelView.channelId}`} view={channelView} colleagues={agents} t={t} retry={() => { if (route.channelId) void channels.select(route.channelId); }}
-          transcript={renderChannelTranscript} model={channels} disabled={Boolean(disconnected)} scrollRoot={scroll} onFollowChange={channelFollowing} onRepair={() => { setSettingsPage("connections"); setSettings(true); }}
-          approval={card => <ApprovalCard card={card} model={channelApprovalActions} t={t} locale={locale} disabled={!!disconnected} />} />
+          transcript={renderChannelTranscript} model={channels} disabled={Boolean(disconnected)}
+          onTypeAnswer={(agentId, questionId) => { if (channelView.channelId) setChannelReply({ scope, channelId: channelView.channelId, agentId, questionId }); }} scrollRoot={scroll} onFollowChange={channelFollowing} onRepair={() => { setSettingsPage("connections"); setSettings(true); }}
+          approval={card => <ApprovalCard card={card} model={channelApprovalActions} t={t} locale={locale} lifecycle={lifecycle} disabled={!!disconnected} />} />
           : route.section === "colleagues" && workspace ? <ColleaguesPage shell={shell} agents={colleagues} tab={route.tab} setTab={tab => navigate("colleagues", tab)} t={t} openAgent={id => void openAgent(id)} openItem={item => openItem(item)} discuss={() => void discuss()}
             onContextMenu={(event, target) => { event.preventDefault(); setRosterMenu({ workspaceId: workspace.workspaceId, agentId: target.agentId, x: event.clientX, y: event.clientY }); }} />
           : !workspace && view.loading && view.workspaceId ? <p role="status">{t("common.loading")}</p> : !workspace ? <section className="wsd-welcome"><HaraMascot state="idle" size={160} label={t("ws.mascot.idle")} /><h1>{t("ws.welcome.title")}</h1><p>{t("ws.welcome.body")}</p>
@@ -842,7 +898,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
               <div className="vg-chat-schedule-actions"><button disabled={scheduleBusy || !pendingSchedule.draft.name.trim() || !pendingSchedule.draft.schedule.trim() || !pendingSchedule.draft.task.trim()} onClick={() => void confirmSchedule()}>{scheduleBusy ? t("ws.scheduleDraft.creating") : t("ws.scheduleDraft.create")}</button><button disabled={scheduleBusy} onClick={() => { model.setDraft(pendingSchedule.draft.task); setPendingSchedule(null); setScheduleError(""); }}>{t("ws.rf.cancel")}</button></div>
             </section> : null}
             {scheduleNotice?.scope === scope && scheduleNotice.agentId === agent?.agentId && !pendingSchedule ? <p className="vg-schedule-notice" role="status">{t("ws.scheduleDraft.createdNotice", { name: scheduleNotice.name })}</p> : null}
-            {liveApprovals.map(card => <div data-pill-target="approval" key={card.id}><ApprovalCard card={card} model={model} t={t} locale={locale} onRestoreArchived={model.supportsAgentArchive() ? async target => { await model.setAgentArchived(target, false); } : undefined} disabled={Boolean(disconnected)} /></div>)}
+            {approvalSlots}
             {retainedQuestion || !failurePending && !compactWaitFailure ? <WorkspaceTaskRecovery runtimeStages={stageReports} conversation={workspace.conversation} t={t} disabled={Boolean(disconnected) || view.sending || view.runtimeChanging || view.pendingUnknown}
               runtimeVersion={runtimeVersionFor(workspace.runtimes?.options, agent?.runtime.id)}
               runtimeId={agent?.runtime.id} loginSource={workspace.runtimes?.options.find(row => row.runtimeId === agent?.runtime.id)?.loginSource} onLogin={() => openSettingsPage("runtimes")} onRescan={() => void model.detectRuntimes().catch(() => {})}
@@ -873,25 +929,24 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
             {folderAccess ? <WorkspaceFolderAccessCard key={`${folderAccess.viewEpoch}:${folderAccess.runId}:${folderAccess.request.id}`}
               model={model} scope={folderAccess} name={agent?.identity.displayName ?? "Hara"} t={t} locale={locale}
               disabled={Boolean(disconnected) || view.sending || view.runtimeChanging || view.pendingUnknown} /> : null}
-            {question ? <WorkspaceUserQuestion key={`${scope}:${question.id}`} conversation={workspace.conversation} t={t}
-              onDecide={questionDecisions} assumptionDraft={view.draft}
-              disabled={Boolean(disconnected) || view.sending || view.pendingUnknown} supported={model.supportsUserQuestions?.() === true}
-              onTypeAnswer={() => input.current?.focus()} onAnswer={(questionId, answer) => void model.answer(questionId, answer)} onPause={questionId => void model.pauseQuestion(questionId)} onRepair={() => { setSettingsPage("connections"); setSettings(true); }} /> : null}
+            {questionSlots}
             {!disconnected && liveTraceSupported ? <AssistantDraft model={model} t={t} follow={followPreview} /> : null}
             <WorkspaceWaiting key={`${scope}:${workspace.conversation.sessionId}`} model={model} t={t} name={agent?.identity.displayName ?? "Hara"} mascot={!agent || agent.kind === "main"} runtime={agent?.runtime.label ?? "Hara"} disabled={Boolean(disconnected) || view.runtimeChanging}
               onExportStage={exportStageReport} onSettings={action => { if (action === "change-connection") openConnectionRecovery(); else openSettingsPage("runtimes"); }} /><div ref={end} />
           </div>}
       </div>
-      {workspace && inChannel ? <LocalChannelComposer showAutonomy={false} key={`${scope}:${channelView.channelId}`} view={channelView} model={channels} colleagues={colleagues} t={t} disconnected={!!disconnected} hasConnection={hasConnection} configure={() => void connect()} /> : null}
+      {workspace && inChannel ? <LocalChannelComposer showAutonomy={false} key={`${scope}:${channelView.channelId}`} view={channelView} model={channels} typedAnswer={channelTypedAnswer} clearTypedAnswer={() => setChannelReply(null)} colleagues={colleagues} t={t} disconnected={!!disconnected} hasConnection={hasConnection} configure={() => void connect()} /> : null}
       {workspace && route.section === "chat" ? <footer className="hs-compose wsd-composer-wrap" data-composer={question || recoveryAnswerId ? "question" : undefined}>
         {view.freshTask || recoveryAnswerId ? <div className="hd-local-task-intent">
           <span role="status">{t(view.freshTask ? "ws.resume.freshDraft" : "ws.resume.answerDraft")}</span>
           <button type="button" className="hs-btn ghost" disabled={view.sending || view.pendingUnknown} onClick={() => {
             model.cancelFreshTask(); setRecoveryReply(null); input.current?.focus();
           }}>{t("ws.cancel")}</button>
-        </div> : null}<WorkspaceAsyncQuestions asks={asyncAsks} t={t}
-          onTypeAnswer={() => input.current?.focus()} disabled={Boolean(disconnected)} onAnswer={(questionId, answer) => void model.answerAsync(questionId, answer)} /><div className="hs-field wsd-composer"><textarea id="workspace-composer-input" ref={input} aria-label={t("ws.composer.placeholder", { name: agent?.identity.displayName ?? "Hara" })} value={view.draft}
-        placeholder={!hasConnection ? t("ws.composer.noConnection") : t(question || recoveryAnswerId ? "ws.question.composerPlaceholder" : "ws.composer.placeholder", { name: agent?.identity.displayName ?? "Hara" })} disabled={!hasConnection || view.runtimeChanging} rows={1}
+        </div> : null}{!lifecycle ? <WorkspaceAsyncQuestions asks={asyncAsks} t={t}
+          onTypeAnswer={asyncAsks.length === 1 ? id => typeAnswer(id, "async") : undefined} disabled={Boolean(disconnected)} onAnswer={(questionId, answer) => void model.answerAsync(questionId, answer)} /> : null}
+        {boundReply ? <div className="hd-local-task-intent"><span role="status">{t(staleReply ? "ws.question.stale" : "ws.interaction.answerMode")}</span>
+          {staleReply || asyncTarget && !question ? <button type="button" className="hs-btn ghost" onClick={() => setTypedReply(null)}>{t("ws.interaction.messageMode")}</button> : null}</div> : null}<div className="hs-field wsd-composer"><textarea id="workspace-composer-input" ref={input} aria-label={t("ws.composer.placeholder", { name: agent?.identity.displayName ?? "Hara" })} value={view.draft}
+        placeholder={!hasConnection ? t("ws.composer.noConnection") : t(question || recoveryAnswerId || asyncTarget ? "ws.question.composerPlaceholder" : "ws.composer.placeholder", { name: agent?.identity.displayName ?? "Hara" })} disabled={!hasConnection || view.runtimeChanging} rows={1}
         onChange={event => model.setDraft(event.target.value)} onKeyDown={event => { if (sendsOnEnter(event.nativeEvent)) { event.preventDefault(); submitComposer(); } }} />
         <WorkspaceComposerTools key={`${scope}:${view.agentId}`} label={r("composerActions")} attachLabel={r("attach")} mentionLabel={r("mention")}
           attachDisabled={!hasConnection || !!disconnected || attaching} mentionDisabled={!hasConnection || view.runtimeChanging}
@@ -899,7 +954,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
         {mentionOpen ? <div ref={mentionMenu} className="hd-mention-menu" role="menu" aria-label={r("mention")} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setMentionOpen(false); input.current?.focus(); } else if (["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button")], index = buttons.indexOf(document.activeElement as HTMLButtonElement); buttons[(index + (event.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length]?.focus(); } }}>{colleagues.map(person => <button type="button" role="menuitem" key={person.agentId} onClick={() => { model.setDraft(`${model.getSnapshot().draft}@${person.identity.displayName} `); setMentionOpen(false); input.current?.focus(); }}>{person.identity.displayName}<small>{person.identity.title}</small></button>)}</div> : null}
         <div className="hd-composer-send-actions">
           {!busy && view.pendingUnknown ? <button type="button" className="hs-btn sec" onClick={() => void model.verifyPending()} disabled={Boolean(disconnected)}>{t("ws.composer.verify")}</button> : null}
-          <button type="button" className="hs-send wsd-send" onClick={submitComposer} disabled={asyncTarget ? !canAnswerAsync : !canSend} aria-label={t(asyncTarget ? "ws.question.async.send" : "ws.composer.send")}><PaperAirplaneIcon className="hico" /></button>
+          <button type="button" className="hs-send wsd-send" onClick={submitComposer} disabled={asyncTarget ? !canAnswerAsync : staleReply || !canSend} aria-label={t(asyncTarget ? "ws.question.async.send" : "ws.composer.send")}><PaperAirplaneIcon className="hico" /></button>
         </div></div>
         {view.runtimeBlocked && !question && !busy ? <p role="status">{t("ws.runtimeAccess.runBlocked")} <button type="button" className="hs-btn sec" onClick={() => { if (view.agentId) { setInspectorSettingsRequest({ scope, agentId: view.agentId, serial: ++inspectorRequestSerial.current }); setInspector(true); } }}>{t("ws.runtimeAccess.openInspector")}</button></p> : null}
         {view.draft.trim() ? <p className="hs-hint"><span>{t("ws.composer.hint.keys")}</span></p> : null}</footer> : null}
@@ -926,7 +981,9 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
       <div className="wsd-card-actions"><button type="button" className="hs-btn sec" disabled={workspaceRenameBusy} onClick={() => setWorkspaceRename(null)}>{t("ws.cancel")}</button><button type="button" className="hs-btn pri" disabled={workspaceRenameBusy || !workspaceNameDraft.trim()} onClick={async () => { if (workspaceRenameBusy) return; setWorkspaceRenameBusy(true); try { await model.renameWorkspace(workspaceNameDraft.trim(), workspaceRename); setWorkspaceRename(null); } catch { setUndoNotice({ id: ++toastCounter.current, scope, text: r("changeFailed") }); } finally { setWorkspaceRenameBusy(false); } }}>{t("ws.rf.apply")}</button></div></ShellDialog> : null}
     {channelDialog ? <LocalChannelDialog key={`${scope}:${channelDialog}:${channelView.channelId}`} mode={channelDialog} view={channelView} model={channels} colleagues={channelDialog === "members" ? agents.filter(row => row.kind === "colleague" && (row.state === "active" || channelView.channel?.channel.memberIds.includes(row.agentId))) : colleagues} t={t} onClose={() => setChannelDialog(null)} onCreated={openChannel} /> : null}
     {approvalDialog?.scope === scope ? <ShellDialog label={t("ws.approval.label")} onClose={() => setApprovalDialog(null)} className="wsd-approval-dialog"><button className="hs-icon wsd-close" aria-label={t("ws.close")} onClick={() => setApprovalDialog(null)}><XMarkIcon className="hico" /></button>
-      {dialogCard ? <ApprovalCard card={dialogCard} model={model} t={t} locale={locale} onRestoreArchived={model.supportsAgentArchive() ? async target => { await model.setAgentArchived(target, false); } : undefined} inDialog disabled={Boolean(disconnected)} onSettled={() => setApprovalDialog(null)} /> : <p role="status">{t("ws.approval.stale")}</p>}</ShellDialog> : null}
+      {dialogCard ? <ApprovalCard card={dialogCard} model={model} t={t} locale={locale} lifecycle={lifecycle} onRestoreArchived={model.supportsAgentArchive() ? async target => { await model.setAgentArchived(target, false); } : undefined} inDialog disabled={Boolean(disconnected)} onSettled={() => setApprovalDialog(null)} /> : closedDialogCard
+        ? <WorkspaceClosedInteraction row={closedDialogCard} t={t} locale={locale} />
+        : <p role="status">{t("ws.approval.stale")}</p>}</ShellDialog> : null}
     {rosterMenu && menuAgent ? <WorkspaceRosterMenu agent={menuAgent} targetKind={menuGroup ? "group" : "colleague"} x={rosterMenu.x} y={rosterMenu.y} locale={locale} pinned={Boolean(activeRosterPrefs[menuAgent.agentId]?.pinned)} hidden={Boolean(activeRosterPrefs[menuAgent.agentId]?.hidden)} unread={Boolean(activeRosterPrefs[menuAgent.agentId]?.unread)}
       folders={folderOptions} currentFolder={activeRosterPrefs[menuAgent.agentId]?.section}
       onClose={() => setRosterMenu(null)} onManage={() => { if (menuGroup) { openChannel(menuGroup.id); setBrowser(false); setInspector(true); } else void manageRosterAgent(menuAgent); }}

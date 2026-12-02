@@ -389,6 +389,27 @@ test("the channel composer answers the one pending responder and refuses an ambi
   assert(f.calls.some(row => row.method === "workspace.channels.send"), "without a pending responder the composer sends normally");
 });
 
+test("typing a group answer targets the chosen question and cannot fall through after it closes", async () => {
+  const f = fixture({ userQuestions: true }); await f.model.bind("A", "g-A");
+  const id = await create(f);
+  const target = { agentId: member, questionId: "question-1" };
+  const pending = (agentId, questionId) => ({ agentId, displayName: "Fixture", conversation: {
+    state: "awaiting_user", pendingQuestion: { id: questionId } } });
+  let questions = [pending(member, target.questionId), pending(otherMember, "other")];
+  f.handlers["workspace.channels.snapshot"] = () => ({ ...f.snapshot("A", id), questions });
+  f.handlers["workspace.channels.answer"] = params => ({ ...params, resourceGeneration: "g-A", accepted: true });
+  await f.model.refresh(); f.model.setDraft("Explicit answer");
+  await f.model.submitDraft([otherMember], target);
+  const calls = () => f.calls.filter(row => /workspace\.channels\.(send|answer)$/.test(row.method));
+  assert.deepEqual(calls().map(row => [row.params.agentId, row.params.questionId]), [[member, target.questionId]]);
+  questions = [pending(member, "replacement")];
+  await f.model.refresh(); f.model.setDraft("Draft for the closed question");
+  await f.model.submitDraft([member], target);
+  assert.equal(calls().length, 1);
+  assert.equal(f.model.getSnapshot().draft, "Draft for the closed question");
+  assert.equal(f.model.getSnapshot().error, "ws.question.stale");
+});
+
 test("a pending channel pause remains busy across a Workspace round trip", async () => {
   const f = fixture({ userQuestions: true }); await f.model.bind("A", "g-A"); const id = await create(f);
   const q = { id: randomUUID(), reason: "explicit", question: "Which target?", options: [], taskId: "task", runId: "run" };

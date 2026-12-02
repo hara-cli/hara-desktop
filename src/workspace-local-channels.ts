@@ -1,3 +1,4 @@
+import { approvalExpired, closedInteractions } from "./workspace-interaction-lifecycle.ts";
 import type { WorkspaceDevApproval, WorkspaceDevMessage, WorkspaceDevModel, WorkspaceQuestionConversation } from "./workspace-dev-state";
 import { createLocalChannelPreferencesStore, emptyChannelPreferences, type LocalChannelCreation, type LocalChannelPreferences, type LocalChannelPreferencesStore } from "./workspace-local-channel-preferences.ts";
 export interface LocalChannelAutonomy { schemaVersion: 1; mode: "off" | "mention" | "ambient"; mutedAgentIds: string[]; pausedUntil?: string; cooldownMs: 600000 }
@@ -5,7 +6,7 @@ export interface LocalChannelAutonomyPatch { mode?: "off" | "mention"; mutedAgen
 export interface LocalChannel { id: string; name: string; memberIds: string[]; createdAt: string; autonomy?: LocalChannelAutonomy; lastMessageAt?: string; preview?: string; messageCount?: number; activityAvailable?: boolean }
 export interface LocalChannelCatalog { workspaceId: string; resourceGeneration: string; revision: number; channels: LocalChannel[] }
 export interface LocalChannelSnapshot { workspaceId: string; resourceGeneration: string; channel: LocalChannel; revision: number; state: string;
-  pendingCount?: number; queueNeedsResume?: boolean;
+  pendingCount?: number; queueNeedsResume?: boolean; closedInteractions?: unknown;
   questions?: { agentId: string; displayName: string; conversation: WorkspaceQuestionConversation }[];
   messages: { id: string; turnId: string; agentId: string | null; displayName: string; createdAt: string; message: WorkspaceDevMessage }[];
   /** `wokenBy` is the member whose reply queued this one (`workspace.local-channels.peer.v1`). */
@@ -64,10 +65,10 @@ export class WorkspaceLocalChannelsModel {
   private autonomyWrites = new Map<string, AutonomyWrite>();
   private refreshing: { promise: Promise<void>; dirty: boolean } | null = null;
   private saved = new Map<string, LocalChannelPreferences>();
-  private readonly model: Pick<WorkspaceDevModel, "localChannelRequest" | "supportsLocalChannels"> & Partial<Pick<WorkspaceDevModel, "supportsUserQuestions" | "supportsLocalChannelPeers" | "supportsLocalChannelPass" | "supportsLocalChannelQueue" | "supportsLocalChannelAutonomy">>;
+  private readonly model: Pick<WorkspaceDevModel, "localChannelRequest" | "supportsLocalChannels"> & Partial<Pick<WorkspaceDevModel, "supportsUserQuestions" | "supportsInteractionLifecycle" | "supportsLocalChannelPeers" | "supportsLocalChannelPass" | "supportsLocalChannelQueue" | "supportsLocalChannelAutonomy">>;
   private readonly nonce: () => string;
   private readonly preferences: LocalChannelPreferencesStore | null;
-  constructor(model: Pick<WorkspaceDevModel, "localChannelRequest" | "supportsLocalChannels"> & Partial<Pick<WorkspaceDevModel, "supportsUserQuestions" | "supportsLocalChannelPeers" | "supportsLocalChannelPass" | "supportsLocalChannelQueue" | "supportsLocalChannelAutonomy">>, nonce = () => crypto.randomUUID(),
+  constructor(model: Pick<WorkspaceDevModel, "localChannelRequest" | "supportsLocalChannels"> & Partial<Pick<WorkspaceDevModel, "supportsUserQuestions" | "supportsInteractionLifecycle" | "supportsLocalChannelPeers" | "supportsLocalChannelPass" | "supportsLocalChannelQueue" | "supportsLocalChannelAutonomy">>, nonce = () => crypto.randomUUID(),
     preferences: LocalChannelPreferencesStore | null = createLocalChannelPreferencesStore()) { this.model = model; this.nonce = nonce; this.preferences = preferences; }
   getSnapshot = () => this.view;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -312,6 +313,7 @@ export class WorkspaceLocalChannelsModel {
     } catch { item.state = "unknown"; if (epoch === this.epoch && selection === this.selection && this.key() === key) this.update({ error: "ws.channels.autonomyUnknown" }); }
     finally { if (this.key() === key) this.update({}); }
   }
+  supportsInteractionLifecycle(): boolean { return this.model.supportsInteractionLifecycle?.() === true; }
   supportsUserQuestions(): boolean { return this.model.supportsUserQuestions?.() === true; }
   supportsPeers(): boolean { return this.model.supportsLocalChannelPeers?.() === true; }
   supportsPass(): boolean { return this.model.supportsLocalChannelPass?.() === true; }
@@ -375,22 +377,33 @@ export class WorkspaceLocalChannelsModel {
     catch { if (this.key() === key) this.update({ error: "ws.question.pauseUnknown" }); }
     finally { this.pausing.delete(key); if (this.key() === key) this.update({ saving: false }); await this.refresh(); }
   }
+  private questionClosed(questionId: string): boolean {
+    const channel = this.view.channel;
+    return Boolean(channel && this.supportsInteractionLifecycle()
+      && closedInteractions(channel.closedInteractions, channel.channel.memberIds).some(row => row.requestId === questionId));
+  }
   async answer(agentId: string, questionId: string, body: string): Promise<void> {
     if (!this.supportsUserQuestions()) { this.update({ error: "ws.question.unsupported" }); return; }
     const pending = this.view.channel?.questions?.find(row => row.agentId === agentId && row.conversation.pendingQuestion?.id === questionId);
-    if (!pending || body.trim() === "/continue") { this.update({ error: "ws.question.stale" }); return; }
+    if (!pending || this.questionClosed(questionId) || body.trim() === "/continue") { this.update({ error: "ws.question.stale" }); return; }
     if (pending.conversation.resumeAdmission?.allowed === false) { this.update({ error: "ws.notice.resumeBudget" }); return; }
     return this.send([agentId], { questionId, body });
   }
   /** The channel composer is the only free-text input. Its draft answers the one pending question among
    * the chosen responders; with several such colleagues it refuses, so the user picks an option on a card
    * or narrows the responders to one. Without a pending responder it is an ordinary channel message. */
-  async submitDraft(recipientIds: string[]) {
-    const waiting = (this.view.channel?.questions ?? []).filter(row => recipientIds.includes(row.agentId) && row.conversation.pendingQuestion);
-    if (!waiting.length) return this.send(recipientIds);
+  async submitDraft(recipientIds: string[], expectedQuestion?: { agentId: string; questionId: string }) {
+    const waiting = (this.view.channel?.questions ?? []).filter(row => expectedQuestion
+      ? row.agentId === expectedQuestion.agentId && row.conversation.pendingQuestion?.id === expectedQuestion.questionId
+      : recipientIds.includes(row.agentId) && row.conversation.pendingQuestion);
+    if (!waiting.length) {
+      if (expectedQuestion) { this.update({ error: "ws.question.stale" }); return; }
+      return this.send(recipientIds);
+    }
     if (waiting.length > 1) { this.update({ error: "ws.question.channelPickOne" }); return; }
     const [row] = waiting, questionId = row.conversation.pendingQuestion!.id, body = this.view.draft;
     if (!this.supportsUserQuestions()) { this.update({ error: "ws.question.unsupported" }); return; }
+    if (this.questionClosed(questionId)) { this.update({ error: "ws.question.stale" }); return; }
     if (body.trim() === "/continue") { this.update({ error: "ws.question.answerRequired" }); return; }
     if (row.conversation.resumeAdmission?.allowed === false) { this.update({ error: "ws.notice.resumeBudget" }); return; }
     return this.send([row.agentId], { questionId, body, fromDraft: true });
@@ -440,8 +453,15 @@ export class WorkspaceLocalChannelsModel {
     catch { if (epoch === this.epoch && this.key() === key) this.update({ error: "ws.channels.cancelFailed" }); }
   }
   async respond(card: WorkspaceDevApproval, approved: boolean) {
+    const channel = this.view.channel;
+    const current = channel?.approvals.find(row => row.id === card.id);
     if (card.channelId !== this.view.channelId || card.workspaceId !== this.workspaceId || card.resourceGeneration !== this.generation
-      || !this.view.channel?.approvals.some(row => row.id === card.id) || this.approvals.has(card.id)) return;
+      || !channel || !current || this.approvals.has(card.id)) return;
+    if (this.supportsInteractionLifecycle() && (approvalExpired(current)
+      || closedInteractions(channel.closedInteractions, channel.channel.memberIds).some(row => row.requestId === card.id))) {
+      await this.refresh();
+      return;
+    }
     const epoch = this.epoch; this.approvals.add(card.id);
     try { await this.request("workspace.approval.respond", { approvalId: card.id, approved }); if (epoch === this.epoch) await this.refresh(); }
     catch { if (epoch === this.epoch) { this.update({ error: "ws.channels.approvalFailed" }); await this.refresh(); } }

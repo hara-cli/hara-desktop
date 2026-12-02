@@ -1,3 +1,4 @@
+import { approvalExpired, closedInteractions, INTERACTION_LIFECYCLE } from "./workspace-interaction-lifecycle.ts";
 import { workspaceQuestionDetails, type WorkspaceQuestionDecision } from "./workspace-question-details.ts";
 import { DEFAULT_RUNTIME_PLATFORM, type WorkspaceRuntimePlatform } from "./runtime-platform.ts";
 import { CONNECTION_PROBE_CAPABILITY, connectionProbeScope, connectionProbeKey, readConnectionProbe,
@@ -45,7 +46,7 @@ export interface WorkspaceDevAgent { titleSource?: "default"; titleKey?: "core.n
 export interface WorkspaceAgentProfilePatch { displayName?: string; title?: string; emoji?: string; avatar?: string; accent?: AgentAccent; avatarStyle?: AgentAvatarStyle }
 export interface ColleagueCreateDraft { username: string; displayName: string; title: string; instructions: string;
   project: string; runtimeId: AgentRuntimeId; permissionTier: RuntimePermissionTier }
-export type WorkspaceDevApproval = { id: string; workspaceId: string; resourceGeneration: string; agentId: string; expiresAt: string;
+export type WorkspaceDevApproval = { id: string; workspaceId: string; resourceGeneration: string; agentId: string; expiresAt: string; requestedAt?: string;
   channelId?: string;
   status?: "pending" | "approved" | "rejected" | "expired"; risk?: "high" | "normal"; paid?: boolean; externalSend?: boolean; destructive?: boolean;
 } & ({ kind?: "agent_create"; draft: ColleagueCreateDraft; projectOptions?: string[]; catalogRevision?: number }
@@ -58,15 +59,15 @@ export interface WorkspaceDevArchiveStatus { workspaceId: string; resourceGenera
   runs: { runId: string; taskId: string; title: string; kind: "chat" | "group"; state: "running" | "draining" }[] }
 export type WorkspaceDevMessage = ({ role: "user"; content: string } | { role: "assistant"; text: string; tools: string[] }
   | { role: "tool"; results: { id: string; name: string; content: string; isError: boolean }[] }) & { createdAt?: string };
-export type WorkspaceQuestionConversation = Pick<WorkspaceDevSnapshot["conversation"], "state" | "taskState" | "pendingQuestion" | "resumeAdmission" | "blockReason">;
+export type WorkspaceQuestionConversation = Pick<WorkspaceDevSnapshot["conversation"], "state" | "taskState" | "pendingQuestion" | "pendingInteractions" | "resumeAdmission" | "blockReason">;
 export interface WorkspaceDevQuestion { id: string; reason: "lookup_missing" | "lookup_ambiguous" | "tool_problem" | "budget_warning" | "runaway_guard" | "explicit";
-  messageKey?: `core.question.${WorkspaceDevQuestion["reason"]}`; question: string; options: string[]; taskId: string; runId: string; step?: string; header?: string; intent?: "rename_target";
+  messageKey?: `core.question.${WorkspaceDevQuestion["reason"]}`; question: string; options: string[]; optionDetails?: unknown; taskId: string; runId: string; step?: string; header?: string; intent?: "rename_target";
   failures?: unknown; choices?: unknown; headingTarget?: unknown; why?: unknown; missing?: unknown; checked?: unknown; canContinueWithAssumption?: true }
 /** Core unified interaction (workspace.interaction.v2). pendingQuestion remains the sync legacy shape. */
 export type WorkspaceDevInteraction =
-  | { requestId: string; kind: "ask_user_question"; delivery: "sync" | "async"; questions: { question: string; header?: string; options: string[] }[];
+  | { requestId: string; kind: "ask_user_question"; delivery: "sync" | "async"; questions: { question: string; header?: string; options: string[]; optionDetails?: unknown }[];
     metadata: Pick<WorkspaceDevQuestion, "reason" | "intent" | "taskId" | "runId" | "failures" | "choices" | "headingTarget" | "why" | "missing" | "checked" | "canContinueWithAssumption"> }
-  | { requestId: string; kind: "permission"; delivery: "sync"; action: string; summary: string; metadata: { runId: string } }
+  | { requestId: string; kind: "permission"; delivery: "sync"; action: string; summary: string; requestedAt?: string; expiresAt?: string; metadata: { runId: string } }
   | { requestId: string; kind: "plan_review"; delivery: "sync"; plan: string; metadata: { taskId: string; runId: string } };
 export type WorkspaceDevAsyncAsk = Extract<WorkspaceDevInteraction, { kind: "ask_user_question" }>;
 /** Non-blocking asks only. They never replace or lock the composer; an older Core simply sends none. */
@@ -101,6 +102,7 @@ export interface WorkspaceDevSnapshot { workspaceId: string; resourceGeneration:
     usage: { modelCalls: number; inputTokens: number; outputTokens: number }; runUsage: { modelCalls: number; inputTokens: number; outputTokens: number };
     completion: { state: string; evidence?: string[] } | null; blockReason?: string | null; pendingQuestion?: WorkspaceDevQuestion | null; recoveryQuestion?: WorkspaceRecoveryQuestion | null;
     pendingInteractions?: WorkspaceDevInteraction[];
+    closedInteractions?: unknown;
     folderAccessRequest?: unknown;
     nativeSessionFailure?: unknown;
     providerOutcome?: unknown;
@@ -1133,6 +1135,7 @@ export class WorkspaceDevModel {
       if (epoch === this.epoch) await this.refresh();
     } catch (error) { if (epoch === this.epoch) this.update({ ...workspaceErrorState(error) }); }
   }
+  supportsInteractionLifecycle(): boolean { return this.rpc.supportsCapability?.(INTERACTION_LIFECYCLE) === true; }
   supportsUserQuestions(): boolean { return this.rpc.supportsCapability?.("workspace.user-interaction.v1") === true; }
   async pauseQuestion(questionId: string): Promise<void> {
     const w = this.view.workspace;
@@ -1147,7 +1150,8 @@ export class WorkspaceDevModel {
   async answerAsync(questionId: string, message: string, fromDraft = false): Promise<void> {
     const w = this.view.workspace, key = this.key(), text = message.trim();
     if (!w || !key || !text || text === "/continue" || !this.supportsAsyncQuestions()) return;
-    if (!workspaceAsyncAsks(w.conversation).some(row => row.requestId === questionId)) { this.update({ error: "ws.question.stale" }); return; }
+    if (!workspaceAsyncAsks(w.conversation).some(row => row.requestId === questionId)
+      || this.supportsInteractionLifecycle() && closedInteractions(w.conversation.closedInteractions).some(row => row.requestId === questionId)) { this.update({ error: "ws.question.stale" }); return; }
     const flight = `${key}:${questionId}`; if (this.asyncAnswers.has(flight)) return; this.asyncAnswers.add(flight);
     try {
       await this.rpc.request("workspace.session.answer-async", { workspaceId: w.workspaceId, expectedGeneration: w.resourceGeneration, agentId: w.selectedAgentId, questionId, message: text });
@@ -1183,9 +1187,8 @@ export class WorkspaceDevModel {
 
   /** The chat composer is the only free-text input: while a sync question is pending, its draft answers
    * that displayed question through the same scoped answer path, and the draft clears once accepted. */
-  async answerDraft(): Promise<void> {
-    const question = this.view.workspace?.conversation.pendingQuestion; if (!question) return;
-    return this.send(false, { questionId: question.id, message: this.view.draft, fromDraft: true });
+  async answerDraft(questionId = this.view.workspace?.conversation.pendingQuestion?.id): Promise<void> {
+    if (questionId) return this.answer(questionId, this.view.draft, true);
   }
 
   /** User cleared chat / started new / explicitly declined resume: hide the Soft Dark resume card for this run. */
@@ -1282,6 +1285,8 @@ export class WorkspaceDevModel {
     const fresh = !resume && !answer && this.supportsChatRecovery()
       && this.freshTaskScopes.get(key) === workspace.conversation.sessionId;
     const question = workspace.conversation.pendingQuestion ?? (answer && recovery?.reason === "tool_problem" ? recovery : null);
+    if (answer && this.supportsInteractionLifecycle() && closedInteractions(workspace.conversation.closedInteractions)
+      .some(row => row.requestId === answer.questionId)) { this.update({ error: "ws.question.stale" }); return; }
     if (!fresh && question && (!answer || answer.questionId !== question.id)) { this.update({ error: "ws.question.answerRequired" }); return; }
     if (answer && (!question || !this.supportsUserQuestions())) { this.update({ error: "ws.question.unsupported" }); return; }
     const message = answer ? answer.message.trim() : resume ? "/continue" : this.view.draft.trim(); if (!message) return;
@@ -1426,7 +1431,14 @@ export class WorkspaceDevModel {
   async respond(card: WorkspaceDevApproval, approved: boolean, draft?: ColleagueCreateDraft): Promise<void> {
     const workspace = this.view.workspace;
     if (!workspace || card.workspaceId !== workspace.workspaceId || card.agentId !== workspace.selectedAgentId
-      || card.resourceGeneration !== workspace.resourceGeneration || !workspace.approvals.some(current => current.id === card.id)) return;
+      || card.resourceGeneration !== workspace.resourceGeneration) return;
+    const current = workspace.approvals.find(item => item.id === card.id);
+    if (!current) return;
+    if (this.supportsInteractionLifecycle() && (approvalExpired(current)
+      || closedInteractions(workspace.conversation.closedInteractions).some(row => row.requestId === card.id))) {
+      await this.refresh();
+      return;
+    }
     const decisionKey = JSON.stringify([card.workspaceId, card.resourceGeneration, card.id]);
     if (this.approvalDecisions.has(decisionKey)) return;
     this.approvalDecisions.add(decisionKey);

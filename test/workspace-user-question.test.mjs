@@ -6,24 +6,26 @@ import { build } from "esbuild";
 import { WorkspaceDevModel, workspaceAsyncAsks } from "../src/workspace-dev-state.ts";
 import { WorkspaceRpcWaitError } from "../src/workspace-dev-errors.ts";
 import { workspaceConversationReplying } from "../src/workspace-resume.ts";
+import { closedInteractions } from "../src/workspace-interaction-lifecycle.ts";
+import { questionOptionRows, workspaceQuestionDetails } from "../src/workspace-question-details.ts";
 import { makeT } from "../src/i18n.ts";
 const require = createRequire(import.meta.url);
-const bundled = await build({ stdin: { contents: 'export * from "./src/WorkspaceUserQuestion.tsx";export * from "./src/WorkspaceRpcErrorNotice.tsx";export * from "./src/WorkspaceTaskRecovery.tsx";export * from "./src/WorkspaceLocalChannels.tsx";', resolveDir: fileURLToPath(new URL("../", import.meta.url)), loader: "tsx" },
+const bundled = await build({ stdin: { contents: 'export * from "./src/WorkspaceUserQuestion.tsx";export * from "./src/WorkspaceRpcErrorNotice.tsx";export * from "./src/WorkspaceTaskRecovery.tsx";export * from "./src/WorkspaceLocalChannels.tsx";export * from "./src/WorkspaceClosedInteraction.tsx";', resolveDir: fileURLToPath(new URL("../", import.meta.url)), loader: "tsx" },
   bundle: true, format: "cjs", platform: "node", jsx: "automatic", external: ["react"], loader: { ".css": "empty", ".svg": "dataurl" }, write: false });
 const module = { exports: {} }; new Function("require", "module", "exports", bundled.outputFiles[0].text)(require, module, module.exports);
-const { WorkspaceRpcErrorNotice, WorkspaceUserQuestion, WorkspaceAsyncQuestions, WorkspaceQuestionOptions, WorkspaceTaskActivity, WorkspaceTaskRecovery, LocalChannelThread } = module.exports;
+const { WorkspaceRpcErrorNotice, WorkspaceUserQuestion, WorkspaceAsyncQuestions, WorkspaceQuestionOptions, WorkspaceTaskActivity, WorkspaceTaskRecovery, LocalChannelThread, WorkspaceClosedInteraction, WorkspaceToolFailureDetails } = module.exports;
 const { createElement: h } = require("react"), { renderToStaticMarkup: render } = require("react-dom/server");
 const q = { id: "question-1", reason: "lookup_missing", question: "Which <colleague> & item?", options: ["Alpha <script>", "Beta"], taskId: "task-1", runId: "run-1" };
 const conversation = { state: "awaiting_user", taskState: "paused", pendingQuestion: q, resumeAdmission: { allowed: true, reason: null } };
-function fixture({ supported = true, unknown = false, budget = true } = {}) {
+function fixture({ supported = true, unknown = false, budget = true, interactionLifecycle = false, closed = [] } = {}) {
   const calls = []; let serial = 0, current = "A";
   const snapshot = workspaceId => ({ workspaceId, resourceGeneration: `gen-${workspaceId}`, label: workspaceId, selectedAgentId: "main", syntheticOnly: true,
     agents: [{ agentId: "main", kind: "main", state: "active", identity: { displayName: "Hara" }, runtime: { id: "pi", available: true } }],
     connections: { revision: 1, defaultConnectionId: "synthetic", connections: [] }, approvals: [],
     conversation: { ...conversation, sessionId: `${workspaceId}-main`, revision: 1, taskId: "task-1", runId: "run-1", objective: "Synthetic", history: [], pastTaskCount: 0,
       usage: { modelCalls: 2, inputTokens: 200, outputTokens: 40 }, runUsage: { modelCalls: 2, inputTokens: 200, outputTokens: 40 }, completion: { state: "awaiting_user" },
-      pendingQuestion: workspaceId === "A" ? q : null, resumeAdmission: { allowed: budget, reason: budget ? null : "run_tokens" } } });
-  const rpc = { supportsCapability: capability => supported && capability === "workspace.user-interaction.v1", async request(method, params) {
+      pendingQuestion: workspaceId === "A" ? q : null, closedInteractions: closed, resumeAdmission: { allowed: budget, reason: budget ? null : "run_tokens" } } });
+  const rpc = { supportsCapability: capability => supported && capability === "workspace.user-interaction.v1" || interactionLifecycle && capability === "workspace.interaction-lifecycle.v1", async request(method, params) {
     calls.push({ method, params });
     if (method === "workspace.list") return { revision: 1, activeWorkspaceId: current, syntheticOnly: true,
       workspaces: ["A", "B"].map(workspaceId => ({ workspaceId, label: workspaceId, role: "owner", active: true })) };
@@ -62,17 +64,17 @@ test("zero options clearly request free text in all three languages without a se
   }
 });
 
-test("Other focuses the existing composer and never submits a placeholder answer", () => {
-  const submitted = []; let focused = 0;
+test("ordinary option rows require a separate submission, and Other uses the composer", () => {
   for (const locale of ["en", "zh-Hans", "zh-Hant"]) {
-    const t = makeT(locale), option = "Project: /known/video", other = t("ws.question.otherInput");
-    const tree = WorkspaceQuestionOptions({ id: q.id, options: [option, other], t, disabled: false,
-      onAnswer: (id, answer) => submitted.push([id, answer]), onTypeAnswer: () => focused++ });
-    const [choices, custom] = tree.props.children;
-    assert.equal(choices.length, 1); choices[0].props.onClick(); custom.props.onClick();
-    assert.equal(custom.props.children, other); assert.equal(custom.props['data-question-action'], "type");
+    const t = makeT(locale), raw = "Project: /known/video", other = t("ws.question.otherInput");
+    const html = render(h(WorkspaceQuestionOptions, { id: q.id, options: [raw, other], t, disabled: false,
+      onAnswer() { assert.fail("rendering cannot submit a choice"); }, onTypeAnswer() {} }));
+    assert.match(html, /role="radiogroup"/);
+    assert.equal((html.match(/role="radio"/g) ?? []).length, 1);
+    assert.match(html, /data-question-action="submit" disabled/);
+    assert.match(html, /data-question-action="type"/);
+    assert.ok(html.includes(raw));
   }
-  assert.equal(focused, 3); assert.deepEqual(submitted, Array.from({ length: 3 }, () => [q.id, "Project: /known/video"]));
 });
 
 test("unknown, draining, exhausted and old-runtime cards never enable an answer", () => {
@@ -231,11 +233,12 @@ test("legacy checkpoint labels stay hidden on lookup and tool-problem cards in e
 test("chat keeps one composer and shows the pending question in the message stream", async () => {
   const { readFileSync } = await import("node:fs");
   const source = readFileSync(new URL("../src/WorkspaceLocalDev.tsx", import.meta.url), "utf8");
-  const thread = source.indexOf('<div className="hs-col wsd-thread">'), card = source.indexOf("<WorkspaceUserQuestion", thread), end = source.indexOf("<div ref={end} />", thread);
-  assert(thread >= 0 && thread < card && card < end, "the sync card renders at the end of the thread");
+  const thread = source.indexOf('<div className="hs-col wsd-thread">'), card = source.indexOf("{questionSlots}", thread), end = source.indexOf("<div ref={end} />", thread);
+  assert(thread >= 0 && thread < card && card < end, "the interaction slots render at the end of the thread");
+  assert.match(source, /const questionSlots = useInteractionSlots[\s\S]*?<WorkspaceUserQuestion/);
   assert.equal(source.includes('placement="composer"'), false);
   assert.equal(source.includes("workspace.conversation.pendingQuestion ? <footer"), false, "the composer slot is never replaced");
-  assert(/question \? model\.answerDraft\(\) : model\.send\(\)/.test(source), "a pending question takes the composer draft as its answer");
+  assert(/question \? model\.answerDraft\(question\.id\) : model\.send\(\)/.test(source), "a pending question takes the composer draft as its answer");
 });
 
 test("the composer draft answers the pending question once and clears; /continue never counts as an answer", async () => {
@@ -353,4 +356,67 @@ test("generic RPC failures have localized copy and escaped technical details col
     assert(html.includes(locale === "en" ? "The operation failed." : "操作失败。"));
     assert(html.includes("<details>")); assert(!/<details[^>]*\bopen/.test(html)); assert(html.includes("&lt;img onerror=bad&gt;")); assert(!html.includes("<img"));
   }
+});
+
+test("roster details supplement exact legacy labels; untrusted or ambiguous recommendations never reorder", () => {
+  const options = ["Alpha", "Beta"];
+  const good = { label: "Beta", note: "Active colleague", recommended: true, source: "workspace_roster" };
+  assert.deepEqual(questionOptionRows(options, [good]).map(row => row.label), ["Beta", "Alpha"]);
+  assert.deepEqual(questionOptionRows(options, [{...good, source: "model"}]).map(row => row.note), [undefined, undefined]);
+  assert.deepEqual(questionOptionRows(options, [good, {...good, label: "Alpha"}]).map(row => row.recommended), [false, false]);
+  assert.equal(questionOptionRows(options, [{...good, note: "/Users/private/key"}])[0].note, undefined);
+  const markup = render(h(WorkspaceUserQuestion, { conversation: {...conversation, pendingQuestion: {...q, options, optionDetails:[good]}},
+    supported: true, disabled: false, t: makeT("en"), onAnswer() {}, onRepair() {}, lifecycle: true }));
+  assert.match(markup, /role="radio" aria-checked="true"[^>]*>.*Beta.*Recommended/);
+  assert.ok(markup.indexOf("Beta") < markup.indexOf("Alpha"));
+});
+
+test("closed receipts expose only scoped terminal copy and no controls", () => {
+  const approval = { kind: "permission", requestId: "p", runId: "run", agentId: "other", requestedAt: "2026-12-01T10:00:00.000Z",
+    expiresAt: "2026-12-02T10:00:00.000Z", endedAt: "2026-12-02T10:00:01.000Z", outcome: "expired" };
+  const question = { kind: "ask_user_question", requestId: "q", runId: "run", taskId: "task", agentId: "here", outcome: "run_ended" };
+  assert.deepEqual(closedInteractions([approval, question], ["here"]), [question]);
+  assert.equal(closedInteractions([{...approval, endedAt: "2026-02-30T10:00:01.000Z"}]).length, 0);
+  for (const row of closedInteractions([approval, question])) {
+    const html = render(h(WorkspaceClosedInteraction, { row, t: makeT("en") }));
+    assert.match(html, /role="status"/);
+    assert.doesNotMatch(html, /<button/);
+  }
+});
+
+test("audited blocked actions show local time only when Core supplies a valid failure timestamp", () => {
+  const sample = { action: "read", cause: "transient", outcome: "failed", attempts: 2, lastAt: "2026-12-02T07:00:00.000Z" };
+  const view = lastAt => render(h(WorkspaceToolFailureDetails, { details: workspaceQuestionDetails({ failures: [{ ...sample, lastAt }] }), t: makeT("en") }));
+  assert.match(view(sample.lastAt), /Last failure.*<time/);
+  assert.doesNotMatch(view("unverified"), /Last failure|<time/);
+});
+
+test("a rebuilt model can answer the same question; a terminal receipt fences both answer entry points", async () => {
+  const first = fixture({ interactionLifecycle: true });
+  await first.ready();
+  assert.equal(first.model.getSnapshot().workspace.conversation.pendingQuestion.id, q.id);
+  const restarted = fixture({ interactionLifecycle: true });
+  await restarted.ready();
+  restarted.model.setDraft("Answer after reconnect");
+  await restarted.model.answerDraft();
+  assert.deepEqual(restarted.calls.filter(call => call.method === "workspace.session.answer").map(call => [call.params.questionId, call.params.message]),
+    [[q.id, "Answer after reconnect"]]);
+
+  const terminal = fixture({ interactionLifecycle: true, closed: [{ kind: "ask_user_question", requestId: q.id,
+    runId: q.runId, taskId: q.taskId, outcome: "aborted" }] });
+  await terminal.ready();
+  terminal.model.setDraft("Keep this draft");
+  await terminal.model.answerDraft();
+  await terminal.model.answer(q.id, "Stale option");
+  assert.equal(terminal.model.getSnapshot().draft, "Keep this draft");
+  assert.equal(terminal.model.getSnapshot().error, "ws.question.stale");
+  assert.equal(terminal.calls.some(call => /session\.(answer|send|resume)$/.test(call.method)), false);
+});
+
+test("restored async questions without choices still expose the shared composer action", () => {
+  const ask = { requestId: "async-free", questions: [{ question: "Add context", options: [] }], metadata: { reason: "explicit" } };
+  const html = render(h(WorkspaceAsyncQuestions, { asks: [ask], t: makeT("en"), disabled: false, lifecycle: true,
+    onTypeAnswer() {}, onAnswer() { assert.fail("opening a question cannot answer it"); } }));
+  assert.match(html, /data-question-action="type">Type an answer/);
+  assert.doesNotMatch(html, /radiogroup|<textarea/);
 });
