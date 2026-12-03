@@ -220,11 +220,18 @@ export class WorkspaceDevModel {
     });
     return scope === this.fileLinkScope() ? result : null;
   }
+  private chatWorkRevision = 0;
+
   chatWorkScope(): string {
     const workspace = this.view.workspace;
     return workspace && !this.view.loading && !this.settingsOnly && !this.syntheticOnly && this.executionMode === "workspace"
       && this.rpc.supportsCapability?.(CHAT_WORK_CAPABILITY)
-      ? JSON.stringify([this.epoch, this.key(), workspace.conversation.sessionId]) : "";
+      ? JSON.stringify([this.epoch, this.key(), workspace.conversation.sessionId, this.chatWorkRevision]) : "";
+  }
+  private invalidateChatWork(workspaceId: string, agentId?: string): void {
+    if (workspaceId !== this.view.workspaceId || (agentId && agentId !== this.view.agentId) || !this.chatWorkScope()) return;
+    this.chatWorkRevision++;
+    this.update({});
   }
   private chatWorkReply(scope: string, report: RuntimeStageReport, historyIndex: number, text: string): RuntimeStageReport | undefined {
     if (!scope || scope !== this.chatWorkScope() || !Number.isSafeInteger(historyIndex) || historyIndex < report.historyStart || historyIndex >= 4000) return;
@@ -708,6 +715,7 @@ export class WorkspaceDevModel {
     const params = change ? { ...args, expectedRevision: change.revision, confirmed: true,
       ...(change.kind === "register" ? { path: change.path } : { grantId: change.grantId }) } : args;
     const result = await this.workspaceRequest<unknown>(`workspace.folder-grants.${method}`, params);
+    if (change?.kind === "remove") this.invalidateChatWork(scope.workspaceId, scope.agentId);
     if (this.folderGrantScope(scope.agentId)?.agentEpoch !== scope.agentEpoch) throw new WorkspaceViewError("ws.notice.scopeChanged");
     return folderGrantView(result);
   }
@@ -784,6 +792,8 @@ export class WorkspaceDevModel {
   }
   workspaceChanged(workspaceId: string, agentId?: string): void {
     if (workspaceId !== this.view.workspaceId) return;
+    // Core reports grant changes through this same notification for every connected Desk.
+    this.invalidateChatWork(workspaceId, agentId);
     if (agentId) this.overviewDirty.set(agentId, (this.overviewDirty.get(agentId) ?? 0) + 1);
     else this.invalidateOverview();
     void this.refresh();

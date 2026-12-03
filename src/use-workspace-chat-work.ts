@@ -17,7 +17,13 @@ export function useWorkspaceChatWork(anchor: RefObject<HTMLElement | null>, repl
   const [opening, setOpening] = useState(false);
   const live = useRef<{ key: string; model?: WorkspaceDevModel } | undefined>(undefined);
   const pending = useRef(false);
-  useLayoutEffect(() => { live.current = { key, model }; return () => { live.current = undefined; }; }, [key, model]);
+  useLayoutEffect(() => {
+    live.current = { key, model };
+    setLoaded(current => current?.key === key && current.model === model ? current : undefined);
+    setPreview(undefined);
+    setFailure(undefined);
+    return () => { live.current = undefined; };
+  }, [key, model]);
   useEffect(() => {
     const element = anchor.current;
     if (!scope || !element || !model || !report || historyIndex === undefined || typeof IntersectionObserver === "undefined") return;
