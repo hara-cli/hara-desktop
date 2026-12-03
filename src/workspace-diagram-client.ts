@@ -20,9 +20,9 @@ export function requestWorkspaceDiagram(source: string, signal: AbortSignal): Pr
   if (signal.aborted || queue.length >= QUEUE_LIMIT) return Promise.resolve({ failure: "timeout" });
   return new Promise(resolve => {
     let worker: Worker | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let finished = false;
     const abort = () => finish({ failure: "timeout" });
-    const timer = setTimeout(abort, DEADLINE);
     function finish(result: DiagramResult) {
       if (finished) return;
       finished = true;
@@ -42,6 +42,7 @@ export function requestWorkspaceDiagram(source: string, signal: AbortSignal): Pr
         worker = new Worker(new URL("./workspace-diagram-worker.ts", import.meta.url), { type: "module" });
         worker.onmessage = event => finish(validateDiagramResult(event.data));
         worker.onerror = worker.onmessageerror = () => finish({ failure: "invalid" });
+        timer = setTimeout(abort, DEADLINE);
         worker.postMessage(source);
       } catch {
         finish({ failure: "invalid" });

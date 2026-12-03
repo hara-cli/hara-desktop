@@ -1,4 +1,6 @@
-import { marked } from "marked";
+import { marked, type Token } from "marked";
+import { DIAGRAMS_PER_REPLY } from "./workspace-diagram.ts";
+import { isCompleteWorkspaceDiagram } from "./workspace-diagram-markdown.ts";
 import type { makeT } from "./i18n";
 import type { SyntaxToken } from "./workspace-syntax";
 import { MAX_WORKSPACE_CODE_BYTES, requestWorkspaceSyntax, workspaceCodeTooLong } from "./workspace-syntax-client.ts";
@@ -153,6 +155,38 @@ export function prepareWorkspaceMarkdown(root: HTMLElement, t: T) {
   } };
 }
 
+function codeFenceClosed(raw: string): boolean | null {
+  const fence = /^ {0,3}(`{3,}|~{3,})[^\n]*\n/.exec(raw)?.[1];
+  if (!fence) return null;
+  const trimmed = raw.trimEnd();
+  const closing = trimmed.slice(trimmed.lastIndexOf("\n") + 1);
+  return new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \t]*$`).test(closing);
+}
+
+export type WorkspaceRichStreamSection = { text: string; tokens: Token[]; renderingKey: string; diagrams: boolean };
+
+/** Preserve reference resolution across sections while giving each complete block its own Markdown root. */
+export function workspaceRichStreamSections(prefix: string): WorkspaceRichStreamSection[] {
+  if (!prefix) return [];
+  const tokens = marked.lexer(prefix, { gfm: true, breaks: true });
+  const sections: WorkspaceRichStreamSection[] = [];
+  let start = 0;
+  let diagrams = 0;
+  for (const [index, token] of tokens.entries()) {
+    if (token.type !== "table" && (token.type !== "code" || !codeFenceClosed(token.raw))) continue;
+    const diagram = isCompleteWorkspaceDiagram(token);
+    if (diagram) diagrams++;
+    const group = tokens.slice(start, index + 1);
+    // The source covers raw text. Compare the resolved tokens separately so only
+    // sections that use a newly defined reference need to update.
+    sections.push({ text: group.map(row => row.raw).join("").trimEnd(), tokens: group,
+      renderingKey: JSON.stringify(group, (key, value) => key === "raw" ? undefined : value),
+      diagrams: diagram && diagrams <= DIAGRAMS_PER_REPLY });
+    start = index + 1;
+  }
+  return sections;
+}
+
 /** During streaming, render only complete rich blocks. The unfinished suffix stays text. */
 export function workspaceRichStreamBoundary(text: string): number {
   if (text.length > MAX_WORKSPACE_CODE_BYTES || !text.includes("\n") || !/[~`|]/.test(text)) return 0;
@@ -162,10 +196,9 @@ export function workspaceRichStreamBoundary(text: string): number {
   for (const token of tokens) {
     offset += token.raw.length;
     if (token.type === "code") {
-      const fence = /^ {0,3}(`{3,}|~{3,})[^\n]*\n/.exec(token.raw)?.[1];
-      if (!fence) continue;
-      const last = token.raw.trimEnd().split("\n").pop() ?? "";
-      if (!new RegExp(`^ {0,3}${fence[0]}{${fence.length},} *$`).test(last)) break;
+      const closed = codeFenceClosed(token.raw);
+      if (closed === null) continue;
+      if (!closed) break;
       boundary = offset;
     } else if (token.type === "table") {
       if (!/\n[ \t]*\n[ \t]*$/.test(token.raw) && !/^\n[ \t]*\n/.test(text.slice(offset)) && offset >= text.trimEnd().length) break;

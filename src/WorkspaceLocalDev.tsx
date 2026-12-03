@@ -26,14 +26,14 @@ import { WorkspaceContextCompaction } from "./WorkspaceContextCompaction";
 import type { ContextCompactionView } from "./context-compaction";
 import { WorkspaceOptimisticMessage, WorkspaceWaiting, compactFailureHandled } from "./WorkspaceWaitTiming";
 import { currentProviderFailure, currentWaitReport, timingForRun, waitFailureKind, waitSnapshotPending, type WaitConversation } from "./wait-timing";
-import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { GlobeAltIcon,
   ViewColumnsIcon, MagnifyingGlassIcon, UserPlusIcon, UsersIcon, XMarkIcon, EllipsisHorizontalIcon, PencilSquareIcon, CalendarDaysIcon, ShieldCheckIcon, ChevronUpIcon, ChevronDownIcon } from "@heroicons/react/24/outline";
 import { PaperAirplaneIcon } from "@heroicons/react/24/solid";
 import { HaraMascot } from "./HaraMascot";
 import { Md } from "./markdown";
-import { workspaceRichStreamBoundary } from "./workspace-rich-markdown";
+import { workspaceRichStreamBoundary, workspaceRichStreamSections, type WorkspaceRichStreamSection } from "./workspace-rich-markdown";
 import { makeT, type Key } from "./i18n";
 import { workspaceMessageText } from "./workspace-settings-copy";
 import type { WorkspaceDevConnection } from "./workspace-dev-rpc";
@@ -288,6 +288,14 @@ export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en
     {renderItem(item)}
   </Fragment>)}{renderStages(historyOffset + history.length)}{renderCompactions(historyOffset + history.length)}</>;
 }
+const AssistantDraftSection = memo(function AssistantDraftSection({ section, locale, t }: {
+  section: WorkspaceRichStreamSection; locale: string; t: Translate;
+}) {
+  return <Md rich text={section.text} lexed={section.tokens} diagrams={section.diagrams} locale={locale}
+    copyCodeLabel={t("copyCode")} copiedLabel={t("taskCopied")} copyFailedLabel={t("copyFailed")} />;
+}, (previous, next) => previous.section.text === next.section.text && previous.section.diagrams === next.section.diagrams
+  && previous.section.renderingKey === next.section.renderingKey && previous.locale === next.locale && previous.t === next.t);
+
 /** A server render has no live view or paint evidence. */
 const emptyAssistantPreviewSnapshot = () => null;
 /** Preview owns its subscription so a prose batch does not rerender the full transcript. */
@@ -314,6 +322,8 @@ export function AssistantDraft({ model, t, follow, locale = "en" }: { model: Wor
   }, [model, preview?.attemptId, preview?.itemId]);
   const previewText = preview?.text.replace(/\r\n?/g, "\n") ?? "";
   const boundary = useMemo(() => workspaceRichStreamBoundary(previewText), [previewText]);
+  const prefix = previewText.slice(0, boundary);
+  const sections = useMemo(() => workspaceRichStreamSections(prefix), [prefix]);
   const drawing = useDrawWorkspaceDiagrams();
   const tail = previewText.slice(boundary);
   const pendingDiagram = useMemo(() => {
@@ -323,7 +333,8 @@ export function AssistantDraft({ model, t, follow, locale = "en" }: { model: Wor
   if (!preview) return null;
   return <div className="wsd-message-group wsd-assistant-draft" data-attempt-id={preview.attemptId} data-preview-seq={preview.seq}>
     <div className="hs-msg wsd-message is-agent"><div ref={bubble} className="hs-bub wsd-bubble wsd-preview-text" aria-label={t("ws.preview.label")}>
-      {boundary ? <Md rich text={previewText.slice(0, boundary)} locale={locale} copyCodeLabel={t("copyCode")} copiedLabel={t("taskCopied")} copyFailedLabel={t("copyFailed")} /> : null}
+      {sections.map((section, index) => <AssistantDraftSection key={`${preview.attemptId}:${preview.itemId}:${index}`}
+        section={section} locale={locale} t={t} />)}
       {pendingDiagram === null ? tail : <>{pendingDiagram}<WorkspaceDiagramPending t={t} /></>}
     </div></div>
   </div>;

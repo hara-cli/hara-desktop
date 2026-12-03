@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { workspaceRichStreamBoundary } from "../src/workspace-rich-markdown.ts";
+import { marked } from "marked";
+import { workspaceRichStreamBoundary, workspaceRichStreamSections } from "../src/workspace-rich-markdown.ts";
 import { highlightWorkspaceCode } from "../src/workspace-syntax.ts";
 import { MAX_WORKSPACE_CODE_BYTES, requestWorkspaceSyntax, workspaceCodeTooLong } from "../src/workspace-syntax-client.ts";
 
@@ -26,6 +27,35 @@ test("streaming Markdown leaves incomplete fences and tables in the literal suff
   assert.equal(workspaceRichStreamBoundary(table), 0);
   assert.equal(workspaceRichStreamBoundary(table + "\n"), 0);
   assert.equal((table + "\n\nAfter").slice(0, workspaceRichStreamBoundary(table + "\n\nAfter")).trimEnd(), table);
+});
+
+
+test("streamed completions keep existing section content stable and the eight-diagram limit per reply", () => {
+  const first = "Before\n\n~~~mermaid\nflowchart TD\nFirst\n~~~";
+  const second = "After\n\n~~~mermaid\nflowchart LR\nSecond\n~~~";
+  const materialized = value => workspaceRichStreamSections(value.slice(0, workspaceRichStreamBoundary(value)));
+  const previous = materialized(first);
+  const proseOnly = materialized(first + "\n\n" + second.slice(0, -3));
+  const combined = materialized(first + "\n\n" + second);
+  assert.equal(previous.length, 1);
+  assert.equal(proseOnly.length, 1);
+  assert.equal(combined.length, 2);
+  assert.equal(previous[0].text, proseOnly[0].text);
+  assert.equal(previous[0].text, combined[0].text);
+  assert.equal(previous[0].renderingKey, combined[0].renderingKey);
+  assert.deepEqual(materialized((first + "\n\n").repeat(9)).map(section => section.diagrams),
+    [...Array(8).fill(true), false]);
+});
+
+test("separate streamed Markdown roots retain references from the whole committed prefix", () => {
+  const prefix = "[Across][dest]\n\n~~~js\nfirst\n~~~\n\n[dest]: https://example.test\n\n~~~js\nsecond\n~~~";
+  const sections = workspaceRichStreamSections(prefix);
+  assert.equal(sections.length, 2);
+  assert.match(marked.parser(sections[0].tokens), /<a href="https:\/\/example\.test">Across<\/a>/);
+  const noDefinition = workspaceRichStreamSections(prefix.replace("[dest]: https://example.test\n\n", ""));
+  assert.notEqual(sections[0].renderingKey, noDefinition[0].renderingKey);
+  const unusedDefinition = workspaceRichStreamSections(prefix.replace("[dest]:", "[other]:"));
+  assert.equal(unusedDefinition[0].renderingKey, noDefinition[0].renderingKey);
 });
 
 test("syntax coloring preserves all source text and returns only fixed semantic categories", async () => {

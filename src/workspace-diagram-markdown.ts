@@ -1,4 +1,4 @@
-import { marked, Renderer, type Tokens } from "marked";
+import { marked, Renderer, type Token, type Tokens } from "marked";
 import { DIAGRAMS_PER_REPLY } from "./workspace-diagram.ts";
 
 export const DIAGRAM_MARKER = "data-hara-diagram-token";
@@ -18,17 +18,22 @@ function diagramNonce(): string {
   return Array.from(crypto.getRandomValues(new Uint32Array(4)), part => part.toString(16).padStart(8, "0")).join("");
 }
 
-export function workspaceDiagramMarkup(text: string, blocked: readonly string[] = []) {
+export function isCompleteWorkspaceDiagram(token: Token): boolean {
+  if (token.type !== "code") return false;
+  const fence = diagramFence(token as Tokens.Code);
+  return fence !== null && closedFence(token.raw, fence[1]);
+}
+
+export function workspaceDiagramMarkup(text: string, blocked: readonly string[] = [], lexed?: Token[]) {
   const options = { gfm: true, breaks: true };
-  const tokens = marked.lexer(text, options);
+  const tokens = lexed ?? marked.lexer(text, options);
   const sources = new Map<string, string>();
   const bindings = new Map<Tokens.Code, string>();
   let nonce: string | undefined;
   for (const token of tokens) {
     if (token.type !== "code") continue;
     const code = token as Tokens.Code;
-    const opening = diagramFence(code);
-    if (!opening || !closedFence(code.raw, opening[1])) continue;
+    if (!isCompleteWorkspaceDiagram(token)) continue;
     if (sources.size === DIAGRAMS_PER_REPLY) break;
     if (blocked.some(marker => code.text.includes(marker))) continue;
     nonce ??= diagramNonce();
@@ -54,9 +59,7 @@ export function workspacePendingDiagram(text: string): string | null {
   if (!opening || closedFence(last.raw, opening[1])) return null;
   let previousDiagrams = 0;
   for (const token of tokens.slice(0, -1)) {
-    if (token.type !== "code") continue;
-    const fence = diagramFence(token as Tokens.Code);
-    if (fence && closedFence(token.raw, fence[1])) previousDiagrams++;
+    if (isCompleteWorkspaceDiagram(token)) previousDiagrams++;
   }
   return previousDiagrams < DIAGRAMS_PER_REPLY ? text.slice(0, text.length - last.raw.length) : null;
 }

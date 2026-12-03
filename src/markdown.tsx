@@ -5,7 +5,7 @@ import { localMediaPath, type WorkspaceMediaAccess, type WorkspaceMediaDescripti
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { WorkspaceMediaCard } from "./WorkspaceMediaCard";
-import { marked } from "marked";
+import { marked, type Token } from "marked";
 import DOMPurify from "dompurify";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { copyTextToClipboard } from "./clipboard";
@@ -49,11 +49,12 @@ export function Md({
   copyCodeLabel,
   copiedLabel,
   copyFailedLabel,
-  media, mediaUnavailableLabel = "Unable to display", locale = "en", rich = false, fileLinks, onFileLink,
+  media, mediaUnavailableLabel = "Unable to display", locale = "en", rich = false, fileLinks, onFileLink, lexed, diagrams = true,
 }: {
   text: string;
   fileLinks?: readonly RenderedFileLink[]; onFileLink?: (id: string) => void;
   rich?: boolean;
+  lexed?: Token[]; diagrams?: boolean;
   copyCodeLabel: string;
   copiedLabel: string;
   copyFailedLabel: string;
@@ -68,9 +69,10 @@ export function Md({
   const t = useMemo(() => makeT(normalizeLocale(locale) ?? "en"), [locale]);
   const rendered = useMemo(() => {
     try {
-      const { html: parsed, sources } = rich && typeof document !== "undefined" && supportsWorkspaceDiagrams()
-        ? workspaceDiagramMarkup(text, fileLinks?.map(link => link.marker))
-        : { html: marked.parse(text, { async: false }) as string, sources: undefined };
+      const { html: parsed, sources } = rich && diagrams && typeof document !== "undefined" && supportsWorkspaceDiagrams()
+        ? workspaceDiagramMarkup(text, fileLinks?.map(link => link.marker), lexed)
+        : { html: lexed ? marked.parser(lexed, { gfm: true, breaks: true }) : marked.parse(text, { async: false }) as string,
+            sources: undefined };
       if (typeof document === "undefined") return { html: DOMPurify.sanitize(parsed, CHAT_MARKUP), sources };
       const template = document.createElement("template");
       template.innerHTML = parsed;
@@ -118,7 +120,7 @@ export function Md({
     } catch {
       return { html: "", sources: undefined };
     }
-  }, [text, locale, rich, fileLinks]);
+  }, [text, locale, rich, fileLinks, lexed, diagrams]);
   const { html, sources } = rendered;
   useLayoutEffect(() => {
     const root = rootRef.current;

@@ -132,3 +132,36 @@ test("deadline and cancellation terminate Worker jobs and late responses cannot 
   assert.deepEqual(await requestWorkspaceDiagram("X".repeat(DIAGRAM_MAX_BYTES + 1), new AbortController().signal), { failure: "limit" });
   assert.equal(spawned.length, 1);
 });
+
+
+test("the next diagram gets two full seconds from dispatch even after spending time in the queue", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const previous = globalThis.Worker;
+  const spawned = [];
+  globalThis.Worker = class {
+    constructor() { spawned.push(this); }
+    postMessage(source) { this.source = source; }
+    terminate() { this.terminated = true; }
+  };
+  t.after(() => { globalThis.Worker = previous; });
+
+  const first = requestWorkspaceDiagram("graph TD\nFirst", new AbortController().signal);
+  const second = requestWorkspaceDiagram(fixture, new AbortController().signal);
+  const third = requestWorkspaceDiagram("graph TD\nThird", new AbortController().signal);
+  t.mock.timers.tick(1800);
+  assert.equal(spawned.length, 1);
+  spawned[0].onmessage({ data: parseWorkspaceDiagram(spawned[0].source) });
+  assert.ok((await first).diagram);
+
+  t.mock.timers.tick(1800);
+  assert.equal(spawned.length, 2);
+  assert.equal(spawned[1].terminated, undefined);
+  spawned[1].onmessage({ data: parseWorkspaceDiagram(spawned[1].source) });
+  assert.deepEqual(await second, parseWorkspaceDiagram(fixture));
+
+  t.mock.timers.tick(1999);
+  assert.equal(spawned[2].terminated, undefined);
+  t.mock.timers.tick(1);
+  assert.equal(spawned[2].terminated, true);
+  assert.deepEqual(await third, { failure: "timeout" });
+});
