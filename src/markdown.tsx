@@ -11,6 +11,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { copyTextToClipboard } from "./clipboard";
 import { makeT, normalizeLocale } from "./i18n";
 import { prepareWorkspaceMarkdown, type WorkspaceCodeCopyTarget } from "./workspace-rich-markdown";
+import type { RenderedFileLink } from "./workspace-file-links";
 import { MessageCopyButton } from "./MessageCopyButton";
 
 marked.setOptions({ gfm: true, breaks: true });
@@ -45,9 +46,10 @@ export function Md({
   copyCodeLabel,
   copiedLabel,
   copyFailedLabel,
-  media, mediaUnavailableLabel = "Unable to display", locale = "en", rich = false,
+  media, mediaUnavailableLabel = "Unable to display", locale = "en", rich = false, fileLinks, onFileLink,
 }: {
   text: string;
+  fileLinks?: readonly RenderedFileLink[]; onFileLink?: (id: string) => void;
   rich?: boolean;
   copyCodeLabel: string;
   copiedLabel: string;
@@ -56,6 +58,7 @@ export function Md({
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const mediaScope = media?.mediaScope ?? "";
+  const [fileTargets, setFileTargets] = useState<{ node: HTMLElement; link: RenderedFileLink }[]>([]);
   const [codeTargets, setCodeTargets] = useState<WorkspaceCodeCopyTarget[]>([]);
   const [targets, setTargets] = useState<Array<{ node: HTMLElement; path: string; alt: string; kind: "image" | "video" | "file" }>>([]);
   const html = useMemo(() => {
@@ -173,6 +176,39 @@ export function Md({
     setTargets(nodes.slice(0, 64).map(node => ({ node, path: node.getAttribute("data-hara-media-source") ?? "", alt: node.getAttribute("data-hara-media-alt") ?? "", kind: node.getAttribute("data-hara-media-kind") === "file" ? "file" as const : node.getAttribute("data-hara-media-kind") === "video" ? "video" as const : "image" as const })));
     for (const node of nodes.slice(64)) node.textContent = mediaUnavailableLabel;
   }, [html, mediaScope, mediaUnavailableLabel]);
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root || !fileLinks?.length) { setFileTargets([]); return; }
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const targets: { node: HTMLElement; link: RenderedFileLink }[] = [];
+    const seen = new Set<string>();
+    const nodes: Text[] = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+    for (const node of nodes) {
+      if (!node.isConnected) continue;
+      for (const link of fileLinks.filter(link => node.data.includes(link.marker))) {
+        const index = node.data.indexOf(link.marker);
+        const after = node.splitText(index);
+        after.deleteData(0, link.marker.length);
+        // Subsequent markers in this original text node can be processed by the same walk.
+        if (after.data) nodes.push(after);
+        if (node.parentElement?.closest("pre, a, summary") || seen.has(link.id)) {
+          after.before(document.createTextNode(link.label));
+        } else {
+          const span = document.createElement("span");
+          seen.add(link.id);
+          after.before(span);
+          targets.push({ node: span, link });
+        }
+        break;
+      }
+    }
+    setFileTargets(targets);
+    return () => {
+      for (const target of targets) if (root.contains(target.node)) target.node.replaceWith(document.createTextNode(target.link.label));
+    };
+  }, [html, mediaScope, fileLinks]);
+
   const openLink = (e: React.MouseEvent) => {
     const a = e.target instanceof Element ? e.target.closest("a") : null;
     if (!a) return;
@@ -180,9 +216,12 @@ export function Md({
     const href = a.getAttribute("href") ?? "";
     if (/^https?:\/\//.test(href)) void openUrl(href).catch(() => {});
   };
+  const fallbackText = fileLinks?.reduce((value, link) => value.split(link.marker).join(link.label), text) ?? text;
   // fallback to plain text when sanitize/parse produced nothing for non-empty input
-  if (!html && text.trim()) return <>{text}</>;
+  if ((!html && text.trim()) || (fileLinks?.length && typeof document === "undefined")) return <>{fallbackText}</>;
   return <><div key={mediaScope} ref={rootRef} className={rich ? "md md-rich" : "md"} onClick={openLink} onAuxClick={e => { if (e.button === 1) openLink(e); }} dangerouslySetInnerHTML={markup} />
+    {onFileLink ? fileTargets.filter(target => target.node.isConnected && rootRef.current?.contains(target.node)).map(({ node, link }) =>
+      createPortal(<button type="button" className="md-file-link" onClick={() => onFileLink(link.id)}>{link.label}</button>, node, link.id)) : null}
     {rich ? codeTargets.filter(target => target.node.isConnected && rootRef.current?.contains(target.node)).map((target, index) =>
       createPortal(<MessageCopyButton className="md-code-copy" text={target.text} copyLabel={copyCodeLabel} copiedLabel={copiedLabel}
         failedLabel={copyFailedLabel} showSuccessIcon />, target.node, `code:${index}`)) : null}

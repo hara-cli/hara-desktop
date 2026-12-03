@@ -7,6 +7,7 @@ import { PAUSED_CLOSEOUT_CAPABILITY } from "./workspace-paused-closeout.ts";
 import { LIVE_TRACE_CAPABILITY } from "./workspace-live-trace.ts";
 import { parseMessageTimingInput, type MessageTimingInput } from "./message-timing.ts";
 import { CONVERSATION_DIAGNOSTICS_CAPABILITY } from "./runtime-stage-events.ts";
+import { FILE_LINKS_CAPABILITY, opaqueFileLinkId } from "./workspace-file-links.ts";
 import type { WorkspaceDevRpc } from "./workspace-dev-state";
 import { WorkspaceRpcWaitError, WorkspaceViewError } from "./workspace-dev-errors.ts";
 import { DEFAULT_RUNTIME_PLATFORM, parseRuntimePlatform, type WorkspaceRuntimePlatform } from "./runtime-platform.ts";
@@ -61,7 +62,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
       this.pending.clear(); this.onDisconnect();
     });
   }
-  async initialize(token: string): Promise<void> {
+  async initialize(token: string, fileLinkBindingId?: string): Promise<void> {
     if (this.socket.readyState === WebSocket.CLOSED) throw new WorkspaceViewError("ws.rpc.localClosed");
     if (this.socket.readyState !== WebSocket.OPEN) await new Promise<void>((resolve, reject) => {
       const clean = () => { clearTimeout(timer);this.socket.removeEventListener("open", opened);this.socket.removeEventListener("error", failed);this.socket.removeEventListener("close", failed); };
@@ -69,7 +70,8 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
       const failed = () => { clean();reject(new WorkspaceViewError("ws.rpc.connectFailed")); };
       const timer = setTimeout(failed, 10000);this.socket.addEventListener("open", opened, { once: true });this.socket.addEventListener("error", failed, { once: true });this.socket.addEventListener("close", failed, { once: true });
     });
-    const result = await this.request<{ capabilities: string[]; syntheticOnly: boolean; executionMode?: string; runtimePlatform?: unknown }>("initialize", { token, clientCapabilities: ["workspace.extensions.manager.v1", "workspace.extensions.owner-review.v1", "workspace.assistant-preview.v1", FOLDER_ACCESS_CAPABILITY, PAUSED_CLOSEOUT_CAPABILITY, RATE_LIMIT_WAIT_CAPABILITY, QUESTION_WITHDRAWAL_CAPABILITY, ...(this.production ? [CONVERSATION_DIAGNOSTICS_CAPABILITY] : []), ...(ENABLE_LIVE_TRACE ? [LIVE_TRACE_CAPABILITY] : [])] });
+    const fileLinks = this.production && opaqueFileLinkId(fileLinkBindingId);
+    const result = await this.request<{ capabilities: string[]; syntheticOnly: boolean; executionMode?: string; runtimePlatform?: unknown }>("initialize", { token, ...(fileLinks ? { fileLinkBindingId } : {}), clientCapabilities: ["workspace.extensions.manager.v1", "workspace.extensions.owner-review.v1", "workspace.assistant-preview.v1", FOLDER_ACCESS_CAPABILITY, PAUSED_CLOSEOUT_CAPABILITY, RATE_LIMIT_WAIT_CAPABILITY, QUESTION_WITHDRAWAL_CAPABILITY, ...(this.production ? [CONVERSATION_DIAGNOSTICS_CAPABILITY] : []), ...(ENABLE_LIVE_TRACE ? [LIVE_TRACE_CAPABILITY] : []), ...(fileLinks ? [FILE_LINKS_CAPABILITY] : [])] });
     const capabilities = Array.isArray(result.capabilities) && result.capabilities.length <= 128
       && result.capabilities.every(value => typeof value === "string" && /^[a-z][a-z0-9.-]{0,100}$/.test(value)) ? result.capabilities : [];
     if (this.production ? !capabilities.includes("workspace.v1") || result.syntheticOnly !== false || result.executionMode !== "workspace"
@@ -79,7 +81,8 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
       this.close(); throw new WorkspaceViewError("ws.rpc.unsupportedDev"); }
     this.capabilities = new Set(capabilities.filter(capability =>
       (capability !== LIVE_TRACE_CAPABILITY || ENABLE_LIVE_TRACE)
-      && (capability !== CONVERSATION_DIAGNOSTICS_CAPABILITY || this.production)));
+      && (capability !== CONVERSATION_DIAGNOSTICS_CAPABILITY || this.production)
+      && (capability !== FILE_LINKS_CAPABILITY || fileLinks)));
     this.platform = parseRuntimePlatform(result.runtimePlatform);
     if (this.capabilities.has("workspace.message-timing.v1")) {
       const began = performance.now();

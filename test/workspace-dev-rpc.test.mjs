@@ -49,6 +49,26 @@ test("conversation diagnostic reading is negotiated only on formal connections",
     client.close();
   }
 });
+test("file links require a valid native pairing ID as well as formal Core negotiation", async () => {
+  const capability = "workspace.file-links.v1";
+  const id = "d86409c3-bb67-4a54-bd6d-f6c3480bb7c4";
+  for (const [formal, nativeId, offered] of [[true, id, true], [true, id, false], [true, "bad", true], [false, id, true]]) {
+    const connection = formal ? { ...info(), syntheticOnly: false, executionMode: "workspace" } : info();
+    const client = new WorkspaceDevConnectionClient(connection, () => {});
+    const socket = Socket.instances.at(-1);
+    const ready = client.initialize(connection.token, nativeId);
+    socket.open(); await tick();
+    assert.equal(socket.sent[0].params.fileLinkBindingId, formal && nativeId === id ? id : undefined);
+    assert.equal(socket.sent[0].params.clientCapabilities.includes(capability), formal && nativeId === id);
+    socket.reply(socket.sent[0].id, {
+      capabilities: [formal ? "workspace.v1" : "workspace.local-dev.v2", ...(offered ? [capability] : [])],
+      executionMode: formal ? "workspace" : "synthetic", syntheticOnly: !formal,
+    });
+    await ready;
+    assert.equal(client.supportsCapability(capability), formal && offered && nativeId === id);
+    client.close();
+  }
+});
 test("invalid native transport metadata never opens a socket or falls back", () => {
   for (const invalid of [{ ...info(), port: 0 }, { ...info(), port: 65536 }, { ...info(), token: "bad" }, { ...info(), syntheticOnly: false }]) {
     assert.throws(() => new WorkspaceDevConnectionClient(invalid, () => {}));

@@ -26,9 +26,13 @@ test("formal entry is independent of Vite/DEV flags; legacy is native-selected r
   assert.match(native, /None \| Some\("0"\) => Ok\("workspace"\)/); assert.match(native, /HARA_DESKTOP_LEGACY_ENTRY/);
   assert.match(native, /#\[tauri::command\]\s*async fn workspace_connection\(app: tauri::AppHandle, client_locale: Option<String>\)/);
   assert.match(native, /observe_owned_workspace_start\(&mut pending/);
-  assert.match(native, /native_file_links = workspace_file_links::ROLLOUT_ENABLED && !cfg!\(debug_assertions\)/);
-  assert.match(native, /app\.config\(\)\.identifier == "com\.nanhara\.hara"/);
-  assert.match(read("src-tauri/src/workspace_file_links.rs"), /const ROLLOUT_ENABLED: bool = false/);
+  assert.match(native, /native_file_links = workspace_file_links::allowed/);
+  const fileLinks = read("src-tauri/src/workspace_file_links.rs");
+  assert.match(fileLinks, /ROLLOUT_ENABLED: bool = cfg!\(feature = "workspace-file-links-p2"\)/);
+  assert.match(fileLinks, /ROLLOUT_ENABLED\s+&& !cfg!\(debug_assertions\)/);
+  assert.match(fileLinks, /identifier == "com\.nanhara\.hara"/);
+  assert.match(read("src-tauri/Cargo.toml"), /^workspace-file-links-p2 = \[\]$/m);
+  assert.doesNotMatch(read("src-tauri/Cargo.toml"), /^default\s*=.*workspace-file-links-p2/m);
   const connectionDto = native.match(/struct WorkspaceDevConnection \{([^}]+)\}/)?.[1];
   assert.ok(connectionDto);
   assert.deepEqual([...connectionDto.matchAll(/^\s*(\w+):/gm)].map(match => match[1]),

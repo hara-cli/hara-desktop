@@ -16,6 +16,7 @@ import { FOLDER_ACCESS_CAPABILITY, FOLDER_DECISIONS, FOLDER_GRANTS_CAPABILITY, f
   type FolderGrantChange, type FolderGrantScope, type FolderGrantView } from "./workspace-folder-grants.ts";
 import { LIVE_TRACE_CAPABILITY, matchesLiveTrace, parseWorkspaceLiveTrace, type WorkspaceLiveTrace } from "./workspace-live-trace.ts";
 import type { MessageTimingInput } from "./message-timing.ts";
+import { FILE_LINKS_CAPABILITY, fileLinkSource, type SavedFileLinkSource } from "./workspace-file-links.ts";
 import { parseMessageTimingReport, type MessageTimingReport } from "./message-timing.ts";
 import { mcpReviewList, mcpReviewDetail, type McpReviewList, type McpReviewDetail } from "./workspace-mcp-review.ts";
 import { extensionView, type ExtensionChange, type ExtensionProposal, type WorkspaceExtensionsView } from "./workspace-extensions.ts";
@@ -60,7 +61,7 @@ export type WorkspaceDevApproval = { id: string; workspaceId: string; resourceGe
   | { kind: "schedule_create"; draft: { title: string; task: string; timing: string; tz: string } });
 export interface WorkspaceDevArchiveStatus { workspaceId: string; resourceGeneration: string; agentId: string; configRevision: number; agentEpoch: number; scheduledTasks: number;
   runs: { runId: string; taskId: string; title: string; kind: "chat" | "group"; state: "running" | "draining" }[] }
-export type WorkspaceDevMessage = ({ role: "user"; content: string } | { role: "assistant"; text: string; tools: string[] }
+export type WorkspaceDevMessage = ({ role: "user"; content: string } | { role: "assistant"; text: string; tools: string[]; fileLinkSource?: unknown }
   | { role: "tool"; results: { id: string; name: string; content: string; isError: boolean }[] }) & { createdAt?: string };
 export type WorkspaceQuestionConversation = Pick<WorkspaceDevSnapshot["conversation"], "state" | "taskState" | "pendingQuestion" | "pendingInteractions" | "resumeAdmission" | "blockReason">;
 export interface WorkspaceDevQuestion { id: string; reason: "lookup_missing" | "lookup_ambiguous" | "tool_problem" | "budget_warning" | "runaway_guard" | "explicit";
@@ -196,6 +197,22 @@ export class WorkspaceDevModel {
   private liveTraceOwner?: { key: string; epoch: number; requestId: string; runId?: string };
   private liveTraceFrame: WorkspaceLiveTrace | null = null;
   private readonly liveTraceListeners = new Set<() => void>();
+  fileLinkScope(): string {
+    const workspace = this.view.workspace;
+    return workspace && !this.view.loading && !this.settingsOnly && this.rpc.supportsCapability?.(FILE_LINKS_CAPABILITY)
+      ? JSON.stringify([this.epoch, this.key(), workspace.conversation.sessionId]) : "";
+  }
+  async fileLinkReferences(scope: string, source: SavedFileLinkSource, text: string): Promise<unknown> {
+    const current = this.view.workspace;
+    if (!scope || scope !== this.fileLinkScope() || !current) return null;
+    const row = current.conversation.history[source.historyIndex];
+    if (row?.role !== "assistant" || row.text !== text || fileLinkSource(row.fileLinkSource, source.historyIndex)?.digest !== source.digest) return null;
+    const result = await this.rpc.request("workspace.file-links.references", {
+      workspaceId: current.workspaceId, expectedGeneration: current.resourceGeneration,
+      agentId: current.selectedAgentId, sessionId: current.conversation.sessionId, source,
+    });
+    return scope === this.fileLinkScope() ? result : null;
+  }
   supportsPausedCloseout(): boolean { return this.rpc.supportsCapability?.(PAUSED_CLOSEOUT_CAPABILITY) === true; }
   supportsProviderOutcome(): boolean { return this.rpc.supportsCapability?.("workspace.provider-outcome.v1") === true; }
   supportsLiveTrace(): boolean { return this.rpc.supportsCapability?.(LIVE_TRACE_CAPABILITY) === true; }
