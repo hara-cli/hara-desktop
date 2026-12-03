@@ -1775,41 +1775,46 @@ fn connect_or_start_workspace(client_locale: Option<String>, _native_file_links:
     let executable = bundled_sidecar_path(&app, cfg!(windows)).filter(|p| p.is_file())
         .or_else(|| if cfg!(debug_assertions) { fallback_sidecar_path(&hara_data_dir().ok()?, std::env::var_os("PATH").as_deref(), cfg!(windows)) } else { None })
         .ok_or("The exact Hara Core sidecar is unavailable")?;
-    let mut command = std::process::Command::new(executable);
-    let search_path = std::env::var_os("PATH"); let system_root = std::env::var_os("SystemRoot");
-    command.env_clear().env("HOME", root.join("home")).env("USERPROFILE", root.join("home"))
-        .env("HARA_UPDATE_CHECK", "0").env("NO_COLOR", "1");
-    // Release builds select the adjacent bundled executable above. Core uses this
-    // launch convention to distinguish the Desktop sidecar from the copied CLI.
-    #[cfg(all(windows, not(debug_assertions)))]
-    command.env("HARA_WORKSPACE_LAUNCH_SOURCE", "desktop-windows-v1");
-    // Writes remain in the selected stable data Home; the separate sources are read-only and are
-    // never renderer parameters. A debug fixture can supply a sanitized legacy-copy Home.
-    command.env("HARA_CLIENT_LOCALE", locale);
-    command.env("HARA_WORKSPACE_HOST_HOME", user_home()?);
+    let search_path = std::env::var_os("PATH");
+    let system_root = std::env::var_os("SystemRoot");
+    let host_home = user_home()?;
     let (os_home, shell) = os_account_identity()?;
     let isolated = LOCAL_CANDIDATE_ISOLATION.load(Ordering::SeqCst);
     let source = legacy_source_home(&os_home, cfg!(debug_assertions), isolated, std::env::var_os("HARA_DESKTOP_LEGACY_SOURCE_HOME").map(PathBuf::from))?;
-    command.env("HARA_WORKSPACE_DISCOVERY_HOME", if isolated { &source } else { &os_home });
-    command.env("HARA_WORKSPACE_LEGACY_SOURCE_HOME", source);
-    if let Some(shell) = shell { command.env("HARA_WORKSPACE_HOST_SHELL", shell); }
-    if let Some(value) = search_path { command.env("PATH", value); }
-    if let Some(value) = system_root { command.env("SystemRoot", value); }
-    let stderr = root.parent().and_then(|data| private_log_file(&data.join("workspace-core-stderr.log"), true))
-        .map(std::process::Stdio::from).unwrap_or_else(std::process::Stdio::null);
-    command.args(["workspace", "serve", "--root"]).arg(&root).args(["--port", "0"])
-        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(stderr);
-    #[cfg(unix)] { use std::os::unix::process::CommandExt; command.process_group(0); }
-    #[cfg(windows)] { use std::os::windows::process::CommandExt; command.creation_flags(0x08000000); }
+    let workspace_command = || {
+        let mut command = std::process::Command::new(&executable);
+        command.env_clear().env("HOME", root.join("home")).env("USERPROFILE", root.join("home"))
+            .env("HARA_UPDATE_CHECK", "0").env("NO_COLOR", "1");
+        // Release builds select the adjacent bundled executable above. Core uses this
+        // launch convention to distinguish the Desktop sidecar from the copied CLI.
+        #[cfg(all(windows, not(debug_assertions)))]
+        command.env("HARA_WORKSPACE_LAUNCH_SOURCE", "desktop-windows-v1");
+        // Writes remain in the selected stable data Home; the separate sources are read-only and are
+        // never renderer parameters. A debug fixture can supply a sanitized legacy-copy Home.
+        command.env("HARA_CLIENT_LOCALE", locale);
+        command.env("HARA_WORKSPACE_HOST_HOME", &host_home);
+        command.env("HARA_WORKSPACE_DISCOVERY_HOME", if isolated { &source } else { &os_home });
+        command.env("HARA_WORKSPACE_LEGACY_SOURCE_HOME", &source);
+        if let Some(shell) = &shell { command.env("HARA_WORKSPACE_HOST_SHELL", shell); }
+        if let Some(value) = &search_path { command.env("PATH", value); }
+        if let Some(value) = &system_root { command.env("SystemRoot", value); }
+        let stderr = root.parent().and_then(|data| private_log_file(&data.join("workspace-core-stderr.log"), true))
+            .map(std::process::Stdio::from).unwrap_or_else(std::process::Stdio::null);
+        command.args(["workspace", "serve", "--root"]).arg(&root).args(["--port", "0"])
+            .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(stderr);
+        #[cfg(unix)] { use std::os::unix::process::CommandExt; command.process_group(0); }
+        #[cfg(windows)] { use std::os::windows::process::CommandExt; command.creation_flags(0x08000000); }
+        command
+    };
     #[cfg(target_os = "macos")]
-    let pipe = _native_file_links.then(|| workspace_file_links::LaunchPipe::attach(&mut command)).flatten();
-    #[cfg(target_os = "macos")]
-    if pipe.is_some() { command.args(["--file-links-native-fd", "3"]); }
-    let child = command.spawn().map_err(|_| "Cannot start Workspace Core")?;
+    let (child, file_links_offer) = workspace_file_links::spawn_core(_native_file_links, workspace_command)
+        .map_err(|_| "Cannot start Workspace Core")?;
+    #[cfg(not(target_os = "macos"))]
+    let child = workspace_command().spawn().map_err(|_| "Cannot start Workspace Core")?;
     let owned = OwnedWorkspaceStartup {
         root, child,
         #[cfg(target_os = "macos")]
-        file_links_offer: pipe.map(|pipe| pipe.into_reader(std::time::Instant::now() + std::time::Duration::from_secs(20))),
+        file_links_offer,
         #[cfg(windows)]
         launched_at: std::time::Instant::now(),
     };

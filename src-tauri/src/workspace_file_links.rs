@@ -4,7 +4,7 @@ use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::{fs::MetadataExt, process::CommandExt};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Child, Command};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -12,12 +12,13 @@ const PROTOCOL: &str = "workspace.file-links.native.v1";
 const STATUS_PATH: &str = "/workspace-file-links/native-v1/status";
 const MAX_FRAME: usize = 1024;
 const CHILD_FD: libc::c_int = 3;
+const OFFER_TIMEOUT: Duration = Duration::from_secs(20);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(2);
 
 // Enable only once the reviewed Core ticket transport and Desk consumer are paired.
 pub(crate) const ROLLOUT_ENABLED: bool = false;
 
-pub(crate) struct LaunchPipe {
+struct LaunchPipe {
     read: OwnedFd,
     write: OwnedFd,
     // Hold any originally allocated fd 3 through spawn so Command cannot reuse it internally.
@@ -34,8 +35,8 @@ fn above_child_fd(fd: OwnedFd) -> Option<(OwnedFd, Option<OwnedFd>)> {
 }
 
 impl LaunchPipe {
-    pub(crate) fn attach(command: &mut Command) -> Option<Self> {
-        // Darwin exposes pipe2 on macOS 27. Older supports a non-atomic pipe+fcntl sequence;
+    fn attach(command: &mut Command) -> Option<Self> {
+        // Darwin exposes pipe2 on macOS 27. Older versions require a non-atomic pipe+fcntl sequence;
         // leave this optional feature off there to avoid inheriting a credential reader in another exec.
         type Pipe2 = unsafe extern "C" fn(*mut libc::c_int, libc::c_int) -> libc::c_int;
         let symbol = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"pipe2".as_ptr()) };
@@ -63,8 +64,8 @@ impl LaunchPipe {
             command.pre_exec(move || {
                 libc::close(reader);
                 if libc::dup2(writer, CHILD_FD) == -1 {
-                    // Core treats a closed optional descriptor as ordinary Workspace startup.
-                    libc::close(CHILD_FD);
+                    // Abort before exec so Core cannot mistake a reused fd 3 for the pipe.
+                    return Err(io::Error::last_os_error());
                 }
                 libc::close(writer);
                 Ok(())
@@ -73,12 +74,35 @@ impl LaunchPipe {
         Some(pipe)
     }
 
-    pub(crate) fn into_reader(self, deadline: Instant) -> PendingOffer {
+    fn into_reader(self, deadline: Instant) -> PendingOffer {
         PendingOffer {
             read: self.read,
             deadline,
         }
     }
+}
+
+pub(crate) fn spawn_core(
+    enabled: bool,
+    mut workspace_command: impl FnMut() -> Command,
+) -> io::Result<(Child, Option<PendingOffer>)> {
+    let mut command = workspace_command();
+    if enabled {
+        if let Some(pipe) = LaunchPipe::attach(&mut command) {
+            command.args(["--file-links-native-fd", "3"]);
+            if let Ok(child) = command.spawn() {
+                return Ok((
+                    child,
+                    Some(pipe.into_reader(Instant::now() + OFFER_TIMEOUT)),
+                ));
+            }
+            // The failed spawn never executed Core. Retry once with a fresh command.
+            drop(command);
+            drop(pipe);
+            command = workspace_command();
+        }
+    }
+    command.spawn().map(|child| (child, None))
 }
 
 pub(crate) struct PendingOffer {
@@ -389,6 +413,44 @@ mod tests {
         child.wait().unwrap();
         assert!(still_running);
         assert_eq!(offer.as_deref(), Some(b"fixture".as_slice()));
+    }
+
+    #[test]
+    fn failed_dup2_retries_once_without_the_file_links_flag() {
+        if LaunchPipe::attach(&mut Command::new("/usr/bin/true")).is_none() {
+            // Older macOS safely keeps the feature off.
+            return;
+        }
+        let mut builds = 0;
+        let (mut child, offer) = spawn_core(true, || {
+            builds += 1;
+            let mut command = Command::new("/bin/sh");
+            command.args(["-c", r#"test "$#" -eq 0"#, "fixture"]);
+            if builds == 1 {
+                // Lower the limit only in the first child, before the real dup2 executes.
+                unsafe {
+                    command.pre_exec(|| {
+                        let mut limit = libc::rlimit {
+                            rlim_cur: 0,
+                            rlim_max: 0,
+                        };
+                        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == -1 {
+                            libc::_exit(125);
+                        }
+                        limit.rlim_cur = CHILD_FD as libc::rlim_t;
+                        if libc::setrlimit(libc::RLIMIT_NOFILE, &limit) == -1 {
+                            libc::_exit(125);
+                        }
+                        Ok(())
+                    });
+                }
+            }
+            command
+        })
+        .unwrap();
+        assert!(child.wait().unwrap().success());
+        assert_eq!(builds, 2);
+        assert!(offer.is_none());
     }
 
     #[test]
