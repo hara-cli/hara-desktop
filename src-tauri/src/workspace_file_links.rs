@@ -686,6 +686,8 @@ struct DisplayLink {
 }
 struct Link {
     display: DisplayLink,
+    root: String,
+    observed: file::Witness,
     expires: Instant,
 }
 struct ViewBinding {
@@ -780,6 +782,7 @@ async fn disk<T: Send + 'static>(
     let deadline = Instant::now() + WORK_BUDGET;
     // A timed-out syscall cannot leave a queue of further blocked filesystem jobs behind it.
     std::thread::Builder::new()
+        .name("hara-file-link-fs".into())
         .spawn(move || {
             let _guard = guard;
             let _ = send.send(objc2::rc::autoreleasepool(|_| op(deadline)));
@@ -823,8 +826,10 @@ impl ViewBinding {
             || !(1..=1_000_000).contains(&planned.line) { view.discard(&reference).await; return None; }
         let root = planned.root;
         let components = planned.components;
-        let checked = components.clone();
-        let checked = disk(move |deadline| file::inspect(&root, &checked, deadline)).await;
+        let checked_root = root.clone();
+        let checked_components = components.clone();
+        let checked =
+            disk(move |deadline| file::inspect(&checked_root, &checked_components, deadline)).await;
         let Some(observed) = checked.filter(|value| {
             value.matches_root(
                 &planned.volume_id,
@@ -840,7 +845,7 @@ impl ViewBinding {
             .post(
                 "register",
                 serde_json::json!({
-                    "bindingId": view.id, "id": reference, "observed": observed
+                    "bindingId": view.id, "id": reference, "observed": &observed
                 }),
             )
             .await?;
@@ -861,6 +866,8 @@ impl ViewBinding {
         }
         links.push(Link {
             display: display.clone(),
+            root,
+            observed,
             expires: now + LINK_LIFETIME,
         });
         Some(display)
@@ -902,6 +909,8 @@ impl ViewBinding {
                 .await?;
             if opened.line != link.display.line
                 || opened.components != link.display.components
+                || opened.root != link.root
+                || opened.expected != link.observed
                 || !current_view(view)
             {
                 return None;

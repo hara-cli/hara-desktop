@@ -110,6 +110,29 @@ fn paired_real_core_authorizes_revokes_and_denies_outside() {
         assert!(output.text.contains("private fixture body on line two"));
         assert!(view.take_link(&link.link_id).is_none(), "replay");
 
+        for field in ["root", "leafInode"] {
+            send(&mut input, serde_json::json!({ "action": "references" }));
+            let refs = next(&receiver);
+            let reference = refs["references"][0]["referenceId"].as_str().unwrap();
+            let link = ViewBinding::register(&view, reference.into())
+                .await
+                .unwrap();
+            let mut pending = view.take_link(&link.link_id).unwrap();
+            // Keep Core's authentic reply and filesystem unchanged. Simulate drift
+            // between that reply and the originally registered Desk observation.
+            if field == "root" {
+                pending.root.push_str("-different");
+            } else {
+                let mut observed = serde_json::to_value(&pending.observed).unwrap();
+                observed[field] = "0".into();
+                pending.observed = serde_json::from_value(observed).unwrap();
+            }
+            assert!(
+                ViewBinding::open_confirmed(&view, pending).await.is_none(),
+                "cross-stage {field} mismatch"
+            );
+        }
+
         send(&mut input, serde_json::json!({ "action": "references" }));
         let again = next(&receiver);
         let again = again["references"][0]["referenceId"]
