@@ -78,24 +78,26 @@ test("file receipts accept only bounded local paths and metadata, never raw resu
     assert.equal(stages.parseRuntimeDiagnosticReceipt(value), null);
   }
 });
-function modelFixture(capability = true) {
-  const calls = []; let selected = workspaceId, exported = async () => receipt(), projectSnapshot = value => value;
+function modelFixture(capability = true, persisted = false) {
+  const calls = []; let selected = workspaceId, exported = async () => receipt(), read = async () => ({ state: "unavailable" }), projectSnapshot = value => value;
   const snapshot = (id = workspaceId, selectedAgentId = agentId) => ({ workspaceId: id, resourceGeneration: generation, selectedAgentId, label: "Fixture",
     agents: [{ agentId: selectedAgentId, state: "active", kind: "main", identity: { displayName: "Hara" }, runtime: { id: "codex", label: "Codex", available: true } }],
     syntheticOnly: true, connections: { revision: 1, defaultConnectionId: "fixture", connections: [] }, approvals: [],
     conversation: { revision: 1, state: "completed", sessionId, taskId: uuid(15), runId: uuid(5), taskState: "completed", objective: "not diagnostics",
       history, pastTaskCount: 0, usage: { modelCalls: 1, inputTokens: 10, outputTokens: 2 }, runUsage: { modelCalls: 1, inputTokens: 10, outputTokens: 2 },
       completion: { state: "verified" }, runtimeStages: [report({ workspaceId: id, agentId: selectedAgentId })] } });
-  const rpc = { supportsCapability: key => capability && key === "workspace.runtime-stage-events.v1", async request(method, params) {
+  const rpc = { supportsCapability: key => (capability && key === "workspace.runtime-stage-events.v1")
+      || (persisted && key === stages.CONVERSATION_DIAGNOSTICS_CAPABILITY), async request(method, params) {
     calls.push({ method, params });
     if (method === "workspace.list") return { revision: 1, syntheticOnly: true, activeWorkspaceId: selected,
       workspaces: [workspaceId, `ws_${uuid(20)}`].map(id => ({ workspaceId: id, label: id, active: true, role: "OWNER" })) };
     if (["workspace.select", "workspace.agent.select", "workspace.snapshot"].includes(method)) { selected = params.workspaceId; return projectSnapshot(snapshot(params.workspaceId, params.agentId)); }
     if (method === "workspace.runtime.diagnostics.export") return exported(params);
+    if (method === "workspace.conversation-diagnostics.read") return read(params);
     return {};
   } };
   const model = new WorkspaceDevModel(rpc);
-  return { model, calls, setExport: fn => { exported = fn; }, setSnapshot: fn => { projectSnapshot = fn; }, ready: () => model.selectWorkspace(workspaceId) };
+  return { model, calls, setExport: fn => { exported = fn; }, setRead: fn => { read = fn; }, setSnapshot: fn => { projectSnapshot = fn; }, ready: () => model.selectWorkspace(workspaceId) };
 }
 test("local export feature-detects and sends only the existing attempt's six scope fields", async () => {
   const f = modelFixture(); await f.ready(); const stagesBefore = f.model.runtimeStageReports();
@@ -132,6 +134,53 @@ test("late local-file receipts are fenced across resource, session, run and atte
     await assert.rejects(exporting, /ws.notice.scopeChanged/);
   }
 });
+test("persisted log lookup is capability-gated and reads only the selected attempt", async () => {
+  const legacy = modelFixture();
+  await legacy.ready();
+  assert.equal(await legacy.model.readConversationDiagnostic(report()), null);
+  assert.equal(legacy.calls.some(row => row.method === "workspace.conversation-diagnostics.read"), false);
+
+  const f = modelFixture(true, true);
+  await f.ready();
+  const recorded = report({ provenance: { startedAt: "2026-12-03T01:00:00.000Z", coreInstanceId: uuid(99) } });
+  const envelope = { state: "available", record: { schemaVersion: 1, channelId: null, stages: recorded } };
+  f.setRead(async () => envelope);
+  assert.deepEqual(await f.model.readConversationDiagnostic(report()), { stages: recorded });
+  assert.deepEqual(f.calls.find(row => row.method === "workspace.conversation-diagnostics.read").params,
+    { workspaceId, expectedGeneration: generation, agentId, sessionId, runId: uuid(5), attemptId: uuid(6) });
+  await assert.rejects(f.model.readConversationDiagnostic(report({ attemptId: uuid(100) })), /ws.notice.scopeChanged/);
+
+  for (const record of [
+    { ...envelope.record, path: "/secret" },
+    { ...envelope.record, channelId: uuid(101) },
+    { ...envelope.record, stages: { ...recorded, runId: uuid(102) } },
+    { ...envelope.record, timing: { attemptId: uuid(103) } },
+    { ...envelope.record, endedAt: "2026-12-03T00:59:00.000Z" },
+  ]) {
+    f.setRead(async () => ({ state: "available", record }));
+    assert.equal(await f.model.readConversationDiagnostic(report()), null);
+  }
+  f.setRead(async () => ({ state: "unavailable" }));
+  assert.equal(await f.model.readConversationDiagnostic(report()), null);
+  f.setRead(async () => { throw Error("private error must not appear"); });
+  await assert.rejects(f.model.readConversationDiagnostic(report()), { message: "ws.trace.noSavedLog" });
+  await assert.rejects(f.model.exportRuntimeDiagnostic(report()), /ws.stages.exportFailed/);
+  const fileName = `attempt-${uuid(6)}.json`;
+  f.setExport(async () => ({ ...receipt(), fileName, path: `/fixture/diagnostics/${fileName}` }));
+  assert.equal((await f.model.exportRuntimeDiagnostic(report())).fileName, fileName);
+});
+
+test("persisted log replies expire when the current chat changes", async () => {
+  const f = modelFixture(true, true);
+  await f.ready();
+  const pending = deferred();
+  f.setRead(() => pending.promise);
+  const reading = f.model.readConversationDiagnostic(report());
+  await f.model.selectWorkspace(`ws_${uuid(20)}`);
+  pending.resolve({ state: "unavailable" });
+  await assert.rejects(reading, /ws.notice.scopeChanged/);
+});
+
 const require = createRequire(import.meta.url), root = fileURLToPath(new URL("../", import.meta.url));
 const bundle = await build({ stdin: { contents: 'export { Transcript } from "./src/WorkspaceLocalDev.tsx"; export { WorkspaceRuntimeStages } from "./src/WorkspaceRuntimeStages.tsx";export { WorkspaceThemeSettings, WorkspaceAppearanceAdvanced } from "./src/WorkspaceSettingsPanels.tsx";',
   resolveDir: root, loader: "tsx" }, bundle: true, format: "cjs", platform: "node", jsx: "automatic", external: ["react"],

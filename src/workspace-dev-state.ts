@@ -20,7 +20,8 @@ import { parseMessageTimingReport, type MessageTimingReport } from "./message-ti
 import { mcpReviewList, mcpReviewDetail, type McpReviewList, type McpReviewDetail } from "./workspace-mcp-review.ts";
 import { extensionView, type ExtensionChange, type ExtensionProposal, type WorkspaceExtensionsView } from "./workspace-extensions.ts";
 import type { RuntimeVersionStatus } from "./runtime-version-drift.ts";
-import { parseRuntimeDiagnosticReceipt, parseRuntimeStageReports, sameRuntimeStageIdentity, type RuntimeDiagnosticReceipt, type RuntimeStageReport } from "./runtime-stage-events.ts";
+import { CONVERSATION_DIAGNOSTICS_CAPABILITY, parseConversationDiagnostic, parseRuntimeDiagnosticReceipt, parseRuntimeStageReports,
+  sameRuntimeStageIdentity, type ConversationDiagnosticRecord, type RuntimeDiagnosticReceipt, type RuntimeStageReport } from "./runtime-stage-events.ts";
 // Pure view state for the opt-in native Workspace Dev. A view/default is never execution authority.
 import { runtimeProxyView, type WorkspaceRuntimeProxyView } from "./workspace-runtime-proxy.ts";
 import { ONBOARDING_CAPABILITY, ONBOARDING_STEPS_READY, onboardingView, type OnboardingFields, type OnboardingProgress } from "./workspace-onboarding-state.ts";
@@ -312,24 +313,37 @@ export class WorkspaceDevModel {
       resourceGeneration: workspace.resourceGeneration, agentId: workspace.selectedAgentId,
       sessionId: workspace.conversation.sessionId, history: workspace.conversation.history });
   }
-  /** The renderer supplies only an existing, current attempt identity, never a report body or output path. */
+  supportsConversationDiagnostics(): boolean {
+    return this.rpc.supportsCapability?.(CONVERSATION_DIAGNOSTICS_CAPABILITY) === true;
+  }
+  /** The renderer supplies only an existing, current attempt identity. */
+  private async requestRuntimeDiagnostic(method: "workspace.conversation-diagnostics.read" | "workspace.runtime.diagnostics.export",
+    report: RuntimeStageReport, failure: "ws.trace.noSavedLog" | "ws.stages.exportFailed"): Promise<unknown> {
+    const workspace = this.view.workspace, epoch = this.epoch;
+    const containsReport = () => this.runtimeStageReports().some(row => sameRuntimeStageIdentity(row, report));
+    if (this.view.loading || !workspace || !containsReport()) throw new WorkspaceViewError("ws.notice.scopeChanged");
+    let value: unknown;
+    try { value = await this.rpc.request(method, { workspaceId: workspace.workspaceId,
+      expectedGeneration: workspace.resourceGeneration, agentId: workspace.selectedAgentId,
+      sessionId: report.sessionId, runId: report.runId, attemptId: report.attemptId }); }
+    catch { throw new WorkspaceViewError(failure); }
+    const current = this.view.workspace;
+    if (epoch !== this.epoch || this.view.loading || !current || current.workspaceId !== workspace.workspaceId
+      || current.resourceGeneration !== workspace.resourceGeneration || current.selectedAgentId !== workspace.selectedAgentId
+      || current.conversation.sessionId !== report.sessionId || !containsReport()) throw new WorkspaceViewError("ws.notice.scopeChanged");
+    return value;
+  }
+  async readConversationDiagnostic(report: RuntimeStageReport): Promise<ConversationDiagnosticRecord | null> {
+    if (!this.supportsConversationDiagnostics()) return null;
+    const value = await this.requestRuntimeDiagnostic("workspace.conversation-diagnostics.read", report, "ws.trace.noSavedLog");
+    return parseConversationDiagnostic(value, report);
+  }
   async exportRuntimeDiagnostic(report: RuntimeStageReport): Promise<RuntimeDiagnosticReceipt> {
     if (!this.supportsRuntimeStages()) throw new WorkspaceViewError("ws.stages.unsupported");
-    const workspace = this.view.workspace, epoch = this.epoch;
-    const original = this.runtimeStageReports().find(row => sameRuntimeStageIdentity(row, report));
-    if (!workspace || !original) throw new WorkspaceViewError("ws.notice.scopeChanged");
-    let value: unknown;
-    try { value = await this.rpc.request("workspace.runtime.diagnostics.export", { workspaceId: workspace.workspaceId,
-      expectedGeneration: workspace.resourceGeneration, agentId: workspace.selectedAgentId,
-      sessionId: original.sessionId, runId: original.runId, attemptId: original.attemptId }); }
-    catch { throw new WorkspaceViewError("ws.stages.exportFailed"); }
-    const current = this.view.workspace;
-    if (epoch !== this.epoch || !current || current.workspaceId !== workspace.workspaceId
-      || current.resourceGeneration !== workspace.resourceGeneration || current.selectedAgentId !== workspace.selectedAgentId
-      || current.conversation.sessionId !== original.sessionId
-      || !this.runtimeStageReports().some(row => sameRuntimeStageIdentity(row, original))) throw new WorkspaceViewError("ws.notice.scopeChanged");
-    const receipt = parseRuntimeDiagnosticReceipt(value);
-    if (!receipt) throw new WorkspaceViewError("ws.stages.exportFailed");
+    const receipt = parseRuntimeDiagnosticReceipt(await this.requestRuntimeDiagnostic(
+      "workspace.runtime.diagnostics.export", report, "ws.stages.exportFailed"));
+    if (!receipt || this.supportsConversationDiagnostics()
+      && (receipt.fileName !== `attempt-${report.attemptId}.json` || receipt.bytes > 32 * 1024)) throw new WorkspaceViewError("ws.stages.exportFailed");
     return receipt;
   }
   supportsLocalChannels(): boolean { return this.rpc.supportsCapability?.("workspace.local-channels.v1") === true; }

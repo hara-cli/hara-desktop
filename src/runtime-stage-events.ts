@@ -23,6 +23,8 @@ export interface RuntimeStageReport {
 }
 export interface RuntimeStageScope { workspaceId: string; resourceGeneration: string; agentId: string; sessionId: string;
   history: readonly { role: string }[] }
+export const CONVERSATION_DIAGNOSTICS_CAPABILITY = "workspace.conversation-diagnostics.v1";
+export interface ConversationDiagnosticRecord { stages: RuntimeStageReport; timing?: MessageTimingReport }
 export interface RuntimeDiagnosticReceipt { fileName: string; path: string; bytes: number; sha256: string }
 const UUID = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
 const uuid = new RegExp(`^${UUID}$`), workspaceId = new RegExp(`^ws_${UUID}$`), agentId = new RegExp(`^ag_${UUID}$`);
@@ -143,6 +145,23 @@ export function sameRuntimeStageIdentity(a: RuntimeStageReport, b: RuntimeStageR
 export function runtimeStageIdentity(report: Pick<RuntimeStageReport, "workspaceId" | "resourceGeneration" | "agentId" | "sessionId" | "runId" | "attemptId">): string {
   return JSON.stringify([report.workspaceId, report.resourceGeneration, report.agentId, report.sessionId, report.runId, report.attemptId]);
 }
+/** The current reader is the existing private-chat log entry. Group views require their own scope. */
+export function parseConversationDiagnostic(value: unknown, expected: RuntimeStageReport): ConversationDiagnosticRecord | null {
+  if (!record(value) || value.state !== "available" || !exact(value, ["state", "record"]) || !record(value.record)) return null;
+  const entry = value.record;
+  const hasTiming = Object.hasOwn(entry, "timing"), hasEndedAt = Object.hasOwn(entry, "endedAt");
+  if (entry.schemaVersion !== 1 || entry.channelId !== null
+    || !exact(entry, ["schemaVersion", "channelId", "stages", ...(hasTiming ? ["timing"] : []), ...(hasEndedAt ? ["endedAt"] : [])])) return null;
+  const stages = parseRuntimeStageReport(entry.stages);
+  if (!stages?.provenance || stages.events.length > 128 || !sameRuntimeStageIdentity(stages, expected)) return null;
+  if (hasEndedAt && (stages.durationMs === null || typeof entry.endedAt !== "string" || entry.endedAt.length !== 24
+    || !Number.isFinite(Date.parse(entry.endedAt)) || new Date(entry.endedAt).toISOString() !== entry.endedAt
+    || entry.endedAt < stages.provenance.startedAt)) return null;
+  const timing = hasTiming ? parseMessageTimingReport(entry.timing) : null;
+  if (hasTiming && (!timing || runtimeStageIdentity(timing) !== runtimeStageIdentity(stages) || timing.historyStart !== stages.historyStart)) return null;
+  return { stages, ...(timing ? { timing } : {}) };
+}
+
 export function parseRuntimeDiagnosticReceipt(value: unknown): RuntimeDiagnosticReceipt | null {
   if (!record(value) || !exact(value, ["fileName", "path", "bytes", "sha256"]) || typeof value.fileName !== "string"
     || value.fileName.length > 160 || !/^[A-Za-z0-9][A-Za-z0-9._-]*\.json$/.test(value.fileName) || value.fileName.includes("..")

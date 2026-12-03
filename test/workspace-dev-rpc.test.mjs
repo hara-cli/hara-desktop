@@ -30,6 +30,25 @@ test("formal connection accepts workspace.v1 only, not a Lab or real-key accepta
     socket.open(); await tick(); socket.reply(socket.sent[0].id, reply); await outcome; assert.equal(socket.closes, reply.executionMode === "workspace" ? 0 : 1); client.close();
   }
 });
+test("conversation diagnostic reading is negotiated only on formal connections", async () => {
+  const capability = "workspace.conversation-diagnostics.v1";
+  for (const [formal, offered] of [[true, true], [true, false], [false, true]]) {
+    const connection = formal ? { ...info(), syntheticOnly: false, executionMode: "workspace" } : info();
+    const client = new WorkspaceDevConnectionClient(connection, () => {});
+    const socket = Socket.instances.at(-1);
+    const ready = client.initialize(connection.token);
+    socket.open(); await tick();
+    assert.equal(socket.sent[0].params.clientCapabilities.includes(capability), formal);
+    socket.reply(socket.sent[0].id, {
+      capabilities: [formal ? "workspace.v1" : "workspace.local-dev.v2", ...(offered ? [capability] : [])],
+      executionMode: formal ? "workspace" : "synthetic", syntheticOnly: !formal,
+    });
+    await ready;
+    assert.equal(client.supportsCapability(capability), formal && offered);
+    assert.equal(socket.sent[0].params.clientCapabilities.includes("workspace.file-links.v1"), false);
+    client.close();
+  }
+});
 test("invalid native transport metadata never opens a socket or falls back", () => {
   for (const invalid of [{ ...info(), port: 0 }, { ...info(), port: 65536 }, { ...info(), token: "bad" }, { ...info(), syntheticOnly: false }]) {
     assert.throws(() => new WorkspaceDevConnectionClient(invalid, () => {}));

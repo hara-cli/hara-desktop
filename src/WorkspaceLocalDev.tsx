@@ -43,7 +43,7 @@ import { WorkspacePausedCloseout } from "./WorkspacePausedCloseout";
 import { pausedActionAvailable, readPausedCloseout, type PausedAction } from "./workspace-paused-closeout";
 import { WorkspaceTaskRecovery } from "./WorkspaceTaskRecovery";
 import { WorkspaceTraceResult } from "./WorkspaceLiveTrace";
-import { WorkspaceRuntimeStages } from "./WorkspaceRuntimeStages";
+import { WorkspaceConversationLog } from "./WorkspaceConversationLog";
 import { runtimeStageIdentity, runtimeStagesBefore, type RuntimeStageReport } from "./runtime-stage-events";
 import { WorkspaceAsyncQuestions, WorkspaceUserQuestion } from "./WorkspaceUserQuestion";
 import type { WorkspaceRuntimePlatform } from "./runtime-platform.ts";
@@ -397,13 +397,15 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   const stageReports = useMemo(() => model.runtimeStageReports(), [model, workspace]);
   const liveTraceSupported = model.supportsLiveTrace?.() === true;
   const followPreview = useCallback(() => { if (nearBottom.current) end.current?.scrollIntoView({ block: "end", behavior: "auto" }); }, []);
-  const [logIdentity, setLogIdentity] = useState<string | null>(null);
-  const logReport = !view.loading ? stageReports.find(report => runtimeStageIdentity(report) === logIdentity) : undefined;
-  useEffect(() => { if (!logReport && logIdentity) setLogIdentity(null); }, [logReport, logIdentity]);
+  const [logSelection, setLogSelection] = useState<{ model: WorkspaceDevModel; report: RuntimeStageReport } | null>(null);
+  const logReport = logSelection?.model === model && route.section === "chat" && !view.loading && !disconnected
+    && stageReports.some(report => runtimeStageIdentity(report) === runtimeStageIdentity(logSelection.report)) ? logSelection.report : undefined;
+  useEffect(() => { if (!logReport && logSelection) setLogSelection(null); }, [logReport, logSelection]);
   const openLog = (report: RuntimeStageReport) => {
+    if (route.section !== "chat" || disconnected || model.getSnapshot().loading) return;
     const key = runtimeStageIdentity(report);
-    if (model.getSnapshot().loading || !model.runtimeStageReports().some(row => runtimeStageIdentity(row) === key)) return;
-    setLogIdentity(key);
+    const current = model.runtimeStageReports().find(row => runtimeStageIdentity(row) === key);
+    if (current) setLogSelection({ model, report: current });
   };
   const listBotModels = useCallback((runtimeId: string) => model.listRuntimeModels(runtimeId), [model]);
   const listConnectionModels = useCallback((agentId: string, connectionId: string) => model.listConnectionModels(agentId, connectionId), [model]);
@@ -1027,13 +1029,11 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
 
     {undoNotice?.scope === scope ? <WorkspaceUndoToast key={undoNotice.id} notice={undoNotice} locale={locale} onClose={() => setUndoNotice(null)} /> : null}
     {production && !settings && updates.availability === "ready" ? <WorkspaceUpdateNotice controller={updates.controller} info={updates.info} onView={() => openSettingsPage("updates")} /> : null}
-    {logReport ? <ShellDialog label={t("ws.trace.logTitle")} onClose={() => setLogIdentity(null)} dismissOnBackdrop>
-      <button type="button" className="hs-icon wsd-close" aria-label={t("ws.close")} onClick={() => setLogIdentity(null)}><XMarkIcon className="hico" /></button>
+    {logReport ? <ShellDialog label={t("ws.trace.logTitle")} onClose={() => setLogSelection(null)} dismissOnBackdrop>
+      <button type="button" className="hs-icon wsd-close" aria-label={t("ws.close")} onClick={() => setLogSelection(null)}><XMarkIcon className="hico" /></button>
       <h2>{t("ws.trace.logTitle")}</h2>
-      <WorkspaceRuntimeStages conversationLog key={logIdentity} report={{
-        ...logReport, runtime: { ...logReport.runtime, model: null },
-        events: logReport.events.map(({ targetLabel, ...event }) => ({ ...event, toolName: null })),
-      }} t={t} forceVisible expanded={theme.settings?.alwaysShowTimingDiagnostics === true} messageTimings={workspace?.conversation.messageTimings} />
+      <WorkspaceConversationLog key={runtimeStageIdentity(logReport)} model={model} report={logReport} t={t}
+        expanded={theme.settings?.alwaysShowTimingDiagnostics === true} messageTimings={workspace?.conversation.messageTimings} />
     </ShellDialog> : null}
     {creating ? <ShellDialog label={t("ws.space.new")} onClose={() => setCreating(false)}><button className="hs-icon wsd-close" aria-label={t("ws.close")} onClick={() => setCreating(false)}><XMarkIcon className="hico" /></button>
       <h2>{t("ws.create.title")}</h2><p>{t("ws.create.body")}</p><label>{t("ws.create.name")}<input aria-label={t("ws.create.name")} value={name} maxLength={80} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !isImeCompositionKey(event.nativeEvent) && name.trim()) void create(); }} /></label>
