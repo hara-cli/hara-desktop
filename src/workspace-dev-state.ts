@@ -14,7 +14,7 @@ import { parseWorkspaceAssistantPreview, type WorkspaceAssistantPreview } from "
 import { FOLDER_ACCESS_CAPABILITY, FOLDER_DECISIONS, FOLDER_GRANTS_CAPABILITY, folderDecisionResult, folderGrantView,
   parseFolderAccessRequest, validFolderPath, type FolderAccessScope, type FolderDecision, type FolderDecisionResult,
   type FolderGrantChange, type FolderGrantScope, type FolderGrantView } from "./workspace-folder-grants.ts";
-import { LIVE_TRACE_CAPABILITY, REASONING_SUMMARY_CAPABILITY, matchesLiveTrace, parseWorkspaceLiveTrace,
+import { LIVE_TRACE_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY, REASONING_SUMMARY_CAPABILITY, matchesLiveTrace, parseWorkspaceLiveTrace,
   type WorkspaceLiveTrace } from "./workspace-live-trace.ts";
 import { loadAppearance } from "./violet-appearance.ts";
 import type { MessageTimingInput } from "./message-timing.ts";
@@ -278,7 +278,8 @@ export class WorkspaceDevModel {
     const workspace = this.view.workspace, owner = this.liveTraceOwner;
     if (!this.supportsLiveTrace() || !workspace || this.view.loading || !owner || owner.key !== this.key()
       || owner.epoch !== this.epoch || !owner.runId || !["running", "draining"].includes(workspace.conversation.state)) return;
-    const frame = parseWorkspaceLiveTrace(value, this.summaryAllowed(owner.runId));
+    const allowPlan = !this.settingsOnly && this.rpc.supportsCapability?.(LIVE_TRACE_PLAN_CAPABILITY) === true;
+    const frame = parseWorkspaceLiveTrace(value, this.summaryAllowed(owner.runId), allowPlan);
     if (!frame || frame.report.runId !== owner.runId
       || !matchesLiveTrace(frame, { ...workspace.conversation, workspaceId: workspace.workspaceId,
         resourceGeneration: workspace.resourceGeneration, agentId: workspace.selectedAgentId })) return;

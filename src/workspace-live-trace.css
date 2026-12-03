@@ -81,3 +81,29 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+.wsd-current-plan {
+  color: var(--hara-text-secondary);
+  font-size: var(--hara-font-size-meta, 12px);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.wsd-current-plan summary {
+  cursor: pointer;
+}
+
+.wsd-current-plan li {
+  margin-block: 3px;
+  white-space: pre-wrap;
+}
+
+.wsd-current-plan-state {
+  margin-inline-end: 8px;
+  color: var(--hara-text-tertiary);
+}
+
+.wsd-current-plan [aria-current="step"] .wsd-current-plan-state {
+  color: var(--hara-text-primary);
+  font-weight: 600;
+}

@@ -119,6 +119,24 @@ test("formal startup negotiates reasoning summaries independently of native file
     client.close();
   }
 });
+test("Kimi plan requires the formal client and both negotiated capabilities", async () => {
+  const live = "workspace.live-trace.v1", plan = "workspace.live-trace.plan.v1";
+  for (const [formal, granted] of [[true, [live, plan]], [true, [plan]], [true, [live]], [false, [live, plan]]]) {
+    const connection = formal ? { ...info(), syntheticOnly: false, executionMode: "workspace" } : info();
+    const client = new WorkspaceDevConnectionClient(connection, () => {});
+    const socket = Socket.instances.at(-1), ready = client.initialize(connection.token);
+    socket.open(); await tick();
+    assert.equal(socket.sent[0].params.clientCapabilities.includes(plan), formal);
+    socket.reply(socket.sent[0].id, {
+      capabilities: [formal ? "workspace.v1" : "workspace.local-dev.v2", ...granted],
+      executionMode: formal ? "workspace" : "synthetic", syntheticOnly: !formal,
+    });
+    await ready;
+    assert.equal(client.supportsCapability(plan), formal && granted.includes(live) && granted.includes(plan));
+    client.close();
+  }
+});
+
 test("invalid native transport metadata never opens a socket or falls back", () => {
   for (const invalid of [{ ...info(), port: 0 }, { ...info(), port: 65536 }, { ...info(), token: "bad" }, { ...info(), syntheticOnly: false }]) {
     assert.throws(() => new WorkspaceDevConnectionClient(invalid, () => {}));

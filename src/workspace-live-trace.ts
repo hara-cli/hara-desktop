@@ -2,6 +2,12 @@ import { parseRuntimeStageReport, runtimeStageActivities, type RuntimeStageRepor
 
 export const LIVE_TRACE_CAPABILITY = "workspace.live-trace.v1";
 export const REASONING_SUMMARY_CAPABILITY = "workspace.live-trace.reasoning-summary.v1";
+export const LIVE_TRACE_PLAN_CAPABILITY = "workspace.live-trace.plan.v1";
+const PLAN_STATUSES = ["pending", "in_progress", "completed"] as const;
+export interface WorkspaceLivePlan {
+  entries: Array<{ text: string; status: typeof PLAN_STATUSES[number] }>;
+  truncated: boolean;
+}
 export interface PublicReasoningSummary { text: string; truncated: boolean }
 const PHASES = ["queued", "starting", "thinking", "tool", "writing", "waiting", "settled", "working"] as const;
 const WAITS = ["question", "folder_access", "permission", "rate_limit"] as const;
@@ -22,6 +28,7 @@ export interface WorkspaceLiveTrace {
   waitingFor: typeof WAITS[number] | null;
   active: LiveSpan[];
   reasoningSummary?: PublicReasoningSummary;
+  plan?: WorkspaceLivePlan;
 }
 const object = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -36,13 +43,30 @@ function publicSummary(value: unknown): PublicReasoningSummary | undefined {
     || [...row.text].length > 2000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(row.text) || typeof row.truncated !== "boolean") return;
   return { text: row.text, truncated: row.truncated };
 }
+function currentPlan(value: unknown): WorkspaceLivePlan | undefined {
+  const plan = object(value);
+  if (!plan || Object.keys(plan).length !== 2 || typeof plan.truncated !== "boolean"
+    || !Array.isArray(plan.entries) || !plan.entries.length || plan.entries.length > 32) return;
+  const entries: WorkspaceLivePlan["entries"] = [];
+  let length = 0;
+  for (const value of plan.entries) {
+    const entry = object(value);
+    if (!entry || Object.keys(entry).length !== 2 || typeof entry.text !== "string" || entry.text.length > 4000
+      || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\p{Cf}]/u.test(entry.text)
+      || !oneOf(PLAN_STATUSES, entry.status)) return;
+    length += [...entry.text].length;
+    if (length > 2000) return;
+    entries.push({ text: entry.text, status: entry.status });
+  }
+  return { entries, truncated: plan.truncated };
+}
 export function latestReasoningSentence(text: string): string {
   const line = text.trim().split(/\r?\n/).pop() ?? "";
   const parts = line.match(/[^.!?。！？…]+[.!?。！？…]*|[.!?。！？…]+/gu);
   return parts?.pop()?.trim() ?? "";
 }
 
-export function parseWorkspaceLiveTrace(value: unknown, allowSummary = false): WorkspaceLiveTrace | null {
+export function parseWorkspaceLiveTrace(value: unknown, allowSummary = false, allowPlan = false): WorkspaceLiveTrace | null {
   const row = object(value);
   const report = parseRuntimeStageReport(row?.report);
   if (!row || !report || !oneOf(PHASES, row.phase) || (row.waitingFor !== null && !oneOf(WAITS, row.waitingFor))
@@ -72,8 +96,9 @@ export function parseWorkspaceLiveTrace(value: unknown, allowSummary = false): W
       lastActivityMs: span.lastActivityMs, quiet: span.quiet && row.waitingFor === null });
   }
   const summary = allowSummary && (report.runtime.id === "codex" || report.runtime.id === "pi") ? publicSummary(row.reasoningSummary) : undefined;
+  const plan = allowPlan && running && row.delivery === "live" && report.runtime.id === "kimi" ? currentPlan(row.plan) : undefined;
   return { report, delivery: row.delivery, elapsedMs: row.elapsedMs, phase: row.phase, waitingFor: row.waitingFor, active,
-    ...(summary ? { reasoningSummary: summary } : {}) };
+    ...(summary ? { reasoningSummary: summary } : {}), ...(plan ? { plan } : {}) };
 }
 
 const TOOL_ACTIONS = {

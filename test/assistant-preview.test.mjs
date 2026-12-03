@@ -15,6 +15,14 @@ function fixture(){
 test("preview has a closed metadata shape and never accepts success or injected content fields",()=>{
  const {frame}=fixture();assert.ok(parseWorkspaceAssistantPreview(frame));for(const value of [{...frame,evidenceVerified:true},{...frame,rawRpc:"private"},{...frame,seq:0},{...frame,attemptId:"wrong"},{...frame,text:"x".repeat(24001)}])assert.equal(parseWorkspaceAssistantPreview(value),null);
 });
+test("Pi reserves a Host attempt bound item and counts Unicode code points", () => {
+  const { frame } = fixture();
+  const pi = { ...frame, itemId: "pi-reply", nativeTurnId: frame.attemptId, text: "🍁".repeat(2000) };
+  assert.deepEqual(parseWorkspaceAssistantPreview(pi), pi);
+  assert.equal(parseWorkspaceAssistantPreview({ ...pi, nativeTurnId: frame.nativeTurnId }), null);
+  assert.equal(parseWorkspaceAssistantPreview({ ...pi, text: pi.text + "x" }), null);
+});
+
 test("drafts update their own subscription without snapshot churn and paint is recorded once",async()=>{
  const f=fixture();await f.start();let normal=0,drafts=0;f.model.subscribe(()=>normal++);f.model.subscribeAssistantPreview(()=>drafts++);const before=f.model.getSnapshot();
  f.emit(f.frame);f.emit({...f.frame,seq:2,text:"你好！"});assert.equal(f.model.getSnapshot(),before);assert.equal(normal,0);assert.equal(drafts,2);

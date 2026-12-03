@@ -7,7 +7,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { makeT } from "../src/i18n.ts";
 import { WorkspaceDevModel } from "../src/workspace-dev-state.ts";
-import { LIVE_TRACE_CAPABILITY, REASONING_SUMMARY_CAPABILITY, latestReasoningSentence, matchesLiveTrace, parseWorkspaceLiveTrace, traceRows } from "../src/workspace-live-trace.ts";
+import { LIVE_TRACE_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY, REASONING_SUMMARY_CAPABILITY, latestReasoningSentence, matchesLiveTrace, parseWorkspaceLiveTrace, traceRows } from "../src/workspace-live-trace.ts";
 
 const id = number => `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
 const scope = { workspaceId: `ws_${id(1)}`, resourceGeneration: id(2), agentId: `ag_${id(3)}`, sessionId: id(4), runId: id(5) };
@@ -70,6 +70,66 @@ test("only negotiated Pi or Codex public summary DTOs survive and Unicode bounds
   unsupported.report.runtime.id = "hara";
   assert.equal(parseWorkspaceLiveTrace(unsupported, true).reasoningSummary, undefined);
   assert.equal(parseWorkspaceLiveTrace({ ...frame(), report: { ...report(), reasoningSummary: summary } }, true), null);
+});
+
+const kimiFrame = (plan, changes = {}) => {
+  const value = frame({ plan, ...changes });
+  value.report.runtime.id = "kimi";
+  return value;
+};
+
+test("Kimi plan is negotiated, closed, limited by Unicode code points, and absent at terminal", () => {
+  const plan = { entries: [{ text: "🍁".repeat(2000), status: "in_progress" }, { text: "", status: "pending" }], truncated: true };
+  assert.equal(parseWorkspaceLiveTrace(kimiFrame(plan)).plan, undefined);
+  assert.equal(parseWorkspaceLiveTrace(frame({ plan }), false, true).plan, undefined);
+  assert.deepEqual(parseWorkspaceLiveTrace(kimiFrame(plan), false, true).plan, plan);
+  for (const bad of [{ ...plan, priority: "high" }, { ...plan, entries: [] },
+    { ...plan, entries: [{ text: "x", status: "in_progress", priority: "high" }] },
+    { ...plan, entries: [{ text: "🍁".repeat(2001), status: "in_progress" }] },
+    { ...plan, entries: [{ text: "x\u202E", status: "pending" }] },
+    { ...plan, entries: [{ text: "x", status: "unknown" }] },
+    { ...plan, entries: Array(33).fill({ text: "", status: "pending" }) },
+  ]) assert.equal(parseWorkspaceLiveTrace(kimiFrame(bad), false, true).plan, undefined);
+  assert.equal(parseWorkspaceLiveTrace(kimiFrame(plan, {
+    report: report([], "completed"), active: [], phase: "settled",
+  }), false, true).plan, undefined);
+});
+
+test("plan frames replace the whole view-local list; empty, terminal or a view change clears it", async () => {
+  const first = { entries: [{ text: "FIRST_PLAN", status: "in_progress" }, { text: "next", status: "pending" }], truncated: false };
+  const revision = { entries: [{ text: "CURRENT_PLAN", status: "completed" }], truncated: false };
+  const terminal = kimiFrame(revision, { report: report([], "completed"), active: [], phase: "settled", elapsedMs: 65_100 });
+  const agent = { agentId: scope.agentId, kind: "main", state: "active", identity: { displayName: "Fixture" },
+    runtime: { id: "kimi", label: "Kimi", available: true } };
+  let notify, running = false;
+  const rpc = {
+    supportsCapability: key => [LIVE_TRACE_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY].includes(key),
+    setLiveTraceListener: listener => { notify = listener; },
+    async request(method) {
+      if (method === "workspace.list") return { revision: 1, syntheticOnly: true, workspaces: [{ workspaceId: scope.workspaceId, active: true }] };
+      if (method === "workspace.session.send") { running = true; return { runId: scope.runId }; }
+      return { ...scope, syntheticOnly: true, selectedAgentId: scope.agentId, agents: [agent], approvals: [],
+        connections: { defaultConnectionId: "fixture", connections: [] },
+        conversation: { ...scope, revision: 1, state: running ? "running" : "completed", runId: running ? scope.runId : null,
+          history: running ? [{ role: "user", content: "fixture" }] : [], liveTrace: running ? kimiFrame(first) : undefined } };
+    },
+  };
+  const model = new WorkspaceDevModel(rpc, () => id(7));
+  await model.selectWorkspace(scope.workspaceId);
+  model.setDraft("fixture");
+  await model.send();
+  assert.deepEqual(model.getLiveTraceSnapshot().plan, first);
+  assert.doesNotMatch(JSON.stringify(model.getSnapshot()), /FIRST_PLAN/);
+  notify(kimiFrame(revision, { elapsedMs: 65_010 }));
+  assert.deepEqual(model.getLiveTraceSnapshot().plan, revision);
+  notify(kimiFrame({ entries: [], truncated: false }, { elapsedMs: 65_020 }));
+  assert.equal(model.getLiveTraceSnapshot().plan, undefined);
+  notify(kimiFrame(revision, { elapsedMs: 65_030 }));
+  notify(terminal);
+  assert.equal(model.getLiveTraceSnapshot().plan, undefined);
+  await model.selectAgent(scope.agentId);
+  notify(kimiFrame(first, { elapsedMs: 65_200 }));
+  assert.equal(model.getLiveTraceSnapshot(), null);
 });
 
 test("tool attempts group in order, failed outcomes count, and retry and thinking do not count as steps", () => {

@@ -42,10 +42,11 @@ import { WorkspaceBoot } from "./WorkspaceBoot";
 import { WorkspacePausedCloseout } from "./WorkspacePausedCloseout";
 import { pausedActionAvailable, readPausedCloseout, type PausedAction } from "./workspace-paused-closeout";
 import { WorkspaceTaskRecovery } from "./WorkspaceTaskRecovery";
-import { WorkspaceReasoningSummary, WorkspaceTraceResult } from "./WorkspaceLiveTrace";
+import { WorkspaceCurrentPlan, WorkspaceReasoningSummary, WorkspaceTraceResult } from "./WorkspaceLiveTrace";
 import { WorkspaceSavedFileLinks } from "./WorkspaceSavedFileLinks";
 import { WorkspaceDiagramPending, useDrawWorkspaceDiagrams } from "./WorkspaceDiagram";
 import { workspacePendingDiagram } from "./workspace-diagram-markdown";
+import { PI_REPLY_PREVIEW_ITEM } from "./assistant-preview";
 import { fileLinkSource, opaqueFileLinkId } from "./workspace-file-links";
 import { WorkspaceConversationLog } from "./WorkspaceConversationLog";
 import { runtimeStageIdentity, runtimeStagesBefore, type RuntimeStageReport } from "./runtime-stage-events";
@@ -321,15 +322,16 @@ export function AssistantDraft({ model, t, follow, locale = "en" }: { model: Wor
       document.removeEventListener("visibilitychange", observe); window.removeEventListener("scroll", observe, true); };
   }, [model, preview?.attemptId, preview?.itemId]);
   const previewText = preview?.text.replace(/\r\n?/g, "\n") ?? "";
-  const boundary = useMemo(() => workspaceRichStreamBoundary(previewText), [previewText]);
+  const plainPreview = preview?.itemId === PI_REPLY_PREVIEW_ITEM;
+  const boundary = useMemo(() => plainPreview ? 0 : workspaceRichStreamBoundary(previewText), [plainPreview, previewText]);
   const prefix = previewText.slice(0, boundary);
   const sections = useMemo(() => workspaceRichStreamSections(prefix), [prefix]);
   const drawing = useDrawWorkspaceDiagrams();
   const tail = previewText.slice(boundary);
   const pendingDiagram = useMemo(() => {
-    if (!drawing || !/[`~]/.test(tail)) return null;
+    if (plainPreview || !drawing || !/[`~]/.test(tail)) return null;
     return workspacePendingDiagram(previewText)?.slice(boundary) ?? null;
-  }, [boundary, drawing, previewText, tail]);
+  }, [boundary, drawing, plainPreview, previewText, tail]);
   if (!preview) return null;
   return <div className="wsd-message-group wsd-assistant-draft" data-attempt-id={preview.attemptId} data-preview-seq={preview.seq}>
     <div className="hs-msg wsd-message is-agent"><div ref={bubble} className="hs-bub wsd-bubble wsd-preview-text" aria-label={t("ws.preview.label")}>
@@ -965,6 +967,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
               conversation={workspace.conversation} hiddenFailureAttemptId={pausedCard?.attemptId ?? (compactWaitFailure || canShowLegacyRecovery ? waitReport?.attemptId : nativeOriginAttempt ?? undefined)} compactions={workspace.conversation.contextCompactions} stages={stageReports} historyOffset={view.localHistoryStart} onViewLog={openLog}
               fileLinksModel={!disconnected && !view.loading && model.fileLinkScope() ? model : undefined} />
             <WorkspaceOptimisticMessage model={model} t={t} />
+            {!disconnected && liveTraceSupported && theme.appearance.showLiveTrace !== false ? <WorkspaceCurrentPlan model={model} t={t} /> : null}
             {!disconnected && !liveTraceSupported ? <AssistantDraft model={model} t={t} follow={followPreview} locale={locale} /> : null}
             {pendingSchedule?.scope === scope && pendingSchedule.agentId === agent?.agentId ? <section className="vg-chat-schedule-card" aria-label={t("ws.scheduleDraft.title")}>
               <header><strong>{t("ws.scheduleDraft.title")}</strong><small>{t("ws.scheduleDraft.colleague")} · {agent.identity.displayName}</small></header>

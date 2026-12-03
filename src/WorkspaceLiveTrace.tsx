@@ -14,6 +14,20 @@ export function useWorkspaceLiveTrace(model: WorkspaceDevModel): WorkspaceLiveTr
   return useSyncExternalStore(model.subscribeLiveTrace, model.getLiveTraceSnapshot, emptyTrace);
 }
 
+export function WorkspaceCurrentPlan({ model, t }: { model: WorkspaceDevModel; t: T }) {
+  const trace = useWorkspaceLiveTrace(model);
+  const plan = trace?.plan;
+  if (!plan || trace.report.state !== "running") return null;
+  const current = plan.entries.findIndex(entry => entry.status === "in_progress");
+  return <details className="wsd-current-plan" key={trace.report.attemptId}>
+    <summary>{current < 0 ? t("ws.trace.plan.title") : t("ws.trace.plan.progress", { step: current + 1, total: plan.entries.length })}</summary>
+    <ol>{plan.entries.map(({ text, status }, index) => <li key={index} aria-current={index === current ? "step" : undefined}>
+      <span className="wsd-current-plan-state">{t(`ws.trace.plan.state.${status}`)}</span><span>{text}</span>
+    </li>)}</ol>
+    {plan.truncated ? <p>{t("ws.trace.plan.truncated")}</p> : null}
+  </details>;
+}
+
 export function WorkspaceReasoningSummary({ model, t }: { model: WorkspaceDevModel; t: T }) {
   const summary = useSyncExternalStore(model.subscribeLiveTrace, model.getReasoningSummarySnapshot, emptyTrace);
   if (!summary) return null;

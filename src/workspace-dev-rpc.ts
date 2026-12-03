@@ -4,7 +4,7 @@ import { FOLDER_ACCESS_CAPABILITY } from "./workspace-folder-grants.ts";
 import { QUESTION_WITHDRAWAL_CAPABILITY } from "./workspace-interaction-lifecycle.ts";
 import { RATE_LIMIT_WAIT_CAPABILITY } from "./workspace-rate-limit.ts";
 import { PAUSED_CLOSEOUT_CAPABILITY } from "./workspace-paused-closeout.ts";
-import { LIVE_TRACE_CAPABILITY, REASONING_SUMMARY_CAPABILITY } from "./workspace-live-trace.ts";
+import { LIVE_TRACE_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY, REASONING_SUMMARY_CAPABILITY } from "./workspace-live-trace.ts";
 import { parseMessageTimingInput, type MessageTimingInput } from "./message-timing.ts";
 import { CONVERSATION_DIAGNOSTICS_CAPABILITY } from "./runtime-stage-events.ts";
 import { loadAppearance } from "./violet-appearance.ts";
@@ -71,7 +71,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
       const failed = () => { clean();reject(new WorkspaceViewError("ws.rpc.connectFailed")); };
       const timer = setTimeout(failed, 10000);this.socket.addEventListener("open", opened, { once: true });this.socket.addEventListener("error", failed, { once: true });this.socket.addEventListener("close", failed, { once: true });
     });
-    const reasoningSummary = ENABLE_LIVE_TRACE && this.production;
+    const publicLiveTrace = ENABLE_LIVE_TRACE && this.production;
     const fileLinks = this.production && opaqueFileLinkId(fileLinkBindingId);
     const result = await this.request<{
       capabilities: string[];
@@ -80,7 +80,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
       runtimePlatform?: unknown;
     }>("initialize", {
       token,
-      ...(reasoningSummary ? { liveTraceReasoningSummary: loadAppearance().showReasoningSummary !== false } : {}),
+      ...(publicLiveTrace ? { liveTraceReasoningSummary: loadAppearance().showReasoningSummary !== false } : {}),
       ...(fileLinks ? { fileLinkBindingId } : {}),
       clientCapabilities: [
         "workspace.extensions.manager.v1",
@@ -92,7 +92,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
         QUESTION_WITHDRAWAL_CAPABILITY,
         ...(this.production ? [CONVERSATION_DIAGNOSTICS_CAPABILITY] : []),
         ...(ENABLE_LIVE_TRACE ? [LIVE_TRACE_CAPABILITY] : []),
-        ...(reasoningSummary ? [REASONING_SUMMARY_CAPABILITY] : []),
+        ...(publicLiveTrace ? [REASONING_SUMMARY_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY] : []),
         ...(fileLinks ? [FILE_LINKS_CAPABILITY] : []),
       ],
     });
@@ -106,7 +106,8 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
     this.capabilities = new Set(capabilities.filter(capability =>
       (capability !== LIVE_TRACE_CAPABILITY || ENABLE_LIVE_TRACE)
       && (capability !== CONVERSATION_DIAGNOSTICS_CAPABILITY || this.production)
-      && (capability !== REASONING_SUMMARY_CAPABILITY || (reasoningSummary && capabilities.includes(LIVE_TRACE_CAPABILITY)))
+      && (![REASONING_SUMMARY_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY].includes(capability)
+        || (publicLiveTrace && capabilities.includes(LIVE_TRACE_CAPABILITY)))
       && (capability !== FILE_LINKS_CAPABILITY || fileLinks)));
     this.platform = parseRuntimePlatform(result.runtimePlatform);
     if (this.capabilities.has("workspace.message-timing.v1")) {

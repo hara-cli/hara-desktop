@@ -1,4 +1,5 @@
 import { parseMessageTimingReport, type MessageTimingIdentity } from "./message-timing.ts";
+export const PI_REPLY_PREVIEW_ITEM = "pi-reply";
 export interface WorkspaceAssistantPreview extends MessageTimingIdentity {
   schemaVersion: 1; requestId: string; nativeTurnId: string; itemId: string; seq: number; text: string; draft: true; evidenceVerified: false;
 }
@@ -11,6 +12,8 @@ export function parseWorkspaceAssistantPreview(value: unknown): WorkspaceAssista
     || row.draft !== true || row.evidenceVerified !== false || !Number.isSafeInteger(row.seq) || Number(row.seq) < 1 || Number(row.seq) > 4096
     || typeof row.text !== "string" || !row.text.length || row.text.length > 24_000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(row.text)
     || ![row.nativeTurnId, row.itemId].every(value => typeof value === "string" && native.test(value))) return null;
+  if (row.itemId === PI_REPLY_PREVIEW_ITEM && (row.nativeTurnId !== row.attemptId || row.text.length > 4000
+    || [...row.text].length > 2000)) return null;
   const {workspaceId,resourceGeneration,agentId,sessionId,runId,attemptId,historyStart}=row;
   const identity = {workspaceId,resourceGeneration,agentId,sessionId,runId,attemptId,historyStart};
   const points = {T0:null,T1:0,T2:null,T3:null,T4:null,T5:null,T6:null,T7:null,T8:null,T9:null};
