@@ -1,0 +1,100 @@
+.wsd-change-card {
+  max-inline-size: min(100%, var(--hara-chat-rich-max-width));
+  min-inline-size: 0;
+  box-sizing: border-box;
+  margin-block-start: var(--hara-space-2);
+  padding: var(--hara-space-2);
+  border: 1px solid var(--hara-border-subtle);
+  border-radius: var(--hara-radius-sm);
+  background: var(--hara-bg-surface);
+  color: var(--hara-text-secondary);
+  font-size: var(--hara-font-size-body-sm);
+}
+.wsd-change-card header,
+.wsd-change-file-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hara-space-2);
+  min-block-size: 36px;
+  min-inline-size: 0;
+}
+.wsd-change-card header strong { color: var(--hara-text-primary); }
+.wsd-change-card svg { flex: 0 0 16px; inline-size: 16px; block-size: 16px; }
+.wsd-change-card ul { list-style: none; margin: 0; padding: 0; }
+.wsd-change-file { border-block-start: 1px solid var(--hara-border-subtle); min-inline-size: 0; }
+.wsd-change-card p { margin: var(--hara-space-1) 0; overflow-wrap: anywhere; }
+.wsd-change-file-row { flex-wrap: nowrap; }
+.wsd-change-path, .wsd-change-kind, .wsd-change-file-name {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wsd-change-omitted { overflow-wrap: anywhere; }
+.wsd-change-path { font-family: var(--hara-font-mono); color: var(--hara-text-primary); }
+.wsd-change-file-toggle,
+.wsd-change-copy,
+.wsd-change-more,
+.wsd-checked-work-file {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--hara-space-1);
+  min-block-size: 28px;
+  min-inline-size: 0;
+  padding: var(--hara-space-1);
+  border: 0;
+  border-radius: var(--hara-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.wsd-change-file-toggle[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.wsd-change-file-toggle:hover, .wsd-change-copy:hover, .wsd-change-more:hover, .wsd-checked-work-file:hover { background: var(--hara-bg-hover); }
+.wsd-change-card :is(button, [tabindex]):focus-visible,
+.wsd-checked-work-file:focus-visible { outline: 2px solid var(--hara-focus-ring); outline-offset: 2px; }
+.wsd-change-copy { margin-inline-start: auto; }
+.wsd-change-file-name { padding-inline-start: var(--hara-space-1); }
+.wsd-change-counts { display: inline-flex; gap: var(--hara-space-1); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wsd-change-file-row .wsd-change-counts { margin-inline-start: auto; }
+.wsd-change-counts > .is-add { color: var(--hara-success); }
+.wsd-change-counts > .is-delete { color: var(--hara-danger); }
+.wsd-change-hunks {
+  overflow: auto;
+  max-block-size: 360px;
+  max-inline-size: 100%;
+  margin-block-end: var(--hara-space-2);
+  border: 1px solid var(--hara-border-subtle);
+  border-radius: var(--hara-radius-sm);
+  font-family: var(--hara-font-mono);
+  font-size: var(--hara-font-size-body-sm);
+  line-height: 1.6;
+  overscroll-behavior-inline: contain;
+}
+.wsd-change-hunk { min-inline-size: max-content; }
+.wsd-change-line {
+  display: grid;
+  grid-template-columns: minmax(4ch, auto) minmax(4ch, auto) 2ch 1fr;
+  align-items: baseline;
+  min-block-size: 1.6em;
+  white-space: pre;
+  color: var(--hara-text-primary);
+}
+.wsd-change-line-number { text-align: end; color: var(--hara-text-secondary); user-select: none; }
+.wsd-change-line-sign { text-align: center; user-select: none; }
+.wsd-change-line[data-line="+"] { background: var(--hara-success-soft); }
+.wsd-change-line[data-line="-"] { background: var(--hara-danger-soft); }
+.wsd-change-line[data-line="+"] .wsd-change-line-sign { color: var(--hara-success); }
+.wsd-change-line[data-line="-"] .wsd-change-line-sign { color: var(--hara-danger); }
+.wsd-change-line code { padding-inline-end: var(--hara-space-2); font: inherit; }
+.wsd-change-gap { padding-inline-start: var(--hara-space-2); }
+.wsd-checked-work-file {
+  max-inline-size: 100%;
+  color: var(--hara-text-link);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+.wsd-checked-work-file:disabled { cursor: wait; }
+.wsd-checked-work-masked { padding-inline: var(--hara-space-1); border: 1px dashed var(--hara-border-default); border-radius: var(--hara-radius-sm); }

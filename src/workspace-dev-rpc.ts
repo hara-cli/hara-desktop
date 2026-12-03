@@ -8,6 +8,7 @@ import { LIVE_TRACE_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY, REASONING_SUMMARY_CA
 import { parseMessageTimingInput, type MessageTimingInput } from "./message-timing.ts";
 import { CONVERSATION_DIAGNOSTICS_CAPABILITY } from "./runtime-stage-events.ts";
 import { loadAppearance } from "./violet-appearance.ts";
+import { CHAT_WORK_CAPABILITY } from "./workspace-chat-work.ts";
 import { FILE_LINKS_CAPABILITY, opaqueFileLinkId } from "./workspace-file-links.ts";
 import type { WorkspaceDevRpc } from "./workspace-dev-state";
 import { WorkspaceRpcWaitError, WorkspaceViewError } from "./workspace-dev-errors.ts";
@@ -63,7 +64,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
       this.pending.clear(); this.onDisconnect();
     });
   }
-  async initialize(token: string, fileLinkBindingId?: string): Promise<void> {
+  async initialize(token: string, fileLinkBindingId?: string, privateChat = false): Promise<void> {
     if (this.socket.readyState === WebSocket.CLOSED) throw new WorkspaceViewError("ws.rpc.localClosed");
     if (this.socket.readyState !== WebSocket.OPEN) await new Promise<void>((resolve, reject) => {
       const clean = () => { clearTimeout(timer);this.socket.removeEventListener("open", opened);this.socket.removeEventListener("error", failed);this.socket.removeEventListener("close", failed); };
@@ -73,6 +74,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
     });
     const publicLiveTrace = ENABLE_LIVE_TRACE && this.production;
     const fileLinks = this.production && opaqueFileLinkId(fileLinkBindingId);
+    const chatWork = this.production && privateChat;
     const result = await this.request<{
       capabilities: string[];
       syntheticOnly: boolean;
@@ -94,6 +96,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
         ...(ENABLE_LIVE_TRACE ? [LIVE_TRACE_CAPABILITY] : []),
         ...(publicLiveTrace ? [REASONING_SUMMARY_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY] : []),
         ...(fileLinks ? [FILE_LINKS_CAPABILITY] : []),
+        ...(chatWork ? [CHAT_WORK_CAPABILITY] : []),
       ],
     });
     const capabilities = Array.isArray(result.capabilities) && result.capabilities.length <= 128
@@ -108,7 +111,8 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
       && (capability !== CONVERSATION_DIAGNOSTICS_CAPABILITY || this.production)
       && (![REASONING_SUMMARY_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY].includes(capability)
         || (publicLiveTrace && capabilities.includes(LIVE_TRACE_CAPABILITY)))
-      && (capability !== FILE_LINKS_CAPABILITY || fileLinks)));
+      && (capability !== FILE_LINKS_CAPABILITY || fileLinks)
+      && (capability !== CHAT_WORK_CAPABILITY || chatWork)));
     this.platform = parseRuntimePlatform(result.runtimePlatform);
     if (this.capabilities.has("workspace.message-timing.v1")) {
       const began = performance.now();

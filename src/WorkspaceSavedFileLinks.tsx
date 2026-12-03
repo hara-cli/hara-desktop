@@ -18,6 +18,31 @@ function scheduleMetadata(run: () => Promise<void>) {
   queue = queue.then(run).catch(() => {}).finally(() => { queued--; });
 }
 
+export async function registerWorkspaceFileLink(referenceId: string): Promise<string | null> {
+  if (!opaqueFileLinkId(referenceId)) return null;
+  const native = await invoke<{ linkId?: unknown } | null>("workspace_file_link", {
+    request: { action: "register", id: referenceId },
+  }).catch(() => null);
+  return opaqueFileLinkId(native?.linkId) ? native.linkId : null;
+}
+
+export async function openWorkspaceFileLink(id: string, locale: string): Promise<FileLinkPreview | null> {
+  if (!opaqueFileLinkId(id)) return null;
+  return fileLinkPreview(await invoke("workspace_file_link", { request: { action: "open", id, locale } }).catch(() => null));
+}
+
+export function WorkspaceFileLinkPreview({ label, value, t, onClose }: {
+  label: string; value: FileLinkPreview; t: ReturnType<typeof makeT>; onClose(): void;
+}) {
+  return <ShellDialog label={label} onClose={onClose} dismissOnBackdrop>
+    <button type="button" className="hs-icon wsd-close" aria-label={t("ws.close")} onClick={onClose}><XMarkIcon className="hico" /></button>
+    <h2>{label}</h2>
+    <div className="wsd-file-link-preview" tabIndex={0}>
+      {value.text.split("\n").slice(0, 201).map((line, index) => <div key={index}><small aria-hidden="true">{value.firstLine + index}</small><code>{line}</code></div>)}
+    </div>
+  </ShellDialog>;
+}
+
 export function WorkspaceSavedFileLinks({ model, source, text, media, locale, t }: {
   model: WorkspaceDevModel; source: SavedFileLinkSource; text: string; media?: WorkspaceMediaAccess; locale: string; t: ReturnType<typeof makeT>;
 }) {
@@ -45,10 +70,8 @@ export function WorkspaceSavedFileLinks({ model, source, text, media, locale, t 
         const rows: Link[] = [];
         for (const candidate of candidates) {
           if (!current()) return;
-          const native = await invoke<{ linkId?: unknown } | null>("workspace_file_link", {
-            request: { action: "register", id: candidate.referenceId },
-          }).catch(() => null);
-          if (opaqueFileLinkId(native?.linkId)) rows.push({ ...candidate, id: native.linkId });
+          const id = await registerWorkspaceFileLink(candidate.referenceId);
+          if (id) rows.push({ ...candidate, id });
         }
         if (current()) setLinks({ scope, digest, rows });
       });
@@ -75,7 +98,7 @@ export function WorkspaceSavedFileLinks({ model, source, text, media, locale, t 
     pending.current = true;
     setFailed(false); setPreview(undefined);
     try {
-      const result = fileLinkPreview(await invoke("workspace_file_link", { request: { action: "open", id, locale } }).catch(() => null));
+      const result = await openWorkspaceFileLink(id, locale);
       if (!alive.current || model.fileLinkScope() !== scope || model.getSnapshot().workspace !== workspace) return;
       if (result) setPreview({ workspace, scope, value: result, label: link.label.split("/").pop() ?? "" });
       else setFailed(true);
@@ -90,12 +113,6 @@ export function WorkspaceSavedFileLinks({ model, source, text, media, locale, t 
     <Md rich text={markedText} media={media} locale={locale} fileLinks={rendered} onFileLink={id => void open(id)} mediaUnavailableLabel={t("ws.media.unavailable")}
       copyCodeLabel={t("copyCode")} copiedLabel={t("taskCopied")} copyFailedLabel={t("copyFailed")} />
     {failed ? <p role="status">{t("ws.media.unavailable")}</p> : null}
-    {visible ? <ShellDialog label={visible.label} onClose={() => setPreview(undefined)} dismissOnBackdrop>
-      <button type="button" className="hs-icon wsd-close" aria-label={t("ws.close")} onClick={() => setPreview(undefined)}><XMarkIcon className="hico" /></button>
-      <h2>{visible.label}</h2>
-      <div className="wsd-file-link-preview" tabIndex={0}>
-        {visible.value.text.split("\n").slice(0, 201).map((line, index) => <div key={index}><small aria-hidden="true">{visible.value.firstLine + index}</small><code>{line}</code></div>)}
-      </div>
-    </ShellDialog> : null}
+    {visible ? <WorkspaceFileLinkPreview label={visible.label} value={visible.value} t={t} onClose={() => setPreview(undefined)} /> : null}
   </div>;
 }

@@ -73,7 +73,7 @@ export class WorkspaceStartupModel {
       this.client = client;phase = "handshake";this.update({ phase });
       const binding = info.executionMode === "workspace" ? await this.dependencies.fileLinkBinding?.().catch(() => undefined) : undefined;
       if (epoch !== this.epoch) { client.close(); return; }
-      await client.initialize(info.token, binding);if (epoch !== this.epoch) { client.close();return; }
+      await client.initialize(info.token, binding, info.executionMode === "workspace");if (epoch !== this.epoch) { client.close();return; }
       const next = this.makeModel(client, info);
       client.setChangedListener((id, agentId) => { if (epoch === this.epoch) next.workspaceChanged(id, agentId); });
       next.setSettingsFactory(async () => {

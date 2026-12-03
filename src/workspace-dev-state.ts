@@ -18,6 +18,7 @@ import { LIVE_TRACE_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY, REASONING_SUMMARY_CA
   type WorkspaceLiveTrace } from "./workspace-live-trace.ts";
 import { loadAppearance } from "./violet-appearance.ts";
 import type { MessageTimingInput } from "./message-timing.ts";
+import { CHAT_WORK_CAPABILITY, chatWorkReferenceId, parseConversationWork, type ConversationWork } from "./workspace-chat-work.ts";
 import { FILE_LINKS_CAPABILITY, fileLinkSource, type SavedFileLinkSource } from "./workspace-file-links.ts";
 import { parseMessageTimingReport, type MessageTimingReport } from "./message-timing.ts";
 import { mcpReviewList, mcpReviewDetail, type McpReviewList, type McpReviewDetail } from "./workspace-mcp-review.ts";
@@ -218,6 +219,37 @@ export class WorkspaceDevModel {
       agentId: current.selectedAgentId, sessionId: current.conversation.sessionId, source,
     });
     return scope === this.fileLinkScope() ? result : null;
+  }
+  chatWorkScope(): string {
+    const workspace = this.view.workspace;
+    return workspace && !this.view.loading && !this.settingsOnly && !this.syntheticOnly && this.executionMode === "workspace"
+      && this.rpc.supportsCapability?.(CHAT_WORK_CAPABILITY)
+      ? JSON.stringify([this.epoch, this.key(), workspace.conversation.sessionId]) : "";
+  }
+  private chatWorkReply(scope: string, report: RuntimeStageReport, historyIndex: number, text: string): RuntimeStageReport | undefined {
+    if (!scope || scope !== this.chatWorkScope() || !Number.isSafeInteger(historyIndex) || historyIndex < report.historyStart || historyIndex >= 4000) return;
+    const history = this.view.workspace?.conversation.history;
+    const message = history?.[historyIndex];
+    if (!history || message?.role !== "assistant" || message.tools.length || !text.trim() || message.text !== text
+      || history.slice(report.historyStart + 1, historyIndex).some(item => item.role === "user")) return;
+    return this.runtimeStageReports().find(row => row.state === "completed" && sameRuntimeStageIdentity(row, report));
+  }
+  async readChatWork(scope: string, report: RuntimeStageReport, historyIndex: number, text: string): Promise<ConversationWork | null> {
+    if (!this.chatWorkReply(scope, report, historyIndex, text)) return null;
+    const linkScope = this.fileLinkScope();
+    const value = await this.rpc.request("workspace.chat-work.read", { workspaceId: report.workspaceId,
+      expectedGeneration: report.resourceGeneration, agentId: report.agentId, sessionId: report.sessionId,
+      runId: report.runId, attemptId: report.attemptId, historyIndex }).catch(() => null);
+    const current = this.chatWorkReply(scope, report, historyIndex, text);
+    return current && linkScope === this.fileLinkScope() ? parseConversationWork(value, current, Boolean(linkScope)) : null;
+  }
+  async chatWorkFileReference(scope: string, report: RuntimeStageReport, historyIndex: number, text: string,
+    work: ConversationWork, endSeq: number): Promise<string | null> {
+    const linkScope = this.fileLinkScope();
+    if (!linkScope || !this.chatWorkReply(scope, report, historyIndex, text) || work.attemptId !== report.attemptId
+      || !work.tools.some(tool => tool.endSeq === endSeq && tool.ref)) return null;
+    const value = await this.rpc.request("workspace.chat-work.reference", { attemptId: report.attemptId, kind: "tool", index: endSeq }).catch(() => null);
+    return linkScope === this.fileLinkScope() && this.chatWorkReply(scope, report, historyIndex, text) ? chatWorkReferenceId(value) : null;
   }
   supportsPausedCloseout(): boolean { return this.rpc.supportsCapability?.(PAUSED_CLOSEOUT_CAPABILITY) === true; }
   supportsProviderOutcome(): boolean { return this.rpc.supportsCapability?.("workspace.provider-outcome.v1") === true; }
