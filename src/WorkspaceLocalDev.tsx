@@ -43,6 +43,8 @@ import { WorkspacePausedCloseout } from "./WorkspacePausedCloseout";
 import { pausedActionAvailable, readPausedCloseout, type PausedAction } from "./workspace-paused-closeout";
 import { WorkspaceTaskRecovery } from "./WorkspaceTaskRecovery";
 import { WorkspaceReasoningSummary, WorkspaceTraceResult } from "./WorkspaceLiveTrace";
+import { WorkspaceSavedFileLinks } from "./WorkspaceSavedFileLinks";
+import { fileLinkSource, opaqueFileLinkId } from "./workspace-file-links";
 import { WorkspaceConversationLog } from "./WorkspaceConversationLog";
 import { runtimeStageIdentity, runtimeStagesBefore, type RuntimeStageReport } from "./runtime-stage-events";
 import { WorkspaceAsyncQuestions, WorkspaceUserQuestion } from "./WorkspaceUserQuestion";
@@ -197,9 +199,10 @@ function SettledApprovalCard({ state, name, agentId, t, locale, onOpenAgent }: {
     <p>{t(copy, { name: label })}</p>
   </section>;
 }
-export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en", showAuthor = false, previousMessageAt: initialMessageAt, preserveLatestReply = true, detailed = false, stages = [], historyOffset = 0, onViewLog, conversation, hiddenFailureAttemptId, contextCompactions, compactions = contextCompactions ?? [] }: {
+export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en", showAuthor = false, previousMessageAt: initialMessageAt, preserveLatestReply = true, detailed = false, stages = [], historyOffset = 0, onViewLog, conversation, hiddenFailureAttemptId, contextCompactions, compactions = contextCompactions ?? [], fileLinksModel }: {
   locale?: string; showAuthor?: boolean; preserveLatestReply?: boolean; previousMessageAt?: string; media?: WorkspaceMediaAccess; onOpenAgent?: (id: string) => void; conversation?: WaitConversation; contextCompactions?: readonly ContextCompactionView[]; compactions?: readonly ContextCompactionView[];
   hiddenFailureAttemptId?: string;
+  fileLinksModel?: WorkspaceDevModel;
   history: WorkspaceDevMessage[]; agent?: WorkspaceDevAgent; t: Translate; detailed?: boolean; stages?: RuntimeStageReport[];
   historyOffset?: number; onViewLog?: (report: RuntimeStageReport) => void;
 }) {
@@ -266,10 +269,13 @@ export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en
     if (message.createdAt && Number.isFinite(Date.parse(message.createdAt))) previousMessageAt = message.createdAt;
     const text = message.role === "user" ? userVisibleText(message.content) : message.text;
     const report = assistantReports.get(index);
+    const linkSource = fileLinksModel && message.role === "assistant" && !message.tools.length
+      ? fileLinkSource(message.fileLinkSource, index + historyOffset) : undefined;
     return <Fragment key={`${message.role}-${index}`}>
       {separator ? <div className="hd-time-separator"><time dateTime={message.createdAt}>{messageTimeLabel(message.createdAt!, locale)}</time></div> : null}
       <WorkspaceMessage text={text} user={message.role === "user"} continuation={continuation} showAuthor={showAuthor} agent={agent} locale={locale} t={t} collapseLong={!preserveLatestReply || index !== latestReply} onViewLog={report && onViewLog ? () => onViewLog(report) : undefined}>
-        {message.role === "user" ? text : <Md rich text={text} media={media} locale={locale} mediaUnavailableLabel={t("ws.media.unavailable")} revealMediaLabel={t("ws.media.reveal")}
+        {message.role === "user" ? text : fileLinksModel && linkSource ? <WorkspaceSavedFileLinks model={fileLinksModel} source={linkSource} text={text} media={media} locale={locale} t={t} />
+          : <Md rich text={text} media={media} locale={locale} mediaUnavailableLabel={t("ws.media.unavailable")} revealMediaLabel={t("ws.media.reveal")}
           copyCodeLabel={t("copyCode")} copiedLabel={t("taskCopied")} copyFailedLabel={t("copyFailed")} />}
       </WorkspaceMessage>
     </Fragment>;
@@ -937,7 +943,8 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
               <strong>{t("ws.permissions.risks")}</strong><ul>{workspace.conversation.nativeRisks.map(event => <li key={event.id}>{t(event.kind === "external-publish" ? "ws.permissions.publish" : "ws.permissions.delete")} · {t("ws.permissions.observed")}</li>)}</ul>
             </aside> : null}
             <Transcript key={workspace.conversation.sessionId} media={model} locale={locale} onOpenAgent={id => { if (agents.some(row => row.agentId === id && row.state === "active")) void openAgent(id); }} history={workspace.conversation.history.slice(view.localHistoryStart)} agent={agent} t={t} detailed={theme.settings?.executionDetails === "detailed" && theme.settings?.collapseDetails === false}
-              conversation={workspace.conversation} hiddenFailureAttemptId={pausedCard?.attemptId ?? (compactWaitFailure || canShowLegacyRecovery ? waitReport?.attemptId : nativeOriginAttempt ?? undefined)} compactions={workspace.conversation.contextCompactions} stages={stageReports} historyOffset={view.localHistoryStart} onViewLog={openLog} />
+              conversation={workspace.conversation} hiddenFailureAttemptId={pausedCard?.attemptId ?? (compactWaitFailure || canShowLegacyRecovery ? waitReport?.attemptId : nativeOriginAttempt ?? undefined)} compactions={workspace.conversation.contextCompactions} stages={stageReports} historyOffset={view.localHistoryStart} onViewLog={openLog}
+              fileLinksModel={!disconnected && !view.loading && model.fileLinkScope() ? model : undefined} />
             <WorkspaceOptimisticMessage model={model} t={t} />
             {!disconnected && !liveTraceSupported ? <AssistantDraft model={model} t={t} follow={followPreview} locale={locale} /> : null}
             {pendingSchedule?.scope === scope && pendingSchedule.agentId === agent?.agentId ? <section className="vg-chat-schedule-card" aria-label={t("ws.scheduleDraft.title")}>
@@ -1082,7 +1089,13 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
 }
 export default function WorkspaceLocalDev({ mode = "workspace" }: { mode?: "workspace" | "lab" }) {
   const { locale, t } = useWorkspaceLocale();
-  const startup = useMemo(() => new WorkspaceStartupModel(() => invoke<WorkspaceDevConnection>(mode === "lab" ? "workspace_dev_connection" : "workspace_connection", mode === "lab" ? {} : { clientLocale: currentClientLocale().tag })), [mode]);
+  const startup = useMemo(() => new WorkspaceStartupModel(
+    () => invoke<WorkspaceDevConnection>(mode === "lab" ? "workspace_dev_connection" : "workspace_connection", mode === "lab" ? {} : { clientLocale: currentClientLocale().tag }),
+    mode === "workspace" ? { fileLinkBinding: async () => {
+      const binding = await invoke<{ bindingId?: unknown } | null>("workspace_file_link", { request: { action: "bind" } });
+      return opaqueFileLinkId(binding?.bindingId) ? binding.bindingId : undefined;
+    } } : {},
+  ), [mode]);
   const view = useSyncExternalStore(startup.subscribe, startup.getSnapshot, startup.getSnapshot);
   useEffect(() => { void startup.start();return () => startup.stop(); }, [startup]);
   const recovery = view.phase === "failed";

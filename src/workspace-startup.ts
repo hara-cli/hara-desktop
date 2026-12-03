@@ -29,6 +29,7 @@ export function workspaceStartupDiagnostic(error: unknown, phase: WorkspaceStart
 type Client = Pick<WorkspaceDevConnectionClient, "initialize" | "close" | "setChangedListener" | "request" | "supportsCapability">;
 interface StartupDependencies {
   client?(info: WorkspaceDevConnection, disconnected: () => void): Client;
+  fileLinkBinding?(): Promise<string | undefined>;
   model?(client: Client, info: WorkspaceDevConnection, settingsOnly?: boolean): WorkspaceDevModel;
 }
 /** One explicit attachment attempt at a time. Never resumes tasks or launches a retry timer. */
@@ -70,7 +71,9 @@ export class WorkspaceStartupModel {
       });
       if (epoch !== this.epoch) { client.close();return; }
       this.client = client;phase = "handshake";this.update({ phase });
-      await client.initialize(info.token);if (epoch !== this.epoch) { client.close();return; }
+      const binding = info.executionMode === "workspace" ? await this.dependencies.fileLinkBinding?.().catch(() => undefined) : undefined;
+      if (epoch !== this.epoch) { client.close(); return; }
+      await client.initialize(info.token, binding);if (epoch !== this.epoch) { client.close();return; }
       const next = this.makeModel(client, info);
       client.setChangedListener((id, agentId) => { if (epoch === this.epoch) next.workspaceChanged(id, agentId); });
       next.setSettingsFactory(async () => {

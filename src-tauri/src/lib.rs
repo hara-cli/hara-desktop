@@ -14,6 +14,8 @@ mod command_line_probe;
 mod system_visual_preferences;
 mod workspace_media;
 #[cfg(target_os = "macos")]
+mod workspace_file_link_fs;
+#[cfg(target_os = "macos")]
 mod workspace_file_links;
 mod update_channel;
 mod dev_updater;
@@ -1827,10 +1829,7 @@ fn connect_or_start_workspace(client_locale: Option<String>, _native_file_links:
 #[tauri::command]
 async fn workspace_connection(app: tauri::AppHandle, client_locale: Option<String>) -> Result<WorkspaceDevConnection, String> {
     #[cfg(target_os = "macos")]
-    let native_file_links = workspace_file_links::ROLLOUT_ENABLED && !cfg!(debug_assertions)
-        && app.config().identifier == "com.nanhara.hara"
-        && workspace_entry_selection(&app.config().identifier, std::env::var("HARA_DESKTOP_LEGACY_ENTRY").ok().as_deref()) == Ok("workspace")
-        && !LOCAL_CANDIDATE_ISOLATION.load(Ordering::SeqCst);
+    let native_file_links = workspace_file_links::allowed(app.config().identifier.as_str());
     #[cfg(not(target_os = "macos"))]
     let native_file_links = { let _ = app; false };
     let result = tauri::async_runtime::spawn_blocking(move || connect_or_start_workspace(client_locale, native_file_links)).await.map_err(|_| "Workspace startup worker unavailable".to_string())?;
@@ -4254,6 +4253,8 @@ pub fn run() {
             workspace_dev_connection,
             workspace_entry_mode,
             workspace_connection,
+            #[cfg(target_os = "macos")]
+            workspace_file_links::workspace_file_link,
             workspace_media::workspace_media_reveal,
             workspace_media::workspace_media_download, workspace_media::workspace_file_open,
             workspace_media::workspace_export_conversation,

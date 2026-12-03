@@ -1,12 +1,15 @@
-//! Private bootstrap for file links. Nothing in this module is part of the renderer DTO or IPC.
+//! Private credential bootstrap and one-time native file-link transport.
 use std::fs;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::{fs::MetadataExt, process::CommandExt};
 use std::path::Path;
 use std::process::{Child, Command};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+
+use super::workspace_file_link_fs as file;
 use std::time::{Duration, Instant};
+use tauri::Manager;
 
 const PROTOCOL: &str = "workspace.file-links.native.v1";
 const STATUS_PATH: &str = "/workspace-file-links/native-v1/status";
@@ -16,7 +19,18 @@ const OFFER_TIMEOUT: Duration = Duration::from_secs(20);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(2);
 
 // Enable only once the reviewed Core ticket transport and Desk consumer are paired.
-pub(crate) const ROLLOUT_ENABLED: bool = false;
+pub(crate) const ROLLOUT_ENABLED: bool = cfg!(feature = "workspace-file-links-p2");
+
+pub(crate) fn allowed(identifier: &str) -> bool {
+    ROLLOUT_ENABLED
+        && !cfg!(debug_assertions)
+        && identifier == "com.nanhara.hara"
+        && super::workspace_entry_selection(
+            identifier,
+            std::env::var("HARA_DESKTOP_LEGACY_ENTRY").ok().as_deref(),
+        ) == Ok("workspace")
+        && !super::LOCAL_CANDIDATE_ISOLATION.load(std::sync::atomic::Ordering::SeqCst)
+}
 
 struct LaunchPipe {
     read: OwnedFd,
@@ -304,22 +318,32 @@ impl Binding {
 }
 
 // Bindings are private to this process and get retired only by their matching child.
-static ACTIVE: Mutex<Option<Binding>> = Mutex::new(None);
+static ACTIVE: Mutex<Option<Arc<Binding>>> = Mutex::new(None);
 
 pub(crate) fn remember(binding: Binding) -> Option<Identity> {
     let mut current = ACTIVE.lock().ok()?;
     let identity = binding.identity.clone();
-    *current = Some(binding);
+    *current = Some(Arc::new(binding));
     Some(identity)
 }
 
 pub(crate) fn forget(identity: &Identity) {
-    if let Ok(mut current) = ACTIVE.lock() {
+    let retired = ACTIVE.lock().ok().and_then(|mut current| {
         if current
             .as_ref()
             .is_some_and(|binding| &binding.identity == identity)
         {
-            *current = None;
+            current.take()
+        } else {
+            None
+        }
+    });
+    if let (Some(retired), Ok(mut view)) = (retired, MAIN_VIEW.lock()) {
+        if view
+            .as_ref()
+            .is_some_and(|binding| Arc::ptr_eq(&binding.native, &retired))
+        {
+            *view = None;
         }
     }
 }
@@ -553,3 +577,487 @@ mod tests {
         assert!(ACTIVE.lock().unwrap().is_none());
     }
 }
+
+const UNAVAILABLE: &str = "Workspace file link unavailable";
+const MAX_NATIVE_BODY: usize = 8 * 1024;
+const MAX_LINKS: usize = 96;
+const WORK_BUDGET: Duration = Duration::from_secs(2);
+const LINK_LIFETIME: Duration = Duration::from_secs(5 * 60);
+const DIALOG_SPACING: Duration = Duration::from_secs(2);
+
+impl Binding {
+    async fn post<T: serde::de::DeserializeOwned>(
+        &self,
+        action: &'static str,
+        body: serde_json::Value,
+    ) -> Option<T> {
+        use reqwest::header::{HeaderValue, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .http1_only()
+            .timeout(STATUS_TIMEOUT)
+            .build()
+            .ok()?;
+        let payload = serde_json::to_vec(&body).ok()?;
+        if payload.len() > MAX_NATIVE_BODY {
+            return None;
+        }
+        let mut credential =
+            HeaderValue::from_str(&format!("HaraFileLink {}", self.credential)).ok()?;
+        credential.set_sensitive(true);
+        let mut response = client
+            .post(format!(
+                "http://127.0.0.1:{}/workspace-file-links/native-v1/{action}",
+                self.identity.port
+            ))
+            .header(AUTHORIZATION, credential)
+            .header("X-Hara-File-Link-Instance", &self.identity.instance_id)
+            .header(CONTENT_TYPE, "application/json")
+            .body(payload)
+            .send()
+            .await
+            .ok()?;
+        let mut cache = response.headers().get_all(CACHE_CONTROL).iter();
+        if response.status() != reqwest::StatusCode::OK
+            || cache.next().and_then(|value| value.to_str().ok()) != Some("no-store")
+            || cache.next().is_some()
+            || response
+                .content_length()
+                .is_some_and(|length| length > MAX_NATIVE_BODY as u64)
+        {
+            return None;
+        }
+        let mut data = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if data.len() + chunk.len() > MAX_NATIVE_BODY {
+                return None;
+            }
+            data.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&data).ok()
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BindReply {
+    binding_id: String,
+}
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Prepared {
+    root: String,
+    root_label: String,
+    components: Vec<String>,
+    line: usize,
+    volume_id: String,
+    root_device: String,
+    root_inode: String,
+}
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Registered {
+    link_id: String,
+}
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Issued {
+    ticket_id: String,
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Opened {
+    root: String,
+    components: Vec<String>,
+    line: usize,
+    expected: file::Witness,
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Confirmed {}
+
+#[derive(Clone)]
+struct DisplayLink {
+    link_id: String,
+    root_label: String,
+    components: Vec<String>,
+    line: usize,
+}
+struct Link {
+    display: DisplayLink,
+    root: String,
+    observed: file::Witness,
+    expires: Instant,
+}
+struct ViewBinding {
+    native: Arc<Binding>,
+    id: String,
+    links: Mutex<Vec<Link>>,
+}
+static MAIN_VIEW: Mutex<Option<Arc<ViewBinding>>> = Mutex::new(None);
+static BINDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static BLOCKING_FILE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static DIALOG: Mutex<(bool, Option<Instant>)> = Mutex::new((false, None));
+
+struct Flag(&'static std::sync::atomic::AtomicBool);
+impl Flag {
+    fn take(flag: &'static std::sync::atomic::AtomicBool) -> Option<Self> {
+        use std::sync::atomic::Ordering::{AcqRel, Acquire};
+        flag.compare_exchange(false, true, AcqRel, Acquire)
+            .ok()
+            .map(|_| Self(flag))
+    }
+}
+impl Drop for Flag {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
+struct ConfirmationSlot;
+impl ConfirmationSlot {
+    fn enter() -> Option<Self> {
+        let mut state = DIALOG.lock().ok()?;
+        let now = Instant::now();
+        if state.0
+            || state
+                .1
+                .is_some_and(|previous| now.duration_since(previous) < DIALOG_SPACING)
+        {
+            return None;
+        }
+        *state = (true, Some(now));
+        Some(Self)
+    }
+}
+impl Drop for ConfirmationSlot {
+    fn drop(&mut self) {
+        if let Ok(mut state) = DIALOG.lock() {
+            state.0 = false;
+        }
+    }
+}
+
+fn current_native(native: &Arc<Binding>) -> bool {
+    super::process_is_alive(native.identity.pid)
+        && ACTIVE.lock().is_ok_and(|slot| {
+            slot.as_ref()
+                .is_some_and(|active| Arc::ptr_eq(active, native))
+        })
+}
+fn current_view(view: &Arc<ViewBinding>) -> bool {
+    current_native(&view.native)
+        && MAIN_VIEW.lock().is_ok_and(|slot| {
+            slot.as_ref()
+                .is_some_and(|active| Arc::ptr_eq(active, view))
+        })
+}
+async fn activate_view() -> Option<String> {
+    let _gate = Flag::take(&BINDING)?;
+    let native = ACTIVE.lock().ok()?.as_ref()?.clone();
+    // During a reconnect the old view must immediately stop being eligible for any new operation.
+    *MAIN_VIEW.lock().ok()? = None;
+    if !current_native(&native) || !native.confirms_status().await {
+        return None;
+    }
+    let reply: BindReply = native.post("bind", serde_json::json!({})).await?;
+    if !valid_instance(&reply.binding_id) || !current_native(&native) {
+        return None;
+    }
+    let id = reply.binding_id;
+    *MAIN_VIEW.lock().ok()? = Some(Arc::new(ViewBinding {
+        native,
+        id: id.clone(),
+        links: Mutex::new(Vec::new()),
+    }));
+    Some(id)
+}
+
+async fn disk<T: Send + 'static>(
+    op: impl FnOnce(Instant) -> Option<T> + Send + 'static,
+) -> Option<T> {
+    let guard = Flag::take(&BLOCKING_FILE)?;
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    let deadline = Instant::now() + WORK_BUDGET;
+    // A timed-out syscall cannot leave a queue of further blocked filesystem jobs behind it.
+    std::thread::Builder::new()
+        .name("hara-file-link-fs".into())
+        .spawn(move || {
+            let _guard = guard;
+            let _ = send.send(objc2::rc::autoreleasepool(|_| op(deadline)));
+        })
+        .ok()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        receive
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .ok()
+            .flatten()
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+impl ViewBinding {
+    async fn discard(&self, id: &str) {
+        let _: Option<Confirmed> = self
+            .native
+            .post(
+                "discard",
+                serde_json::json!({ "bindingId": self.id, "id": id }),
+            )
+            .await;
+    }
+    async fn register(view: &Arc<Self>, reference: String) -> Option<DisplayLink> {
+        if !current_view(view) || !valid_instance(&reference) {
+            return None;
+        }
+        let planned: Prepared = view
+            .native
+            .post(
+                "prepare",
+                serde_json::json!({ "bindingId": view.id, "id": reference }),
+            )
+            .await?;
+        let root_label = planned.root_label;
+        if root_label.is_empty() || root_label.len() > 320 || root_label.chars().any(|c| c.is_control()
+            || matches!(c, '/' | '\\' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}'))
+            || !(1..=1_000_000).contains(&planned.line) { view.discard(&reference).await; return None; }
+        let root = planned.root;
+        let components = planned.components;
+        let checked_root = root.clone();
+        let checked_components = components.clone();
+        let checked =
+            disk(move |deadline| file::inspect(&checked_root, &checked_components, deadline)).await;
+        let Some(observed) = checked.filter(|value| {
+            value.matches_root(
+                &planned.volume_id,
+                &planned.root_device,
+                &planned.root_inode,
+            ) && current_view(view)
+        }) else {
+            view.discard(&reference).await;
+            return None;
+        };
+        let reply: Registered = view
+            .native
+            .post(
+                "register",
+                serde_json::json!({
+                    "bindingId": view.id, "id": reference, "observed": &observed
+                }),
+            )
+            .await?;
+        if !valid_instance(&reply.link_id) || !current_view(view) {
+            return None;
+        }
+        let display = DisplayLink {
+            link_id: reply.link_id,
+            root_label,
+            components,
+            line: planned.line,
+        };
+        let mut links = view.links.lock().ok()?;
+        let now = Instant::now();
+        links.retain(|link| link.expires > now);
+        if links.len() >= MAX_LINKS {
+            links.remove(0);
+        }
+        links.push(Link {
+            display: display.clone(),
+            root,
+            observed,
+            expires: now + LINK_LIFETIME,
+        });
+        Some(display)
+    }
+    fn take_link(&self, id: &str) -> Option<Link> {
+        let mut links = self.links.lock().ok()?;
+        let index = links
+            .iter()
+            .position(|link| link.display.link_id == id && Instant::now() < link.expires)?;
+        Some(links.swap_remove(index))
+    }
+    async fn open_confirmed(view: &Arc<Self>, link: Link) -> Option<file::Preview> {
+        if !current_view(view) || Instant::now() >= link.expires {
+            return None;
+        }
+        let ticket: Issued = view
+            .native
+            .post(
+                "issue",
+                serde_json::json!({
+                    "bindingId": view.id, "id": link.display.link_id
+                }),
+            )
+            .await?;
+        if !valid_instance(&ticket.ticket_id) {
+            return None;
+        }
+        let id = ticket.ticket_id;
+        let result = async {
+            if !current_view(view) {
+                return None;
+            }
+            let opened: Opened = view
+                .native
+                .post(
+                    "open",
+                    serde_json::json!({ "bindingId": view.id, "id": id }),
+                )
+                .await?;
+            if opened.line != link.display.line
+                || opened.components != link.display.components
+                || opened.root != link.root
+                || opened.expected != link.observed
+                || !current_view(view)
+            {
+                return None;
+            }
+            let (observed, preview) = disk(move |deadline| {
+                file::read(
+                    &opened.root,
+                    &opened.components,
+                    &opened.expected,
+                    opened.line,
+                    deadline,
+                )
+            })
+            .await?;
+            if !current_view(view) {
+                return None;
+            }
+            let _: Confirmed = view
+                .native
+                .post(
+                    "confirm",
+                    serde_json::json!({
+                        "bindingId": view.id, "id": id, "observed": observed
+                    }),
+                )
+                .await?;
+            current_view(view).then_some(preview)
+        }
+        .await;
+        if result.is_none() {
+            view.discard(&id).await;
+        }
+        result
+    }
+}
+
+async fn confirm_in_window(
+    window: &tauri::WebviewWindow,
+    link: &DisplayLink,
+    locale: &str,
+) -> Option<bool> {
+    use objc2_app_kit::{NSAlert, NSAlertSecondButtonReturn};
+    use objc2_foundation::NSString;
+    let (title, cancel, open) = match locale {
+        "zh-Hant" => ("在 Hara 中開啟這個檔案？", "取消", "開啟"),
+        "zh-Hans" => ("在 Hara 中打开此文件？", "取消", "打开"),
+        _ => ("Open this file in Hara?", "Cancel", "Open"),
+    };
+    let body = format!(
+        "{}\n{}:{}",
+        link.root_label,
+        link.components.join("/"),
+        link.line
+    );
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    let current = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let answer = objc2::MainThreadMarker::new().is_some_and(|main| {
+                if !current.is_focused().unwrap_or(false) {
+                    return false;
+                }
+                let alert = NSAlert::new(main);
+                alert.setMessageText(&NSString::from_str(title));
+                alert.setInformativeText(&NSString::from_str(&body));
+                let cancel = alert.addButtonWithTitle(&NSString::from_str(cancel));
+                cancel.setKeyEquivalent(&NSString::from_str("\r"));
+                let open = alert.addButtonWithTitle(&NSString::from_str(open));
+                open.setKeyEquivalent(&NSString::from_str(""));
+                alert.runModal() == NSAlertSecondButtonReturn
+            });
+            let _ = send.send(answer);
+        })
+        .ok()?;
+    tauri::async_runtime::spawn_blocking(move || receive.recv().ok())
+        .await
+        .ok()
+        .flatten()
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) enum Request {
+    Bind,
+    Register { id: String },
+    Open { id: String, locale: Option<String> },
+}
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub(crate) enum Reply {
+    Binding {
+        #[serde(rename = "bindingId")]
+        binding_id: String,
+    },
+    Link {
+        #[serde(rename = "linkId")]
+        link_id: String,
+    },
+    Preview(file::Preview),
+}
+
+#[tauri::command]
+pub(crate) async fn workspace_file_link(
+    window: tauri::WebviewWindow,
+    request: Request,
+) -> Result<Option<Reply>, String> {
+    if window.label() != "main" || !allowed(&window.config().identifier) {
+        return Ok(None);
+    }
+    if let Request::Bind = request {
+        return Ok(activate_view()
+            .await
+            .map(|binding_id| Reply::Binding { binding_id }));
+    }
+    let view = MAIN_VIEW
+        .lock()
+        .map_err(|_| UNAVAILABLE.to_string())?
+        .clone()
+        .ok_or(UNAVAILABLE)?;
+    if !current_view(&view) {
+        return Ok(None);
+    }
+    Ok(match request {
+        Request::Bind => None,
+        Request::Register { id } => {
+            ViewBinding::register(&view, id)
+                .await
+                .map(|link| Reply::Link {
+                    link_id: link.link_id,
+                })
+        }
+        Request::Open { id, locale } => {
+            let _slot = ConfirmationSlot::enter().ok_or(UNAVAILABLE)?;
+            let link = view.take_link(&id).ok_or(UNAVAILABLE)?;
+            if confirm_in_window(&window, &link.display, locale.as_deref().unwrap_or("en")).await
+                != Some(true)
+            {
+                view.discard(&id).await;
+                return Ok(None);
+            }
+            ViewBinding::open_confirmed(&view, link)
+                .await
+                .map(Reply::Preview)
+        }
+    })
+}
+
+#[cfg(test)]
+#[path = "workspace_file_links_pair_tests.rs"]
+mod paired_tests;

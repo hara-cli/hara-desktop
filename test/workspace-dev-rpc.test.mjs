@@ -72,6 +72,53 @@ test("formal P1 startup forwards the current local preference and requires both 
     found.delete("hara.violet-appearance.v1");
   }
 });
+test("file links require a valid native pairing ID as well as formal Core negotiation", async () => {
+  const capability = "workspace.file-links.v1";
+  const id = "d86409c3-bb67-4a54-bd6d-f6c3480bb7c4";
+  for (const [formal, nativeId, offered] of [[true, id, true], [true, id, false], [true, "bad", true], [false, id, true]]) {
+    const connection = formal ? { ...info(), syntheticOnly: false, executionMode: "workspace" } : info();
+    const client = new WorkspaceDevConnectionClient(connection, () => {});
+    const socket = Socket.instances.at(-1);
+    const ready = client.initialize(connection.token, nativeId);
+    socket.open(); await tick();
+    assert.equal(socket.sent[0].params.fileLinkBindingId, formal && nativeId === id ? id : undefined);
+    assert.equal(socket.sent[0].params.clientCapabilities.includes(capability), formal && nativeId === id);
+    socket.reply(socket.sent[0].id, {
+      capabilities: [formal ? "workspace.v1" : "workspace.local-dev.v2", ...(offered ? [capability] : [])],
+      executionMode: formal ? "workspace" : "synthetic", syntheticOnly: !formal,
+    });
+    await ready;
+    assert.equal(client.supportsCapability(capability), formal && offered && nativeId === id);
+    client.close();
+  }
+});
+test("formal startup negotiates reasoning summaries independently of native file links", async () => {
+  const steps = "workspace.live-trace.v1";
+  const summary = "workspace.live-trace.reasoning-summary.v1";
+  const links = "workspace.file-links.v1";
+  const bindingId = "d86409c3-bb67-4a54-bd6d-f6c3480bb7c4";
+  const connection = { ...info(), syntheticOnly: false, executionMode: "workspace" };
+  for (const id of [undefined, bindingId]) {
+    const client = new WorkspaceDevConnectionClient(connection, () => {});
+    const socket = Socket.instances.at(-1);
+    const ready = client.initialize(connection.token, id);
+    socket.open();
+    await tick();
+    const request = socket.sent[0];
+    assert.equal(request.params.fileLinkBindingId, id);
+    assert.equal(request.params.liveTraceReasoningSummary, true);
+    assert.ok(request.params.clientCapabilities.includes(summary));
+    assert.equal(request.params.clientCapabilities.includes(links), Boolean(id));
+    socket.reply(request.id, {
+      capabilities: ["workspace.v1", steps, summary, links],
+      executionMode: "workspace", syntheticOnly: false,
+    });
+    await ready;
+    assert.equal(client.supportsCapability(summary), true);
+    assert.equal(client.supportsCapability(links), Boolean(id));
+    client.close();
+  }
+});
 test("invalid native transport metadata never opens a socket or falls back", () => {
   for (const invalid of [{ ...info(), port: 0 }, { ...info(), port: 65536 }, { ...info(), token: "bad" }, { ...info(), syntheticOnly: false }]) {
     assert.throws(() => new WorkspaceDevConnectionClient(invalid, () => {}));
