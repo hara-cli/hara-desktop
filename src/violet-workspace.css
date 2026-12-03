@@ -65,7 +65,6 @@
 .vg-group-members>div>span:last-child{display:grid;gap:2px}.vg-group-members strong{font-size:12px}.vg-group-members small{color:var(--hara-text-secondary);font-size:11px}
 .vg-product-nav button{position:relative;display:flex;align-items:center;gap:12px;min-height:36px;padding:8px 12px;border:0;border-radius:8px;background:transparent;color:var(--muted);font:inherit;text-align:left;cursor:pointer}
 .vg-product-nav button[aria-current="page"]{background:var(--row-selected);color:var(--ink);font-weight:600}
-.vg-product-nav button[aria-current="page"]::before{content:"";position:absolute;inset:8px auto 8px 0;width:3px;background:var(--brand);border-radius:2px}
 .vg-product-nav button:hover{background:var(--row-hover)}
 .vg-product-nav .hs-badge{margin-left:auto}
 .vg-inspector{grid-column:3;grid-row:1;min-height:0;overflow:auto;border-left:1px solid var(--line);padding:20px 16px;background:var(--hara-bg-sidebar)}
@@ -130,7 +129,6 @@
 .wss-overlay .wss-nav>h1{font-size:18px;margin:2px 12px 24px;flex:none}.wss-overlay .wss-nav>nav{overflow:auto;min-height:0;flex:1;padding-bottom:12px}
 .wss-overlay .wss-nav nav>button{min-height:36px;border-radius:8px;margin:2px 0;padding:8px 12px;color:var(--hara-text-secondary)}
 .wss-overlay .wss-nav nav>button[aria-current="page"]{position:relative;background:var(--hara-bg-selected);color:var(--hara-text-primary)}
-.wss-overlay .wss-nav nav>button[aria-current="page"]::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:3px;border-radius:3px;background:var(--hara-brand-primary)}
 .wss-overlay .wss-nav-group{padding:16px 12px 8px}.wss-overlay .wss-nav-group strong{font-size:11px;color:var(--hara-text-tertiary);font-weight:600}
 .wss-overlay .wss-nav-group small{font-size:10px}.wss-overlay .wss-nav footer{margin-top:12px;border-top:1px solid var(--hara-border-default);padding-top:16px;flex:none}
 .wss-overlay .wss-nav .wss-close{position:absolute;z-index:1;top:20px;right:14px;display:grid;place-items:center;width:32px;height:32px;min-height:32px;padding:5px;border:1px solid var(--hara-border-default);border-radius:8px;background:transparent;color:var(--hara-text-secondary);cursor:pointer}

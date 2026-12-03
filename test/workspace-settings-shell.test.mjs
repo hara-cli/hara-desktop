@@ -73,3 +73,11 @@ test("unsaved edits require confirmation before scope/page/return; passwords nev
   assert.equal(source.includes("inert={Boolean(decision)}"), true);
   assert.equal(form.includes('[apiKey, setKey] = useState("")'), true); assert.equal(form.includes('autoComplete="new-password"'), true);
 });
+
+test("settings navigation uses the selected surface and weight without a leading bar", () => {
+  const overlay = readFileSync(new URL("../src/violet-workspace.css", import.meta.url), "utf8");
+  const settings = readFileSync(new URL("../src/workspace-settings.css", import.meta.url), "utf8");
+  assert.match(overlay, /\.wss-overlay \.wss-nav nav>button\[aria-current="page"\]\{[^}]*background:var\(--hara-bg-selected\)/);
+  assert.match(settings, /\.wss-nav nav>button\[aria-current="page"\]\{[^}]*font-weight:650/);
+  assert.doesNotMatch(overlay, /(?:\.wss-nav|\.vg-product-nav)[^{}]*\[aria-current="page"\]\s*::?before\b/);
+});
