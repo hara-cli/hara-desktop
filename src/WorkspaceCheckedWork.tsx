@@ -3,7 +3,7 @@ import {
   ChevronRightIcon, CommandLineIcon, DocumentTextIcon, EllipsisHorizontalIcon, FolderOpenIcon,
   GlobeAltIcon, MagnifyingGlassIcon, NoSymbolIcon, XCircleIcon,
 } from "@heroicons/react/24/outline";
-import { CHAT_WORK_HIDDEN, type WorkToolDetail } from "./workspace-chat-work";
+import { CHAT_WORK_HIDDEN, type WorkCommandRun, type WorkToolDetail } from "./workspace-chat-work";
 import type { makeT } from "./i18n";
 import type { RuntimeStageReport } from "./runtime-stage-events";
 import { CHECKED_WORK_ACTIONS, checkedWork } from "./workspace-live-trace";
@@ -15,13 +15,13 @@ const ICONS = {
   command: CommandLineIcon, generic: EllipsisHorizontalIcon,
 };
 
-export function WorkspaceCheckedWork({ report, t, details, openFile, opening }: {
-  report: RuntimeStageReport; t: ReturnType<typeof makeT>; details?: readonly WorkToolDetail[];
+export function WorkspaceCheckedWork({ report, t, details, commands, openFile, opening }: {
+  report: RuntimeStageReport; t: ReturnType<typeof makeT>; details?: readonly WorkToolDetail[]; commands?: readonly WorkCommandRun[];
   openFile?(endSeq: number, label: string): void; opening?: boolean;
 }) {
   const [open, setOpen] = useState(false), [all, setAll] = useState(false);
   const id = useId();
-  const { rows, counts, failures } = checkedWork(report, details);
+  const { rows, counts, failures } = checkedWork(report, details, commands);
   if (!rows.length) return null;
   const summary = CHECKED_WORK_ACTIONS.filter(action => counts[action] > 0)
     .map(action => t(`ws.checkedWork.${action}.${counts[action] === 1 ? "one" : "many"}`, { n: counts[action] }))

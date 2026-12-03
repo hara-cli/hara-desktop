@@ -8,7 +8,7 @@ import { LIVE_TRACE_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY, REASONING_SUMMARY_CA
 import { parseMessageTimingInput, type MessageTimingInput } from "./message-timing.ts";
 import { CONVERSATION_DIAGNOSTICS_CAPABILITY } from "./runtime-stage-events.ts";
 import { loadAppearance } from "./violet-appearance.ts";
-import { CHAT_WORK_CAPABILITY } from "./workspace-chat-work.ts";
+import { CHAT_WORK_CAPABILITY, CHAT_WORK_COMMANDS_CAPABILITY } from "./workspace-chat-work.ts";
 import { FILE_LINKS_CAPABILITY, opaqueFileLinkId } from "./workspace-file-links.ts";
 import type { WorkspaceDevRpc } from "./workspace-dev-state";
 import { WorkspaceRpcWaitError, WorkspaceViewError } from "./workspace-dev-errors.ts";
@@ -96,7 +96,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
         ...(ENABLE_LIVE_TRACE ? [LIVE_TRACE_CAPABILITY] : []),
         ...(publicLiveTrace ? [REASONING_SUMMARY_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY] : []),
         ...(fileLinks ? [FILE_LINKS_CAPABILITY] : []),
-        ...(chatWork ? [CHAT_WORK_CAPABILITY] : []),
+        ...(chatWork ? [CHAT_WORK_CAPABILITY, CHAT_WORK_COMMANDS_CAPABILITY] : []),
       ],
     });
     const capabilities = Array.isArray(result.capabilities) && result.capabilities.length <= 128
@@ -112,7 +112,8 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
       && (![REASONING_SUMMARY_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY].includes(capability)
         || (publicLiveTrace && capabilities.includes(LIVE_TRACE_CAPABILITY)))
       && (capability !== FILE_LINKS_CAPABILITY || fileLinks)
-      && (capability !== CHAT_WORK_CAPABILITY || chatWork)));
+      && (capability !== CHAT_WORK_CAPABILITY || chatWork)
+      && (capability !== CHAT_WORK_COMMANDS_CAPABILITY || (chatWork && capabilities.includes(CHAT_WORK_CAPABILITY)))));
     this.platform = parseRuntimePlatform(result.runtimePlatform);
     if (this.capabilities.has("workspace.message-timing.v1")) {
       const began = performance.now();

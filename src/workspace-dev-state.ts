@@ -18,7 +18,7 @@ import { LIVE_TRACE_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY, REASONING_SUMMARY_CA
   type WorkspaceLiveTrace } from "./workspace-live-trace.ts";
 import { loadAppearance } from "./violet-appearance.ts";
 import type { MessageTimingInput } from "./message-timing.ts";
-import { CHAT_WORK_CAPABILITY, chatWorkReferenceId, parseConversationWork, type ConversationWork } from "./workspace-chat-work.ts";
+import { CHAT_WORK_CAPABILITY, CHAT_WORK_COMMANDS_CAPABILITY, chatWorkReferenceId, parseConversationWork, type ConversationWork } from "./workspace-chat-work.ts";
 import { FILE_LINKS_CAPABILITY, fileLinkSource, type SavedFileLinkSource } from "./workspace-file-links.ts";
 import { parseMessageTimingReport, type MessageTimingReport } from "./message-timing.ts";
 import { mcpReviewList, mcpReviewDetail, type McpReviewList, type McpReviewDetail } from "./workspace-mcp-review.ts";
@@ -244,11 +244,13 @@ export class WorkspaceDevModel {
   async readChatWork(scope: string, report: RuntimeStageReport, historyIndex: number, text: string): Promise<ConversationWork | null> {
     if (!this.chatWorkReply(scope, report, historyIndex, text)) return null;
     const linkScope = this.fileLinkScope();
+    const commands = this.rpc.supportsCapability?.(CHAT_WORK_COMMANDS_CAPABILITY) === true;
     const value = await this.rpc.request("workspace.chat-work.read", { workspaceId: report.workspaceId,
       expectedGeneration: report.resourceGeneration, agentId: report.agentId, sessionId: report.sessionId,
       runId: report.runId, attemptId: report.attemptId, historyIndex }).catch(() => null);
     const current = this.chatWorkReply(scope, report, historyIndex, text);
-    return current && linkScope === this.fileLinkScope() ? parseConversationWork(value, current, Boolean(linkScope)) : null;
+    return current && linkScope === this.fileLinkScope() && commands === (this.rpc.supportsCapability?.(CHAT_WORK_COMMANDS_CAPABILITY) === true)
+      ? parseConversationWork(value, current, Boolean(linkScope), commands) : null;
   }
   async chatWorkFileReference(scope: string, report: RuntimeStageReport, historyIndex: number, text: string,
     work: ConversationWork, endSeq: number): Promise<string | null> {

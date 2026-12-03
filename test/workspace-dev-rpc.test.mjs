@@ -330,3 +330,27 @@ test("only negotiated live trace notifications reach the scoped state", async ()
     assert.deepEqual(events, requested && trace ? [{ marker: "during" }, null] : [null]);
   }
 });
+
+test("command cards require the private production handshake and both acknowledged capabilities", async () => {
+  const work = "workspace.chat-work.v1", cards = "workspace.chat-work.commands.v1";
+  for (const [formal, privateChat, offered] of [
+    [true, true, [work, cards]], [true, true, [work]], [true, true, [cards]],
+    [true, false, [work, cards]], [false, true, [work, cards]],
+  ]) {
+    const connection = formal ? { ...info(), syntheticOnly: false, executionMode: "workspace" } : info();
+    const client = new WorkspaceDevConnectionClient(connection, () => {});
+    const socket = Socket.instances.at(-1);
+    const ready = client.initialize(connection.token, undefined, privateChat);
+    socket.open();
+    await tick();
+    for (const name of [work, cards]) assert.equal(socket.sent[0].params.clientCapabilities.includes(name), formal && privateChat);
+    socket.reply(socket.sent[0].id, {
+      capabilities: [formal ? "workspace.v1" : "workspace.local-dev.v2", ...offered],
+      executionMode: formal ? "workspace" : "synthetic", syntheticOnly: !formal,
+    });
+    await ready;
+    assert.equal(client.supportsCapability(work), formal && privateChat && offered.includes(work));
+    assert.equal(client.supportsCapability(cards), formal && privateChat && offered.includes(work) && offered.includes(cards));
+    client.close();
+  }
+});

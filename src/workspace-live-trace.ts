@@ -1,4 +1,4 @@
-import type { WorkToolDetail } from "./workspace-chat-work.ts";
+import type { WorkCommandRun, WorkToolDetail } from "./workspace-chat-work.ts";
 import { isSafeRuntimeTargetLabel, parseRuntimeStageReport, runtimeStageActivities, type RuntimeStageReport } from "./runtime-stage-events.ts";
 
 export const LIVE_TRACE_CAPABILITY = "workspace.live-trace.v1";
@@ -156,14 +156,15 @@ interface CheckedWorkRow {
 }
 
 /** Conversation evidence uses only settled tool metadata, with no diagnostic fields. */
-export function checkedWork(report: RuntimeStageReport, toolDetails: readonly WorkToolDetail[] = []) {
+export function checkedWork(report: RuntimeStageReport, toolDetails: readonly WorkToolDetail[] = [], commands: readonly WorkCommandRun[] = []) {
   const rows: CheckedWorkRow[] = [];
   const counts = { read: 0, search: 0, list: 0, command: 0, generic: 0 };
   let failures = 0;
   if (report.state !== "completed") return { rows, counts, failures };
   const details = new Map(toolDetails.map(row => [row.endSeq, row]));
+  const commandEnds = new Set(commands.map(row => row.endSeq));
   for (const event of report.events) {
-    if (event.kind !== "tool_call" || event.phase !== "end" || !event.outcome) continue;
+    if (event.kind !== "tool_call" || event.phase !== "end" || !event.outcome || commandEnds.has(event.seq)) continue;
     const action = traceToolAction(event.toolName);
     if (action === "write" || action === "edit") continue;
     const target = action !== "generic" && isSafeRuntimeTargetLabel(event.targetLabel) ? event.targetLabel : undefined;

@@ -104,3 +104,91 @@ test("all file hunks are collapsed and omitted files have no hunk or copy afford
     assert.match(render(input().changeSet), /wsd-change-copy/);
   }
 });
+
+const bashEvent = (seq, call, phase, outcome = null) => ({ ...end(seq, "bash"), call, phase, outcome, source: "native_event" });
+const commandReport = { ...report, runtime: { id: "codex" }, events: [
+  ...report.events, bashEvent(11, 11, "start"), bashEvent(12, 12, "start"),
+  bashEvent(13, 12, "end", "error"), bashEvent(14, 11, "end", "completed"),
+  bashEvent(15, 15, "start"), bashEvent(16, 15, "end", "error"),
+  bashEvent(17, 17, "start"), bashEvent(18, 17, "end", "completed"),
+  bashEvent(19, 19, "start"), end(20, "bash"),
+] };
+const command = (startSeq, exit = 0, cmd = "npm test") => ({
+  startSeq, cmd, dir: ".", end: "exit", exit, show: true, copyable: true,
+});
+const commandInput = () => ({ ...input(), commands: [command(11), command(12, 124), command(17)] });
+
+test("admitted Codex cards suppress just their paired end events, even when parallel exits settle out of order", () => {
+  const wire = commandInput();
+  const value = parseConversationWork(wire, commandReport, true, true);
+  assert.deepEqual(value.commands.map(({ startSeq, endSeq, exit }) => [startSeq, endSeq, exit]), [[11, 14, 0], [12, 13, 124], [17, 18, 0]]);
+  assert.deepEqual(value.changeSet, wire.changeSet);
+  assert.deepEqual(value.tools, wire.tools);
+  const baseline = checkedWork(commandReport, value.tools);
+  const checked = checkedWork(commandReport, value.tools, value.commands);
+  assert.equal(baseline.counts.command, 5);
+  assert.equal(checked.counts.command, 2);
+  assert.equal(checked.failures, baseline.failures - 1);
+  assert.deepEqual(checked.rows.filter(row => row.action === "command").map(row => row.seq), [16, 20]);
+  assert.ok(checked.rows.some(row => row.seq === 2 && row.detail.ref));
+  assert.equal(parseConversationWork(wire, commandReport, true), null);
+  assert.deepEqual(parseConversationWork(input(), commandReport, true, true), input());
+});
+
+test("command parsing rejects surplus fields, wrong terminal evidence and unscoped or non-plain metadata", () => {
+  const one = command(11);
+  const malformed = [
+    [], [one, command(12, 124), command(15, 137), command(17)], [one, one], [command(17), one],
+    [{ ...one, tail: [] }], [{ ...one, omitted: 0 }], [{ ...one, endSeq: 14 }], [{ ...one, show: false }],
+    [{ ...one, end: "timeout" }], [{ ...one, exit: -1 }], [{ ...one, exit: 2147483648 }], [{ ...one, exit: 1.1 }],
+    [{ ...one, exit: 1 }], [command(12, 0)], [command(14)], [command(19)], [command(20)],
+    [{ ...one, dir: "../private" }], [{ ...one, dir: "/private" }], [{ ...one, dir: "C:\\private" }],
+    [{ ...one, dir: ".ssh" }], [{ ...one, dir: "secrets" }], [{ ...one, dir: undefined }],
+    [{ ...one, cmd: " " }], [{ ...one, cmd: "npm test\n" }], [{ ...one, cmd: "safe\u202E" }],
+    [{ ...one, cmd: CHAT_WORK_HIDDEN + " suffix" }], [{ ...one, cmd: CHAT_WORK_HIDDEN }], [{ ...one, cmd: "測".repeat(201) }],
+  ];
+  for (const commands of malformed) {
+    assert.equal(parseConversationWork({ ...input(), commands }, commandReport, true, true), null, JSON.stringify(commands));
+  }
+  for (const wrong of [
+    { ...commandReport, runtime: { id: "pi" } },
+    { ...commandReport, attemptId: grantId },
+    { ...commandReport, state: "running" },
+    { ...commandReport, events: commandReport.events.map(row => row.seq === 14 ? { ...row, source: "host" } : row) },
+    { ...commandReport, events: commandReport.events.map(row => row.seq === 14 ? { ...row, call: 10 } : row) },
+    { ...commandReport, events: commandReport.events.map(row => row.seq === 14 ? { ...row, outcome: "cancelled" } : row) },
+    { ...commandReport, events: [...commandReport.events, bashEvent(23, 11, "end", "completed")] },
+  ]) assert.equal(parseConversationWork({ ...input(), commands: [one] }, wrong, true, true), null);
+  for (const fields of [{ dir: "tools/Nested folder", cmd: "測".repeat(200) }, { cmd: CHAT_WORK_HIDDEN, copyable: false }]) {
+    const value = parseConversationWork({ ...input(), commands: [{ ...one, ...fields }] }, commandReport, true, true);
+    assert.equal(value.commands[0].cmd, fields.cmd);
+  }
+  const max = { ...commandReport, events: commandReport.events.map(row => row.seq === 14 ? { ...row, outcome: "error" } : row) };
+  assert.equal(parseConversationWork({ ...input(), commands: [{ ...one, exit: 2147483647 }] }, max, true, true).commands[0].exit, 2147483647);
+});
+
+test("commands use collapsed text-only cards, display nonzero exit codes and never offer copy for masked text", async () => {
+  const require = createRequire(import.meta.url);
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const bundle = await build({ stdin: { contents: 'export { WorkspaceCommandCard } from "./src/WorkspaceCommandCard.tsx";',
+    resolveDir: root, loader: "tsx" }, bundle: true, format: "cjs", platform: "node", jsx: "automatic",
+    external: ["react"], loader: { ".css": "empty" }, write: false });
+  const mod = { exports: {} };
+  new Function("require", "module", "exports", bundle.outputFiles[0].text)(require, mod, mod.exports);
+  const { createElement } = require("react"), { renderToStaticMarkup } = require("react-dom/server");
+  for (const locale of ["en", "zh-Hans", "zh-Hant"]) {
+    const t = makeT(locale);
+    const render = fields => renderToStaticMarkup(createElement(mod.exports.WorkspaceCommandCard, { command: { endSeq: 14, ...command(11), ...fields }, t }));
+    const done = render({ cmd: "echo '<img src=http://127.0.0.1:9/canary>'" });
+    assert.match(done, /aria-expanded="false"/);
+    assert.match(done, /&lt;img /);
+    assert.doesNotMatch(done, /<img|<iframe|<pre/);
+    assert.ok(done.includes(t("ws.commandCard.copy")));
+    const failed = render({ exit: 137, copyable: false });
+    assert.ok(failed.includes(t("ws.commandCard.failed", { code: 137 })));
+    assert.doesNotMatch(failed, /wsd-command-copy|<pre/);
+    const masked = render({ exit: 1, cmd: CHAT_WORK_HIDDEN, copyable: false });
+    assert.ok(masked.includes(t("ws.changeCard.hidden")));
+    assert.doesNotMatch(masked, /HIDDEN|wsd-command-copy|<pre/);
+  }
+});

@@ -1,0 +1,68 @@
+.wsd-command-card {
+  box-sizing: border-box;
+  max-inline-size: min(100%, var(--hara-chat-rich-max-width));
+  min-inline-size: 0;
+  margin-block-start: var(--hara-space-2);
+  padding: var(--hara-space-1) var(--hara-space-2);
+  border: 1px solid var(--hara-border-subtle);
+  border-radius: var(--hara-radius-sm);
+  background: var(--hara-bg-surface);
+  color: var(--hara-text-primary);
+  font-size: var(--hara-font-size-body-sm);
+}
+
+.wsd-command-row {
+  display: flex;
+  align-items: center;
+  gap: var(--hara-space-2);
+}
+.wsd-command-toggle,
+.wsd-command-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--hara-space-1);
+  min-block-size: 32px;
+  padding: var(--hara-space-1);
+  border: 0;
+  border-radius: var(--hara-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.wsd-command-toggle { flex: 1; min-inline-size: 0; }
+.wsd-command-toggle code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.wsd-command-card code { font-family: var(--hara-font-mono); }
+.wsd-command-card svg { flex: 0 0 16px; inline-size: 16px; block-size: 16px; }
+.wsd-command-toggle[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.wsd-command-card button:hover { background: var(--hara-bg-hover); }
+.wsd-command-card button:focus-visible { outline: 2px solid var(--hara-focus-ring); outline-offset: 2px; }
+
+.wsd-command-status {
+  display: flex;
+  align-items: center;
+  gap: var(--hara-space-1);
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.wsd-command-status[data-state="success"] { color: var(--hara-success); }
+.wsd-command-status[data-state="failure"] { color: var(--hara-danger); }
+.wsd-command-details {
+  border-block-start: 1px solid var(--hara-border-subtle);
+  padding: var(--hara-space-2) var(--hara-space-1) var(--hara-space-1);
+}
+.wsd-command-details pre {
+  margin: 0 0 var(--hara-space-1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wsd-command-details dl { display: flex; gap: var(--hara-space-2); margin: 0; }
+.wsd-command-details dt,
+.wsd-command-copy-notice { color: var(--hara-text-secondary); }
+.wsd-command-details dd { margin: 0; min-inline-size: 0; overflow-wrap: anywhere; }
+.wsd-command-copy-notice { padding-inline-start: var(--hara-space-1); }

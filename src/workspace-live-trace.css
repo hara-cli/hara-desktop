@@ -173,7 +173,7 @@
 .wsd-checked-work-more { min-block-size: 28px; padding-inline: var(--hara-space-1); }
 
 /* A reply with evidence keeps its message actions clear of the disclosure. */
-.hd-message-body:has(> :is(.wsd-checked-work, .wsd-change-card)) > .hd-message-actions {
+.hd-message-body:has(> :is(.wsd-checked-work, .wsd-change-card, .wsd-command-card)) > .hd-message-actions {
   position: relative;
   inset: auto;
   margin-block-start: var(--hara-space-1);
