@@ -7,7 +7,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { makeT } from "../src/i18n.ts";
 import { WorkspaceDevModel } from "../src/workspace-dev-state.ts";
-import { LIVE_TRACE_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY, REASONING_SUMMARY_CAPABILITY, latestReasoningSentence, matchesLiveTrace, parseWorkspaceLiveTrace, traceRows } from "../src/workspace-live-trace.ts";
+import { LIVE_TRACE_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY, REASONING_SUMMARY_CAPABILITY, checkedWork, latestReasoningSentence, matchesLiveTrace, parseWorkspaceLiveTrace, traceRows } from "../src/workspace-live-trace.ts";
 
 const id = number => `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
 const scope = { workspaceId: `ws_${id(1)}`, resourceGeneration: id(2), agentId: `ag_${id(3)}`, sessionId: id(4), runId: id(5) };
@@ -317,4 +317,35 @@ test("failed steps stay in one line and active labels omit private tool names an
     assert.ok(live.includes(t("ws.trace.action.generic")));
     assert.doesNotMatch(live, /private_tool|Name hidden|名字不显示|名稱隱藏|wsd-trace-duration/);
   }
+});
+
+test("checked work groups only adjacent settled actions with matching visible targets and outcomes", () => {
+  const end = (seq, tool, target, outcome = "completed") => ends(seq, starts(1, seq, tool, target), null, outcome);
+  const value = checkedWork(report([
+    starts(1, 1, "read_file", "unfinished.md"), end(2, "read_file", "a.md"), end(3, "workspace_verify", "a.md"),
+    end(4, "workspace_read", "b.md"), end(5, "read_file", "b.md", "error"), end(6, "read_file", "b.md", "cancelled"),
+    end(7, "apply_patch", "edit.md"), end(8, "workspace_write", "created.md"),
+    end(9, "workspace_search", "find.md"), end(10, "web_search", "find.md"), end(11, "web_search", "find.md"),
+    end(12, "ls", "folder"), end(13, "exec", "npm"), end(14, "private_tool_name", "hidden.md"),
+    end(15, "read_file", "a.md"), end(16, "read_file", ".env.local"), end(17, "read_file", "home/private.md"),
+  ], "completed"));
+  assert.deepEqual(value.counts, { read: 8, search: 3, list: 1, command: 1, generic: 1 });
+  assert.equal(value.failures, 1);
+  assert.deepEqual(value.rows.map(({ action, target, count, outcome, web }) => [action, target, count, outcome, web]), [
+    ["read", "a.md", 2, "completed", false], ["read", "b.md", 1, "completed", false],
+    ["read", "b.md", 1, "error", false], ["read", "b.md", 1, "cancelled", false],
+    ["search", "find.md", 1, "completed", false], ["search", "find.md", 2, "completed", true],
+    ["list", "folder", 1, "completed", false], ["command", "npm", 1, "completed", false],
+    ["generic", undefined, 1, "completed", false], ["read", "a.md", 1, "completed", false],
+    ["read", undefined, 2, "completed", false],
+  ]);
+  assert.doesNotMatch(JSON.stringify(value), /private_tool_name|hidden\.md|unfinished|\.env|home\/|durationMs|errorKind|attemptId/);
+});
+
+test("checked work needs a completed reply and never uses an open or write-only tool", () => {
+  const read = starts(1, 1);
+  const write = starts(2, 2, "write_file", "new.md");
+  assert.equal(checkedWork(report([read, ends(3, read)])).rows.length, 0);
+  assert.equal(checkedWork(report([read, ends(3, read)], "cancelled")).rows.length, 0);
+  assert.equal(checkedWork(report([read, write, ends(3, write)], "completed")).rows.length, 0);
 });

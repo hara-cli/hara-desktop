@@ -5,6 +5,7 @@ import { WorkspaceConnectionResume } from "./WorkspaceConnectionResume";
 import { agentAvatarAccent, agentConversationAccent } from "./agent-visual";
 import { WorkspaceAgentAppearance } from "./WorkspaceAgentAvatar";
 import { WorkspaceMessage } from "./WorkspaceMessage";
+import { WorkspaceCheckedWork } from "./WorkspaceCheckedWork";
 import { messageTimeSeparator, messageTimeLabel } from "./conversation-message-layout";
 
 import { useComposerAutoSize } from "./ComposerInputRow";
@@ -276,7 +277,8 @@ export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en
       ? fileLinkSource(message.fileLinkSource, index + historyOffset) : undefined;
     return <Fragment key={`${message.role}-${index}`}>
       {separator ? <div className="hd-time-separator"><time dateTime={message.createdAt}>{messageTimeLabel(message.createdAt!, locale)}</time></div> : null}
-      <WorkspaceMessage text={text} user={message.role === "user"} continuation={continuation} showAuthor={showAuthor} agent={agent} locale={locale} t={t} collapseLong={!preserveLatestReply || index !== latestReply} onViewLog={report && onViewLog ? () => onViewLog(report) : undefined}>
+      <WorkspaceMessage text={text} user={message.role === "user"} continuation={continuation} showAuthor={showAuthor} agent={agent} locale={locale} t={t} collapseLong={!preserveLatestReply || index !== latestReply} onViewLog={report && onViewLog ? () => onViewLog(report) : undefined}
+        evidence={report && !showAuthor ? <WorkspaceCheckedWork key={runtimeStageIdentity(report)} report={report} t={t} /> : undefined}>
         {message.role === "user" ? text : fileLinksModel && linkSource ? <WorkspaceSavedFileLinks model={fileLinksModel} source={linkSource} text={text} media={media} locale={locale} t={t} />
           : <Md rich text={text} media={media} locale={locale} mediaUnavailableLabel={t("ws.media.unavailable")} revealMediaLabel={t("ws.media.reveal")}
           copyCodeLabel={t("copyCode")} copiedLabel={t("taskCopied")} copyFailedLabel={t("copyFailed")} />}
@@ -1015,9 +1017,10 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
               disabled={Boolean(disconnected) || view.sending || view.runtimeChanging || view.pendingUnknown} /> : null}
             {questionSlots}
             {!disconnected && liveTraceSupported && theme.appearance.showLiveTrace !== false ? <WorkspaceReasoningSummary model={model} t={t} /> : null}
-            {!disconnected && liveTraceSupported ? <AssistantDraft model={model} t={t} follow={followPreview} locale={locale} /> : null}
             <WorkspaceWaiting key={`${scope}:${workspace.conversation.sessionId}`} model={model} t={t} name={agent?.identity.displayName ?? "Hara"} mascot={!agent || agent.kind === "main"} runtime={agent?.runtime.label ?? "Hara"} disabled={Boolean(disconnected) || view.runtimeChanging}
-              rateLimit={visibleRateLimit} locale={locale} onViewLog={openLog} showLiveTrace={theme.appearance.showLiveTrace !== false} onSettings={action => { if (action === "change-connection") openConnectionRecovery(); else openSettingsPage("runtimes"); }} /><div ref={end} />
+              rateLimit={visibleRateLimit} locale={locale} onViewLog={openLog} showLiveTrace={theme.appearance.showLiveTrace !== false} onSettings={action => { if (action === "change-connection") openConnectionRecovery(); else openSettingsPage("runtimes"); }} />
+            {!disconnected && liveTraceSupported ? <AssistantDraft model={model} t={t} follow={followPreview} locale={locale} /> : null}
+            <div ref={end} />
           </div>}
       </div>
       {workspace && inChannel ? <LocalChannelComposer showAutonomy={false} key={`${scope}:${channelView.channelId}`} view={channelView} model={channels} typedAnswer={channelTypedAnswer} clearTypedAnswer={() => setChannelReply(null)} colleagues={colleagues} t={t} disconnected={!!disconnected} hasConnection={hasConnection} configure={() => void connect()} /> : null}

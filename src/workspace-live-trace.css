@@ -10,6 +10,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 10px;
+  min-block-size: 32px;
   margin-block-start: var(--hara-space-4);
 }
 .wsd-trace-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -106,4 +107,74 @@
 .wsd-current-plan [aria-current="step"] .wsd-current-plan-state {
   color: var(--hara-text-primary);
   font-weight: 600;
+}
+
+.wsd-checked-work {
+  min-inline-size: 0;
+  color: var(--hara-text-secondary);
+  font-size: var(--hara-font-size-body-sm);
+  line-height: 1.5;
+}
+.wsd-checked-work-summary,
+.wsd-checked-work-more {
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: var(--hara-radius-sm);
+  cursor: pointer;
+}
+.wsd-checked-work-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--hara-space-1);
+  min-block-size: 32px;
+  max-inline-size: 100%;
+  padding: 0 var(--hara-space-1);
+  text-align: start;
+  white-space: nowrap;
+}
+.wsd-checked-work-summary-text {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wsd-checked-work-summary:hover,
+.wsd-checked-work-more:hover { background: var(--hara-bg-hover); }
+.wsd-checked-work-summary:focus-visible,
+.wsd-checked-work-more:focus-visible { outline: 2px solid var(--hara-focus-ring); outline-offset: 2px; }
+.wsd-checked-work svg { flex: 0 0 14px; inline-size: 14px; block-size: 14px; }
+.wsd-checked-work-summary[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.wsd-checked-work-details {
+  margin-inline-start: var(--hara-space-2);
+  padding-inline-start: var(--hara-space-2);
+  border-inline-start: 1px solid var(--hara-border-subtle);
+}
+.wsd-checked-work-details ol { list-style: none; margin: 0; padding: 0; }
+.wsd-checked-work-details li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hara-space-1);
+  min-block-size: 24px;
+  overflow-wrap: anywhere;
+}
+.wsd-checked-work-details code {
+  max-inline-size: 100%;
+  padding-inline: var(--hara-space-1);
+  border-radius: var(--hara-radius-sm);
+  color: var(--hara-text-primary);
+  background: var(--hara-bg-hover);
+  font-family: var(--hara-font-mono);
+}
+.wsd-checked-work-failed,
+.wsd-checked-work-stopped { display: inline-flex; align-items: center; gap: var(--hara-space-1); }
+.wsd-checked-work-failed > svg { color: var(--hara-danger); }
+.wsd-checked-work-more { min-block-size: 28px; padding-inline: var(--hara-space-1); }
+
+/* A reply with evidence keeps its message actions clear of the disclosure. */
+.hd-message-body:has(> .wsd-checked-work) > .hd-message-actions {
+  position: relative;
+  inset: auto;
+  margin-block-start: var(--hara-space-1);
 }

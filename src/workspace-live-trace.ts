@@ -1,4 +1,4 @@
-import { parseRuntimeStageReport, runtimeStageActivities, type RuntimeStageReport } from "./runtime-stage-events.ts";
+import { isSafeRuntimeTargetLabel, parseRuntimeStageReport, runtimeStageActivities, type RuntimeStageReport } from "./runtime-stage-events.ts";
 
 export const LIVE_TRACE_CAPABILITY = "workspace.live-trace.v1";
 export const REASONING_SUMMARY_CAPABILITY = "workspace.live-trace.reasoning-summary.v1";
@@ -102,10 +102,10 @@ export function parseWorkspaceLiveTrace(value: unknown, allowSummary = false, al
 }
 
 const TOOL_ACTIONS = {
-  read: ["read", "read_file", "workspace_read"],
+  read: ["read", "read_file", "workspace_read", "workspace_verify"],
   write: ["write", "write_file", "workspace_write"],
   edit: ["edit", "edit_file", "apply_patch"],
-  search: ["grep", "glob", "find", "web_search", "rg"],
+  search: ["grep", "glob", "find", "web_search", "workspace_search", "rg"],
   list: ["ls", "list_files"],
   command: ["bash", "shell", "exec", "powershell", "run_command"],
 } as const;
@@ -140,6 +140,39 @@ export function traceRows(report: RuntimeStageReport): { rows: TraceRow[]; steps
     } else rows.push({ kind: "tool", seq: event.seq, action, target: event.targetLabel, count: 1, outcome, error: event.errorKind });
   }
   return { rows, steps, failures };
+}
+
+export const CHECKED_WORK_ACTIONS = ["read", "search", "list", "command", "generic"] as const;
+type CheckedWorkAction = typeof CHECKED_WORK_ACTIONS[number];
+interface CheckedWorkRow {
+  seq: number;
+  action: CheckedWorkAction;
+  target?: string;
+  web: boolean;
+  count: number;
+  outcome: NonNullable<RuntimeStageReport["events"][number]["outcome"]>;
+}
+
+/** Conversation evidence uses only settled tool metadata, with no diagnostic fields. */
+export function checkedWork(report: RuntimeStageReport) {
+  const rows: CheckedWorkRow[] = [];
+  const counts = { read: 0, search: 0, list: 0, command: 0, generic: 0 };
+  let failures = 0;
+  if (report.state !== "completed") return { rows, counts, failures };
+  for (const event of report.events) {
+    if (event.kind !== "tool_call" || event.phase !== "end" || !event.outcome) continue;
+    const action = traceToolAction(event.toolName);
+    if (action === "write" || action === "edit") continue;
+    const target = action !== "generic" && isSafeRuntimeTargetLabel(event.targetLabel) ? event.targetLabel : undefined;
+    const web = event.toolName === "web_search";
+    const outcome = event.outcome;
+    const last = rows[rows.length - 1];
+    if (last?.action === action && last.target === target && last.web === web && last.outcome === outcome) last.count++;
+    else rows.push({ seq: event.seq, action, target, web, count: 1, outcome });
+    counts[action]++;
+    if (outcome === "error") failures++;
+  }
+  return { rows, counts, failures };
 }
 
 export function matchesLiveTrace(trace: WorkspaceLiveTrace, scope: {

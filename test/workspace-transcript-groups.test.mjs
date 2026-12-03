@@ -122,3 +122,26 @@ test("old internal user reminders stay hidden without altering original history 
  for(const locale of ["en","zh-Hans","zh-Hant"]){const html=renderToStaticMarkup(createElement(module.exports.Transcript,{history:rows,t:makeT(locale)}));assert.doesNotMatch(html,/PRIVATE-HOST-FEEDBACK/);assert.match(html,/visible current request/);assert.match(html,/Explain how/);}
  assert.equal(JSON.stringify(rows),before);
 });
+
+test("checked work appears collapsed above only the matching final private reply in all three locales", () => {
+  const chat = [{ role: "user", content: "first question" }, assistant([], "Earlier reply"),
+    { role: "user", content: "second question" }, assistant([], "Provisional reply"), assistant([], "Matched final reply")];
+  const stage = { state: "completed", historyStart: 4, workspaceId: "space", resourceGeneration: "generation", agentId: "agent",
+    sessionId: "session", runId: "run", attemptId: "attempt", events: [{ seq: 1, kind: "tool_call", phase: "end",
+      toolName: "read_file", targetLabel: "safe.md", outcome: "completed" }] };
+  for (const [locale, expected] of [["en", "Read 1 file"], ["zh-Hans", "读了 1 个文件"], ["zh-Hant", "讀了 1 個檔案"]]) {
+    const props = { locale, history: chat, historyOffset: 2, stages: [stage], t: makeT(locale) };
+    const render = extra => renderToStaticMarkup(createElement(module.exports.Transcript, { ...props, ...extra }));
+    const html = render();
+    assert.equal((html.match(/class="wsd-checked-work"/g) ?? []).length, 1);
+    const finalArticle = html.split("<article").at(-1);
+    assert.ok(finalArticle.includes(expected));
+    assert.ok(finalArticle.indexOf(expected) < finalArticle.indexOf('class="md-message-viewport'));
+    assert.match(html, /class="wsd-checked-work-summary" aria-expanded="false" aria-controls="[^"]+"/);
+    assert.doesNotMatch(html, /safe\.md|read_file/);
+    for (const overrides of [{ showAuthor: true }, { stages: [] }, { conversation: { state: "running", runId: "run" } },
+      { stages: [{ ...stage, historyStart: 9 }] }, { stages: [{ ...stage, events: [] }] }]) {
+      assert.doesNotMatch(render(overrides), /wsd-checked-work/);
+    }
+  }
+});

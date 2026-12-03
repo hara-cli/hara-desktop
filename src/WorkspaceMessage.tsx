@@ -7,8 +7,8 @@ import type { WorkspaceDevAgent } from "./workspace-dev-state";
 import type { makeT } from "./i18n";
 import "./workspace-rich-markdown.css";
 
-export function WorkspaceMessage({ text, user = false, continuation = false, showAuthor = false, agent, locale, children, t, onReply, onViewLog, collapseLong = false }: {
-  text: string; user?: boolean; continuation?: boolean; showAuthor?: boolean; agent?: WorkspaceDevAgent; locale: string; children: ReactNode;
+export function WorkspaceMessage({ text, user = false, continuation = false, showAuthor = false, agent, locale, children, evidence, t, onReply, onViewLog, collapseLong = false }: {
+  text: string; user?: boolean; continuation?: boolean; showAuthor?: boolean; agent?: WorkspaceDevAgent; locale: string; children: ReactNode; evidence?: ReactNode;
   t: ReturnType<typeof makeT>; onReply?: () => void; onViewLog?: () => void; collapseLong?: boolean;
 }) {
   const body = useRef<HTMLDivElement>(null), role = messageShortRole(agent?.identity);
@@ -30,6 +30,7 @@ export function WorkspaceMessage({ text, user = false, continuation = false, sho
     <div className={`hs-msg${user ? " me" : ""} wsd-message${user ? " is-user" : " is-agent"}${continuation ? " cont" : ""}`}>
       {showAuthor && !user ? <Avatar agent={agent} /> : null}
       <div className="hd-message-body">
+        {evidence}
         <div ref={viewport} id={id} className={"md-message-viewport" + (folded ? " md-message-folded" : "")} onFocusCapture={event => {
           if (folded && event.target instanceof HTMLElement
             && event.target.getBoundingClientRect().bottom > (viewport.current?.getBoundingClientRect().bottom ?? Infinity)) setExpanded(true);
