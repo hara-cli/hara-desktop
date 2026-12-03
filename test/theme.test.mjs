@@ -207,6 +207,7 @@ test("shared interface icons inherit semantic color and replace font-dependent c
 
 // S6: evaluate the declared alpha materials, not just their opaque fallback colors.
 const glassTokensSource = readFileSync(`${root}/src/violet-tokens.css`, "utf8").split("/* S6 materials.")[1];
+const sharedGlassSource = readFileSync(`${root}/src/hara-tokens.generated.css`, "utf8");
 const glassWorkspaceSource = readFileSync(`${root}/src/violet-workspace.css`, "utf8").split("/* S6 ·")[1];
 const glassDesktopSource = readFileSync(`${root}/src/desktop-redesign.css`, "utf8");
 const glassBlock = (source, marker) => {
@@ -225,6 +226,8 @@ const glassRatio = (foreground, background) => {
   const a = luminance(foreground), b = luminance(background); return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
 };
 for (const mode of ["light", "dark", "obsidian"]) test(`glass ${mode} text survives aurora peaks and arbitrary floating-layer backdrops`, t => {
+  const sharedTheme = { light: "daylight", dark: "violet-glass", obsidian: "obsidian" }[mode];
+  const floatingTokens = glassBlock(sharedGlassSource, `/* theme: ${sharedTheme} */`);
   const tokens = { ...glassBlock(glassTokensSource, ":root {") };
   if (mode === "light") Object.assign(tokens, glassBlock(glassTokensSource, ':root[data-theme="light"]'));
   if (mode === "obsidian") Object.assign(tokens, glassBlock(glassTokensSource, ':root[data-visual-theme="obsidian"]'));
@@ -240,9 +243,27 @@ for (const mode of ["light", "dark", "obsidian"]) test(`glass ${mode} text survi
     for (const [key, color, background] of [["sideFg", fg, side], ["sideMuted", muted, side], ["sideFaint", glassColor(tokens["--hara-text-tertiary-glass"]), side], ["readFg", fg, read], ["readMuted", muted, read], ["readFaint", faint, read]]) minima[key] = Math.min(minima[key], glassRatio(color, background));
     minima.assistantBoundary = Math.min(minima.assistantBoundary, glassRatio(glassColor(tokens["--hara-assistant-surface"]), read));
   }
-  for (const token of ["--hara-glass-a-bg", "--hara-glass-b-bg"]) for (const backdrop of ["#000000", "#ffffff", "#7c3aed", "#facc15"]) {
-    const composite = glassOver(glassColor(tokens[token]), glassColor(backdrop)); minima.floatFg = Math.min(minima.floatFg, glassRatio(fg, composite)); minima.floatMuted = Math.min(minima.floatMuted, glassRatio(muted, composite));
+  const sharedText = ["text-primary", "text-secondary"].map(token => {
+    const value = floatingTokens[`--hara-${token}`];
+    assert.ok(value, `${mode} missing shared ${token}`);
+    return [token, glassColor(value)];
+  });
+  const floatingFailures = [];
+  for (const level of ["a", "b", "c"]) {
+    const token = `--hara-glass-${level}-bg`;
+    assert.ok(floatingTokens[token], `${mode} missing shared ${token}`);
+    const material = glassColor(floatingTokens[token]);
+    for (const backdrop of ["#000000", "#ffffff"]) {
+      const composite = glassOver(material, glassColor(backdrop));
+      for (const [textToken, color] of sharedText) {
+        const ratio = glassRatio(color, composite);
+        if (ratio < 4.5) floatingFailures.push(`${token} over ${backdrop} with ${textToken}: ${ratio.toFixed(3)}`);
+      }
+      minima.floatFg = Math.min(minima.floatFg, glassRatio(fg, composite));
+      minima.floatMuted = Math.min(minima.floatMuted, glassRatio(muted, composite));
+    }
   }
+  assert.deepEqual(floatingFailures, [], `${mode} shared glass and text must reach 4.5:1`);
   for (const [key, value] of Object.entries(minima)) { if (key === "assistantBoundary") { if (mode !== "light") assert.ok(value >= 1.10, `${mode} assistant boundary ${value}`); } else assert.ok(value >= 4.5, `${mode} ${key}: ${value}`); }
   assert.ok(glassRatio(fg, glassColor(tokens["--hara-assistant-surface"])) >= 4.5);
   t.diagnostic(JSON.stringify(Object.fromEntries(Object.entries(minima).map(([key, value]) => [key, Number(value.toFixed(3))]))));

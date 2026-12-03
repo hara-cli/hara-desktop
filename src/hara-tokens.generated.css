@@ -1,5 +1,5 @@
 /*
- * Hara design tokens · version 2.4.0 · sourceSha 1c2b81ffbd14819c8b59b40ddfcfccc736db1d590d2964688781f35c654ba202
+ * Hara design tokens · version 2.5.0 · sourceSha 1d848955f71d9b1f9c9b971fea1f4c914855096968bec5e753d5704d8ce79fca
  * GENERATED from uiux/design-language/hara/DESIGN.md by build_tokens.mjs — do not edit by hand.
  */
 
@@ -194,12 +194,12 @@
   --hara-chart-4: #E78FB3;
   --hara-chart-5: #C9B6F2;
   --hara-chart-6: #E5D17A;
-  --hara-glass-a-bg: rgba(28, 28, 34, 0.82);
+  --hara-glass-a-bg: rgba(28, 28, 34, 0.89);
   --hara-glass-a-border: rgba(255, 255, 255, 0.08);
   --hara-glass-b-bg: rgba(36, 36, 44, 0.92);
   --hara-glass-b-border: rgba(167, 139, 250, 0.18);
   --hara-glass-b-shadow: 0 16px 48px rgba(0, 0, 0, 0.45), 0 0 16px rgba(124, 58, 237, 0.04);
-  --hara-glass-c-bg: rgba(50, 40, 74, 0.94);
+  --hara-glass-c-bg: rgba(50, 40, 74, 0.96);
   --hara-glass-c-border: rgba(167, 139, 250, 0.42);
   --hara-bg-grad: radial-gradient(100% 70% at 80% 8%, #1C1C22 0%, #16161A 45%, #0A0A0C 100%);
 }
@@ -250,7 +250,7 @@
   --hara-danger-soft: rgba(220, 38, 38, 0.08);
   --hara-info: #1D4ED8;
   --hara-info-soft: rgba(37, 99, 235, 0.10);
-  --hara-glass-a-bg: rgba(255, 255, 255, 0.72);
+  --hara-glass-a-bg: rgba(255, 255, 255, 0.84);
   --hara-glass-a-border: rgba(124, 58, 237, 0.12);
   --hara-glass-b-bg: rgba(255, 255, 255, 0.88);
   --hara-glass-b-border: rgba(124, 58, 237, 0.22);

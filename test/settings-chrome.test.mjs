@@ -94,7 +94,9 @@ test("nav attention dots come from one derived source and keep today's update be
 
 test("chrome colours come from DESIGN.md tokens that follow the theme (menu, danger, warning) and amber is kept for attention only", () => {
   const css = readFileSync(new URL("../src/workspace-settings.css", import.meta.url), "utf8");
-  assert.match(css, /^\/\*[\s\S]*?\*\/\n@import "\.\/hara-tokens\.generated\.css" layer\(hara-tokens\);/, "tokens are layered so existing --hara-* values keep precedence");
+  const theme = readFileSync(new URL("../src/violet-tokens.css", import.meta.url), "utf8");
+  assert.ok(/^@import "\.\/hara-tokens\.generated\.css";/.test(theme), "the shared theme loads unlayered tokens");
+  assert.ok(!css.includes("hara-tokens.generated.css"), "settings uses the shared tokens without importing them again");
   const rule = selector => css.slice(css.indexOf(selector)).split("}")[0];
   assert.match(rule(".wss-row-menu-list{"), /background:var\(--hara-menu\)/);
   assert.match(rule('[role="menuitem"].is-danger{'), /color:var\(--hara-danger\)/);
