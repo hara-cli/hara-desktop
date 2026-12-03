@@ -7,7 +7,7 @@ import "./MessageCopyButton.css";
 type CopyState = "idle" | "copied" | "failed";
 
 interface MessageCopyButtonProps {
-  text: string;
+  text: string | (() => string);
   copyLabel: string;
   copiedLabel: string;
   failedLabel: string;
@@ -38,7 +38,7 @@ export function MessageCopyButton({
 
   const label = state === "copied" ? copiedLabel : state === "failed" ? failedLabel : copyLabel;
   const copy = (): void => {
-    void copyTextToClipboard(text).then((ok) => {
+    void copyTextToClipboard(typeof text === "function" ? text() : text).then((ok) => {
       setState(ok ? "copied" : "failed");
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       timerRef.current = window.setTimeout(() => {

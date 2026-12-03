@@ -81,7 +81,7 @@ export function prepareWorkspaceMarkdown(root: HTMLElement, t: T) {
       pre.before(notice);
     }
     if (lines.length > 16) expandButton(group, t, lines.length, expanded => pre.classList.toggle("is-folded", !expanded));
-    if (!tooLong && language && source) visible.push({ element: pre, paint: () => {
+    if (!tooLong && language && language !== "hara-chart" && source) visible.push({ element: pre, paint: () => {
       void requestWorkspaceSyntax(source, language, syntaxScope.signal).then(lines => {
         if (!syntaxScope.signal.aborted && lines && root.contains(code)) {
           paintSyntax(code, source, lines);

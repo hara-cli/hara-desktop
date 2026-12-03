@@ -68,7 +68,7 @@ test("host discards malformed Worker geometry and unknown outcomes", () => {
 test("only complete top-level Mermaid tokens get fresh source-bound markers", () => {
   const first = workspaceDiagramMarkup(fenced(fixture));
   const [oldMarker] = first.sources.keys();
-  assert.deepEqual([...first.sources.values()], [fixture]);
+  assert.deepEqual([...first.sources.values()], [{ kind: "diagram", source: fixture }]);
   const raw = `<pre><code class="language-mermaid">flowchart TD\nA</code></pre>\n\n<div ${DIAGRAM_MARKER}="${oldMarker}"></div>\n\n`;
   const genuine = "graph TD\nVerified";
   const next = workspaceDiagramMarkup(raw + fenced(genuine));
@@ -76,7 +76,7 @@ test("only complete top-level Mermaid tokens get fresh source-bound markers", ()
   assert.notEqual(oldMarker, newMarker);
   assert.match(next.html, new RegExp(newMarker));
   assert.equal(next.sources.get(oldMarker), undefined);
-  assert.equal(next.sources.get(newMarker), genuine);
+  assert.equal(next.sources.get(newMarker)?.source, genuine);
   const quoted = fenced(genuine).trimEnd().split("\n").map(line => "> " + line).join("\n");
   assert.equal(workspaceDiagramMarkup(quoted).sources.size, 0);
   assert.equal(workspaceDiagramMarkup(fenced(genuine).slice(0, -5)).sources.size, 0);

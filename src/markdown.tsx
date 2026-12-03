@@ -14,7 +14,8 @@ import { prepareWorkspaceMarkdown, type WorkspaceCodeCopyTarget } from "./worksp
 import type { RenderedFileLink } from "./workspace-file-links";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { WorkspaceDiagramBlock } from "./WorkspaceDiagram";
-import { DIAGRAM_MARKER, workspaceDiagramMarkup } from "./workspace-diagram-markdown";
+import { WorkspaceChartBlock } from "./WorkspaceChart";
+import { DIAGRAM_MARKER, workspaceDiagramMarkup, type WorkspaceDrawingSource } from "./workspace-diagram-markdown";
 import { supportsWorkspaceDiagrams } from "./violet-appearance";
 
 marked.setOptions({ gfm: true, breaks: true });
@@ -65,7 +66,7 @@ export function Md({
   const [fileTargets, setFileTargets] = useState<{ node: HTMLElement; link: RenderedFileLink }[]>([]);
   const [codeTargets, setCodeTargets] = useState<WorkspaceCodeCopyTarget[]>([]);
   const [targets, setTargets] = useState<Array<{ node: HTMLElement; path: string; alt: string; kind: "image" | "video" | "file" }>>([]);
-  const [diagramTargets, setDiagramTargets] = useState<Array<{ node: HTMLElement; source: string; key: string }>>([]);
+  const [diagramTargets, setDiagramTargets] = useState<Array<{ node: HTMLElement; key: string } & WorkspaceDrawingSource>>([]);
   const t = useMemo(() => makeT(normalizeLocale(locale) ?? "en"), [locale]);
   const rendered = useMemo(() => {
     try {
@@ -137,7 +138,7 @@ export function Md({
     }
     setDiagramTargets([...sources].flatMap(([key, source]) => {
       const nodes = matched.get(key);
-      return nodes?.length === 1 ? [{ node: nodes[0], source, key }] : [];
+      return nodes?.length === 1 ? [{ node: nodes[0], ...source, key }] : [];
     }));
   }, [sources, mediaScope]);
   // React compares this object by identity. Keep it stable so parent metadata/menu renders do not
@@ -253,8 +254,11 @@ export function Md({
   // fallback to plain text when sanitize/parse produced nothing for non-empty input
   if ((!html && text.trim()) || (fileLinks?.length && typeof document === "undefined")) return <>{fallbackText}</>;
   return <><div key={mediaScope} ref={rootRef} className={rich ? "md md-rich" : "md"} onClick={openLink} onAuxClick={e => { if (e.button === 1) openLink(e); }} dangerouslySetInnerHTML={markup} />
-    {diagramTargets.filter(target => sources?.has(target.key) && target.node.isConnected && rootRef.current?.contains(target.node)).map(({ node, source, key }) =>
-      createPortal(<WorkspaceDiagramBlock source={source} t={t} copy={{ copiedLabel, copyFailedLabel }} />, node, key))}
+    {diagramTargets.filter(target => sources?.has(target.key) && target.node.isConnected && rootRef.current?.contains(target.node)).map(({ node, source, key, kind }) => {
+      const drawing = { source, t, copy: { copiedLabel, copyFailedLabel } };
+      return createPortal(kind === "chart" ? <WorkspaceChartBlock {...drawing} locale={locale} />
+        : <WorkspaceDiagramBlock {...drawing} />, node, key);
+    })}
     {onFileLink ? fileTargets.filter(target => target.node.isConnected && rootRef.current?.contains(target.node)).map(({ node, link }) =>
       createPortal(<button type="button" className="md-file-link" onClick={() => onFileLink(link.id)}>{link.label}</button>, node, link.id)) : null}
     {rich ? codeTargets.filter(target => target.node.isConnected && rootRef.current?.contains(target.node)).map((target, index) =>

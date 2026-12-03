@@ -3,9 +3,11 @@ import { DIAGRAMS_PER_REPLY } from "./workspace-diagram.ts";
 
 export const DIAGRAM_MARKER = "data-hara-diagram-token";
 
+export type WorkspaceDrawingSource = { kind: "diagram" | "chart"; source: string };
+
 function diagramFence(token: Tokens.Code): RegExpMatchArray | null {
-  if (token.lang?.trim().toLowerCase() !== "mermaid") return null;
-  return token.raw.match(/^ {0,3}(`{3,}|~{3,})[ \t]*mermaid[ \t]*\n/iu);
+  const fence = token.raw.match(/^ {0,3}(`{3,}|~{3,})[ \t]*(mermaid|hara-chart)[ \t]*\n/iu);
+  return fence && fence[2].toLowerCase() === token.lang?.trim().toLowerCase() ? fence : null;
 }
 
 function closedFence(raw: string, fence: string): boolean {
@@ -27,18 +29,21 @@ export function isCompleteWorkspaceDiagram(token: Token): boolean {
 export function workspaceDiagramMarkup(text: string, blocked: readonly string[] = [], lexed?: Token[]) {
   const options = { gfm: true, breaks: true };
   const tokens = lexed ?? marked.lexer(text, options);
-  const sources = new Map<string, string>();
+  const sources = new Map<string, WorkspaceDrawingSource>();
   const bindings = new Map<Tokens.Code, string>();
   let nonce: string | undefined;
+  let seen = 0;
   for (const token of tokens) {
     if (token.type !== "code") continue;
     const code = token as Tokens.Code;
-    if (!isCompleteWorkspaceDiagram(token)) continue;
-    if (sources.size === DIAGRAMS_PER_REPLY) break;
+    const fence = diagramFence(code);
+    if (!fence || !closedFence(code.raw, fence[1])) continue;
+    if (++seen > DIAGRAMS_PER_REPLY) break;
     if (blocked.some(marker => code.text.includes(marker))) continue;
     nonce ??= diagramNonce();
-    const key = `${nonce}-${sources.size}`;
-    sources.set(key, code.text);
+    const kind = fence[2].toLowerCase() === "hara-chart" ? "chart" : "diagram";
+    const key = `${nonce}-${kind}-${seen - 1}`;
+    sources.set(key, { kind, source: code.text });
     bindings.set(code, key);
   }
   const renderer = new Renderer();

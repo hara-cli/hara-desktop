@@ -22,11 +22,15 @@ function diagramTheme() {
   return [theme, visualTheme, contrast].join(":");
 }
 
+export function useDrawingTheme(): string {
+  return useSyncExternalStore(observeDiagramTheme, diagramTheme, () => "");
+}
+
 export function WorkspaceDiagramPending({ t }: { t: Translate }) {
   return <div className="wsd-diagram-pending" role="status">{t("ws.diagram.drawing")}</div>;
 }
 
-function DiagramFrame({ html, label, identity }: { html: string; label: string; identity: string }) {
+export function WorkspaceDrawingFrame({ html, label, identity }: { html: string; label: string; identity: string }) {
   return <iframe key={identity} sandbox="" referrerPolicy="no-referrer" tabIndex={-1} aria-hidden="true"
     title={label} srcDoc={html} className="wsd-diagram-frame" />;
 }
@@ -58,7 +62,7 @@ function DiagramZoom({ html, label, identity, graph, t, onClose, trigger }: {
     </div>
     <div className="wsd-diagram-zoom-scroll" tabIndex={0} aria-label={label}>
       <div style={{ width: `${zoom * 100}%`, aspectRatio: ratio }}>
-        <DiagramFrame html={html} label={label} identity={identity} />
+        <WorkspaceDrawingFrame html={html} label={label} identity={identity} />
       </div>
     </div>
   </dialog>;
@@ -67,12 +71,12 @@ function DiagramZoom({ html, label, identity, graph, t, onClose, trigger }: {
 function DiagramDrawing({ graph, t, enlarged, onClose, trigger }: {
   graph: WorkspaceDiagram; t: Translate; enlarged: boolean; onClose(): void; trigger: HTMLElement | null;
 }) {
-  const theme = useSyncExternalStore(observeDiagramTheme, diagramTheme, () => "");
+  const theme = useDrawingTheme();
   const html = useMemo(() => workspaceDiagramDocument(graph), [graph, theme]);
   const label = t("ws.diagram.title");
   return <>
     <div className="wsd-diagram-canvas" style={{ aspectRatio: Math.max(0.2, Math.min(3.4, graph.width / graph.height)) }}>
-      <DiagramFrame html={html} label={label} identity={theme} />
+      <WorkspaceDrawingFrame html={html} label={label} identity={theme} />
     </div>
     <div className="hd-visually-hidden" aria-label={t("ws.diagram.textVersion")} role="group">
       <p>{t("ws.diagram.textVersion")}</p>

@@ -90,6 +90,10 @@ export function workspaceDiagramDocument(graph: WorkspaceDiagram): string {
     svg.append(...words(node.label, cx, cy, ink, 12.5, node.shape === "decision" ? 21 : 27, node.shape === "decision" ? 2 : 3));
   }
   canvas.append(svg);
+  return workspaceDrawingDocument(canvas);
+}
+
+export function workspaceDrawingDocument(canvas: SVGElement): string {
   const mark = new XMLSerializer().serializeToString(canvas);
   return `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${DIAGRAM_FRAME_POLICY}"><style>${DIAGRAM_FRAME_CSS}</style></head><body>${mark}</body></html>`;
 }
