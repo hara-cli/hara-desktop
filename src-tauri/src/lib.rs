@@ -13,6 +13,8 @@ mod brand_asset_tests;
 mod command_line_probe;
 mod system_visual_preferences;
 mod workspace_media;
+#[cfg(target_os = "macos")]
+mod workspace_file_links;
 mod update_channel;
 mod dev_updater;
 // Tauri's mock app links Windows Common Controls v6 imports, but the
@@ -1386,7 +1388,7 @@ fn formal_workspace_root_at(data: PathBuf) -> Result<PathBuf, String> {
     let root = data.join("workspaces-v1"); create_private_workspace_directory(&root)?; Ok(root)
 }
 
-fn workspace_connection_at(root: &Path) -> Result<WorkspaceDevConnection, String> {
+fn workspace_discovery_at(root: &Path) -> Result<(WorkspaceDevConnection, u32), String> {
     for path in [root.to_path_buf(), root.join(".hara"), root.join("home"), root.join("home/.hara"), root.join("home/.hara/workspace-runtime")] {
         checked_workspace_dev_directory(&path)?;
     }
@@ -1402,12 +1404,18 @@ fn workspace_connection_at(root: &Path) -> Result<WorkspaceDevConnection, String
     let instance = value["instanceId"].as_str().filter(|s| s.len() == 36).ok_or("Invalid Workspace instance")?;
     if value.as_object().map(|o| o.len()) != Some(7) || value["schemaVersion"] != 2 || value["capability"] != "workspace.v1"
         || value["executionMode"] != "workspace" { return Err("Unsupported Workspace protocol; no legacy fallback".into()); }
-    Ok(WorkspaceDevConnection { port, token: token.into(), instance_id: instance.into(), root: root.to_string_lossy().into_owned(), synthetic_only: false, execution_mode: "workspace".into() })
+    Ok((WorkspaceDevConnection { port, token: token.into(), instance_id: instance.into(), root: root.to_string_lossy().into_owned(), synthetic_only: false, execution_mode: "workspace".into() }, discovery.pid))
+}
+
+fn workspace_connection_at(root: &Path) -> Result<WorkspaceDevConnection, String> {
+    workspace_discovery_at(root).map(|(connection, _)| connection)
 }
 
 struct OwnedWorkspaceStartup {
     root: PathBuf,
     child: std::process::Child,
+    #[cfg(target_os = "macos")]
+    file_links_offer: Option<workspace_file_links::PendingOffer>,
     #[cfg(windows)]
     launched_at: std::time::Instant,
 }
@@ -1558,6 +1566,26 @@ fn append_workspace_startup_log(message: &str) {
     if let Ok(data) = hara_data_dir() { append_workspace_startup_log_at(&data, message); }
 }
 
+#[cfg(target_os = "macos")]
+fn confirm_native_file_links(owned: &mut OwnedWorkspaceStartup, value: &WorkspaceDevConnection) -> Option<workspace_file_links::Identity> {
+    use workspace_file_links::Identity;
+    let offer = owned.file_links_offer.take()?;
+    let pid = owned.child.id();
+    let expected = Identity::checked(&owned.root, pid, &value.instance_id, value.port)?;
+    let binding = offer.matched(expected.clone())?;
+    if !tauri::async_runtime::block_on(binding.confirms_status()) {
+        return None;
+    }
+    let (current, current_pid) = workspace_discovery_at(&owned.root).ok()?;
+    if current_pid != pid || current.token != value.token
+        || Identity::checked(&owned.root, pid, &current.instance_id, current.port)? != expected
+        || owned.child.try_wait().ok()?.is_some()
+    {
+        return None;
+    }
+    workspace_file_links::remember(binding)
+}
+
 fn observe_owned_workspace_start(pending: &mut Option<OwnedWorkspaceStartup>, wait: std::time::Duration) -> Result<WorkspaceDevConnection, String> {
     let deadline = std::time::Instant::now() + wait;
     loop {
@@ -1568,24 +1596,27 @@ fn observe_owned_workspace_start(pending: &mut Option<OwnedWorkspaceStartup>, wa
             if let Some(data) = owned.root.parent() { append_workspace_startup_log_at(data, &format!("engine exited before connecting: {status}")); }
             *pending = None; return Err("Workspace Core startup failed; original data preserved".into());
         }
-        if let Ok(value) = workspace_connection_at(&owned.root) {
-            if let Ok((_, record)) = read_private_discovery_at(&owned.root.join("home/.hara/workspace-runtime/serve-v2.json")) {
-                if record.pid == owned.child.id() {
-                    let mut owned = pending.take().unwrap();
+        if let Ok((value, pid)) = workspace_discovery_at(&owned.root) {
+            if pid == owned.child.id() {
+                let mut owned = pending.take().unwrap();
+                #[cfg(target_os = "macos")]
+                let native_binding = confirm_native_file_links(&mut owned, &value);
+                #[cfg(windows)]
+                owned.record_lifecycle(WorkspaceCoreLifecycle::DiscoveryMatched);
+                std::thread::spawn(move || {
+                    // Keep the Child handle until exit. retire only this instance's binding.
+                    let status = owned.child.wait();
+                    #[cfg(target_os = "macos")]
+                    if let Some(identity) = native_binding { workspace_file_links::forget(&identity); }
                     #[cfg(windows)]
-                    owned.record_lifecycle(WorkspaceCoreLifecycle::DiscoveryMatched);
-                    std::thread::spawn(move || {
-                        let status = owned.child.wait();
-                        #[cfg(windows)]
-                        owned.record_lifecycle(match status {
-                            Ok(status) => WorkspaceCoreLifecycle::ExitAfterDiscovery(status),
-                            Err(_) => WorkspaceCoreLifecycle::WaitFailed,
-                        });
-                        #[cfg(not(windows))]
-                        let _ = status;
+                    owned.record_lifecycle(match status {
+                        Ok(status) => WorkspaceCoreLifecycle::ExitAfterDiscovery(status),
+                        Err(_) => WorkspaceCoreLifecycle::WaitFailed,
                     });
-                    return Ok(value);
-                }
+                    #[cfg(not(windows))]
+                    let _ = status;
+                });
+                return Ok(value);
             }
         }
         if std::time::Instant::now() >= deadline { return Err("Workspace startup is not yet confirmed; attachment may be retried without restarting or resending tasks".into()); }
@@ -1695,10 +1726,10 @@ mod windows_workspace_root_tests {
     fn real_sidecar_workspace_startup() {
         let home = user_home().unwrap();
         assert!(home.join("hara-smoke-home.marker").is_file(), "refusing to start an engine outside the isolated smoke Home");
-        let mut result = connect_or_start_workspace(Some("en".into()));
+        let mut result = connect_or_start_workspace(Some("en".into()), false);
         for _ in 0..8 {
             match &result {
-                Err(error) if error.starts_with("Workspace startup is not yet confirmed") => result = connect_or_start_workspace(Some("en".into())),
+                Err(error) if error.starts_with("Workspace startup is not yet confirmed") => result = connect_or_start_workspace(Some("en".into()), false),
                 _ => break,
             }
         }
@@ -1722,7 +1753,7 @@ fn validated_workspace_locale(value: Option<&str>) -> Result<&str, String> {
     } else { Err("Invalid interface language".into()) }
 }
 
-fn connect_or_start_workspace(client_locale: Option<String>) -> Result<WorkspaceDevConnection, String> {
+fn connect_or_start_workspace(client_locale: Option<String>, _native_file_links: bool) -> Result<WorkspaceDevConnection, String> {
     let locale = validated_workspace_locale(client_locale.as_deref())?;
     let mut startup = WORKSPACE_START_LOCK.lock().map_err(|_| "Workspace startup lock unavailable")?;
     startup.allow_start()?;
@@ -1770,9 +1801,15 @@ fn connect_or_start_workspace(client_locale: Option<String>) -> Result<Workspace
         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(stderr);
     #[cfg(unix)] { use std::os::unix::process::CommandExt; command.process_group(0); }
     #[cfg(windows)] { use std::os::windows::process::CommandExt; command.creation_flags(0x08000000); }
+    #[cfg(target_os = "macos")]
+    let pipe = _native_file_links.then(|| workspace_file_links::LaunchPipe::attach(&mut command)).flatten();
+    #[cfg(target_os = "macos")]
+    if pipe.is_some() { command.args(["--file-links-native-fd", "3"]); }
     let child = command.spawn().map_err(|_| "Cannot start Workspace Core")?;
     let owned = OwnedWorkspaceStartup {
         root, child,
+        #[cfg(target_os = "macos")]
+        file_links_offer: pipe.map(|pipe| pipe.into_reader(std::time::Instant::now() + std::time::Duration::from_secs(20))),
         #[cfg(windows)]
         launched_at: std::time::Instant::now(),
     };
@@ -1783,8 +1820,15 @@ fn connect_or_start_workspace(client_locale: Option<String>) -> Result<Workspace
 }
 
 #[tauri::command]
-async fn workspace_connection(client_locale: Option<String>) -> Result<WorkspaceDevConnection, String> {
-    let result = tauri::async_runtime::spawn_blocking(move || connect_or_start_workspace(client_locale)).await.map_err(|_| "Workspace startup worker unavailable".to_string())?;
+async fn workspace_connection(app: tauri::AppHandle, client_locale: Option<String>) -> Result<WorkspaceDevConnection, String> {
+    #[cfg(target_os = "macos")]
+    let native_file_links = workspace_file_links::ROLLOUT_ENABLED && !cfg!(debug_assertions)
+        && app.config().identifier == "com.nanhara.hara"
+        && workspace_entry_selection(&app.config().identifier, std::env::var("HARA_DESKTOP_LEGACY_ENTRY").ok().as_deref()) == Ok("workspace")
+        && !LOCAL_CANDIDATE_ISOLATION.load(Ordering::SeqCst);
+    #[cfg(not(target_os = "macos"))]
+    let native_file_links = { let _ = app; false };
+    let result = tauri::async_runtime::spawn_blocking(move || connect_or_start_workspace(client_locale, native_file_links)).await.map_err(|_| "Workspace startup worker unavailable".to_string())?;
     let connection = result.inspect_err(|error| append_workspace_startup_log(&format!("connection failed: {error}")))?;
     workspace_media::remember(connection.port, &connection.token);
     Ok(connection)
@@ -1881,7 +1925,7 @@ mod workspace_engine_stopped_tests {
     #[test]
     fn reconnect_during_offline_install_is_refused_before_starting_core() {
         let id = WORKSPACE_START_LOCK.lock().unwrap().prepare_offline_update(|| true).unwrap();
-        let result = connect_or_start_workspace(None);
+        let result = connect_or_start_workspace(None, false);
         WORKSPACE_START_LOCK.lock().unwrap().release_offline_update(id);
         assert!(matches!(result, Err(error) if error == "Workspace update installation is in progress"));
     }
@@ -4856,7 +4900,10 @@ mod native_tests {
     fn outcome_unknown_workspace_startup_retains_the_same_child() {
         let child = std::process::Command::new("/bin/sleep").arg("10").spawn().unwrap();
         let pid = child.id();
-        let mut pending = Some(OwnedWorkspaceStartup { root: PathBuf::from("/not-a-workspace"), child });
+        let mut pending = Some(OwnedWorkspaceStartup { root: PathBuf::from("/not-a-workspace"), child,
+            #[cfg(target_os = "macos")]
+            file_links_offer: None,
+        });
         for _ in 0..2 {
             assert!(observe_owned_workspace_start(&mut pending, std::time::Duration::ZERO).is_err());
             assert_eq!(pending.as_ref().unwrap().child.id(), pid);

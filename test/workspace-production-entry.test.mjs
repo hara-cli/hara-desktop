@@ -24,7 +24,15 @@ test("formal entry is independent of Vite/DEV flags; legacy is native-selected r
   assert.match(read("src/LegacyDesktopEntry.tsx"), /lazy\(\(\) => import\("\.\/App"\)\)/);
   assert.doesNotMatch(entry, /import\.meta\.env|location\.|localStorage|<Legacy[^]*?catch/);
   assert.match(native, /None \| Some\("0"\) => Ok\("workspace"\)/); assert.match(native, /HARA_DESKTOP_LEGACY_ENTRY/);
-  assert.match(native, /workspace_connection\(client_locale: Option<String>\)/); assert.match(native, /observe_owned_workspace_start\(&mut pending/);
+  assert.match(native, /#\[tauri::command\]\s*async fn workspace_connection\(app: tauri::AppHandle, client_locale: Option<String>\)/);
+  assert.match(native, /observe_owned_workspace_start\(&mut pending/);
+  assert.match(native, /native_file_links = workspace_file_links::ROLLOUT_ENABLED && !cfg!\(debug_assertions\)/);
+  assert.match(native, /app\.config\(\)\.identifier == "com\.nanhara\.hara"/);
+  assert.match(read("src-tauri/src/workspace_file_links.rs"), /const ROLLOUT_ENABLED: bool = false/);
+  const connectionDto = native.match(/struct WorkspaceDevConnection \{([^}]+)\}/)?.[1];
+  assert.ok(connectionDto);
+  assert.deepEqual([...connectionDto.matchAll(/^\s*(\w+):/gm)].map(match => match[1]),
+    ["port", "token", "instance_id", "root", "synthetic_only", "execution_mode"]);
 });
 test("isolated Core source override cannot enter a release/signing refresh", () => {
   const source = read("scripts/refresh-sidecar.sh");
