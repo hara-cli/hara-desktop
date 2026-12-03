@@ -1,22 +1,5 @@
-/* Values proposed in the chat-rich handoff until the shared 2.4.0 tokens ship. */
-.md-rich {
-  --chat-syntax-keyword: #c4a7e7;
-  --chat-syntax-string: #a6d189;
-  --chat-syntax-number: #ef9f76;
-  --chat-syntax-comment: #9f9ba8;
-  --chat-syntax-function: #8caaee;
-  --chat-syntax-type: #e5c890;
-}
-:root[data-theme="light"] .md-rich {
-  --chat-syntax-keyword: #7a3e9d;
-  --chat-syntax-string: #2e7d32;
-  --chat-syntax-number: #b4530a;
-  --chat-syntax-comment: #6e6a7c;
-  --chat-syntax-function: #1f5fad;
-  --chat-syntax-type: #8a5a00;
-}
 .hs.hd-redesign.vg-app :is(.hd-chat-message, .wsd-assistant-draft) .hs-bub:has(.md-rich :is(pre, table)) {
-  max-width: min(100%, var(--hara-chat-rich-max-width, 720px));
+  max-width: min(100%, var(--hara-chat-rich-max-width));
 }
 .hs.hd-redesign.vg-app :is(.hd-chat-message, .wsd-assistant-draft) .hs-bub .md.md-rich {
   overflow: visible;
@@ -71,12 +54,12 @@
   padding: 7px 12px 0;
   font-size: 12px;
 }
-.md-syntax-keyword { color: var(--chat-syntax-keyword); }
-.md-syntax-string { color: var(--chat-syntax-string); }
-.md-syntax-number { color: var(--chat-syntax-number); }
-.md-syntax-comment { color: var(--chat-syntax-comment); font-style: italic; }
-.md-syntax-function { color: var(--chat-syntax-function); }
-.md-syntax-type { color: var(--chat-syntax-type); }
+.md-syntax-keyword { color: var(--hara-syntax-keyword); }
+.md-syntax-string { color: var(--hara-syntax-string); }
+.md-syntax-number { color: var(--hara-syntax-number); }
+.md-syntax-comment { color: var(--hara-syntax-comment); font-style: italic; }
+.md-syntax-function { color: var(--hara-syntax-function); }
+.md-syntax-type { color: var(--hara-syntax-type); }
 
 .md-rich-table-scroll {
   max-width: 100%;

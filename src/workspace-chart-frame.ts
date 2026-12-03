@@ -2,18 +2,16 @@ import { arcAnchor, chartData, CHART_RING, CHART_VIEW, FULL_TURN, type Chart, ty
 import { diagramColor, workspaceDrawingDocument } from "./workspace-diagram-frame.ts";
 
 const NAMESPACE = "http://www.w3.org/2000/svg";
-// UIUX P3b preview palette until the corresponding 2.4.0 chart tokens are synced.
-const DARK = ["#93C5FD", "#F0B37E", "#7FD1AE", "#E78FB3", "#C9B6F2", "#E5D17A"];
-const LIGHT = ["#1D4ED8", "#C2570C", "#0F7B5F", "#B83280", "#6B4FBB", "#8A6D00"];
 
 export function chartPalette(root: HTMLElement) {
   const light = root.dataset.theme === "light" || root.dataset.visualTheme === "daylight";
   const styles = getComputedStyle(root);
   const token = (name: string, fallback: string) => diagramColor(styles.getPropertyValue("--hara-" + name), fallback);
+  const ink = token("text-secondary", light ? "#5B5675" : "#B4B0BF");
   return {
-    colors: (light ? LIGHT : DARK).map((fallback, i) => token("chart-" + (i + 1), fallback)),
+    colors: Array.from({ length: 6 }, (_, index) => token(`chart-${index + 1}`, ink)),
     surface: token("bg-surface", light ? "#FFF" : "#24232B"),
-    ink: token("text-secondary", light ? "#5B5675" : "#B4B0BF"),
+    ink,
     grid: token("border-subtle", light ? "#DDD6EE" : "#3D3946"),
   };
 }

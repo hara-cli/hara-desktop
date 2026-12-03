@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { chartPalette } from "../src/workspace-chart-frame.ts";
 import { parseWorkspaceChart, validateChartResult, chartCsv, chartTable, CHART_MAX_BYTES, CHART_VIEW } from "../src/workspace-chart.ts";
 import { workspaceDiagramMarkup, workspacePendingDiagram } from "../src/workspace-diagram-markdown.ts";
 import { workspaceRichStreamSections } from "../src/workspace-rich-markdown.ts";
@@ -11,6 +12,25 @@ const categorical = (type, names = ["甲", "乙"], data = [1, 2], name = "系列
 });
 const source = categorical("bar");
 const mermaid = "graph TD\nFirst-->Last";
+
+test("chart palette consumes shared tokens in order and never serializes invalid CSS", t => {
+  const previous = globalThis.getComputedStyle;
+  const root = { dataset: {} };
+  const swatches = ["#101010", "#202020", "#303030", "#404040", "#505050", "#606060"];
+  const values = new Map(swatches.map((color, index) => [`--hara-chart-${index + 1}`, ` ${color} `]));
+  values.set("--hara-text-secondary", "#e0e0e0");
+  globalThis.getComputedStyle = element => {
+    assert.equal(element, root);
+    return { getPropertyValue: name => values.get(name) ?? "" };
+  };
+  t.after(() => { globalThis.getComputedStyle = previous; });
+
+  assert.deepEqual(chartPalette(root).colors, swatches);
+  values.set("--hara-chart-2", "#fedcba");
+  values.delete("--hara-chart-5");
+  values.set("--hara-chart-6", "url(#other)");
+  assert.deepEqual(chartPalette(root).colors, ["#101010", "#fedcba", "#303030", "#404040", "#e0e0e0", "#e0e0e0"]);
+});
 
 test("five closed schemas reconstruct canonical data and explain the same table", () => {
   for (const type of ["bar", "line", "area", "donut"]) {
