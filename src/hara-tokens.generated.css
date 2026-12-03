@@ -1,5 +1,5 @@
 /*
- * Hara design tokens · version 2.3.0 · sourceSha 31d85b1d51a2dc747b18b8431c70424795a2a7e3afdb1986f854fa40d88f84ee
+ * Hara design tokens · version 2.4.0 · sourceSha 1c2b81ffbd14819c8b59b40ddfcfccc736db1d590d2964688781f35c654ba202
  * GENERATED from uiux/design-language/hara/DESIGN.md by build_tokens.mjs — do not edit by hand.
  */
 
@@ -84,6 +84,7 @@
   --hara-focus-ring-width: 2px;
   --hara-card-max-width: 560px;
   --hara-card-min-width: 296px;
+  --hara-chat-rich-max-width: 720px;
   /* motion */
   --hara-dur-hover: 120ms;
   --hara-dur-press: 100ms;
@@ -121,6 +122,18 @@
   --hara-scrim: rgba(10, 9, 13, 0.50);
   --hara-glow: rgba(124, 58, 237, 0.04);
   --hara-menu: #2A1E3D;
+  --hara-syntax-keyword: #C4A7E7;
+  --hara-syntax-string: #A6D189;
+  --hara-syntax-number: #EF9F76;
+  --hara-syntax-comment: #9F9BA8;
+  --hara-syntax-function: #8CAAEE;
+  --hara-syntax-type: #E5C890;
+  --hara-chart-1: #93C5FD;
+  --hara-chart-2: #F0B37E;
+  --hara-chart-3: #7FD1AE;
+  --hara-chart-4: #E78FB3;
+  --hara-chart-5: #C9B6F2;
+  --hara-chart-6: #E5D17A;
   --hara-focus-ring: #A78BFA;
   --hara-success: #4ADE80;
   --hara-success-soft: rgba(34, 197, 94, 0.14);
@@ -169,6 +182,18 @@
   --hara-scrim: rgba(0, 0, 0, 0.55);
   --hara-glow: rgba(124, 58, 237, 0.04);
   --hara-menu: #24242C;
+  --hara-syntax-keyword: #C4A7E7;
+  --hara-syntax-string: #A6D189;
+  --hara-syntax-number: #EF9F76;
+  --hara-syntax-comment: #9F9BA8;
+  --hara-syntax-function: #8CAAEE;
+  --hara-syntax-type: #E5C890;
+  --hara-chart-1: #93C5FD;
+  --hara-chart-2: #F0B37E;
+  --hara-chart-3: #7FD1AE;
+  --hara-chart-4: #E78FB3;
+  --hara-chart-5: #C9B6F2;
+  --hara-chart-6: #E5D17A;
   --hara-glass-a-bg: rgba(28, 28, 34, 0.82);
   --hara-glass-a-border: rgba(255, 255, 255, 0.08);
   --hara-glass-b-bg: rgba(36, 36, 44, 0.92);
@@ -204,6 +229,18 @@
   --hara-scrim: rgba(26, 21, 48, 0.32);
   --hara-glow: rgba(124, 58, 237, 0.12);
   --hara-menu: #FFFFFF;
+  --hara-syntax-keyword: #7A3E9D;
+  --hara-syntax-string: #2E7D32;
+  --hara-syntax-number: #B4530A;
+  --hara-syntax-comment: #6E6A7C;
+  --hara-syntax-function: #1F5FAD;
+  --hara-syntax-type: #8A5A00;
+  --hara-chart-1: #1D4ED8;
+  --hara-chart-2: #C2570C;
+  --hara-chart-3: #0F7B5F;
+  --hara-chart-4: #B83280;
+  --hara-chart-5: #6B4FBB;
+  --hara-chart-6: #8A6D00;
   --hara-focus-ring: #6D28D9;
   --hara-success: #157F3C;
   --hara-success-soft: rgba(22, 163, 74, 0.10);
