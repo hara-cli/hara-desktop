@@ -1,6 +1,8 @@
 import { parseRuntimeStageReport, runtimeStageActivities, type RuntimeStageReport } from "./runtime-stage-events.ts";
 
 export const LIVE_TRACE_CAPABILITY = "workspace.live-trace.v1";
+export const REASONING_SUMMARY_CAPABILITY = "workspace.live-trace.reasoning-summary.v1";
+export interface PublicReasoningSummary { text: string; truncated: boolean }
 const PHASES = ["queued", "starting", "thinking", "tool", "writing", "waiting", "settled", "working"] as const;
 const WAITS = ["question", "folder_access", "permission", "rate_limit"] as const;
 
@@ -19,6 +21,7 @@ export interface WorkspaceLiveTrace {
   phase: typeof PHASES[number];
   waitingFor: typeof WAITS[number] | null;
   active: LiveSpan[];
+  reasoningSummary?: PublicReasoningSummary;
 }
 const object = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -27,7 +30,19 @@ const boundedInt = (value: unknown, upper: number): value is number =>
 const oneOf = <T extends string>(choices: readonly T[], value: unknown): value is T =>
   typeof value === "string" && choices.includes(value as T);
 
-export function parseWorkspaceLiveTrace(value: unknown): WorkspaceLiveTrace | null {
+function publicSummary(value: unknown): PublicReasoningSummary | undefined {
+  const row = object(value);
+  if (!row || Object.keys(row).length !== 2 || typeof row.text !== "string" || !row.text.trim() || row.text.length > 4000
+    || [...row.text].length > 2000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(row.text) || typeof row.truncated !== "boolean") return;
+  return { text: row.text, truncated: row.truncated };
+}
+export function latestReasoningSentence(text: string): string {
+  const line = text.trim().split(/\r?\n/).pop() ?? "";
+  const parts = line.match(/[^.!?。！？…]+[.!?。！？…]*|[.!?。！？…]+/gu);
+  return parts?.pop()?.trim() ?? "";
+}
+
+export function parseWorkspaceLiveTrace(value: unknown, allowSummary = false): WorkspaceLiveTrace | null {
   const row = object(value);
   const report = parseRuntimeStageReport(row?.report);
   if (!row || !report || !oneOf(PHASES, row.phase) || (row.waitingFor !== null && !oneOf(WAITS, row.waitingFor))
@@ -56,7 +71,9 @@ export function parseWorkspaceLiveTrace(value: unknown): WorkspaceLiveTrace | nu
     active.push({ seq: span.seq, kind: span.kind, toolName: event.toolName, targetLabel: event.targetLabel,
       lastActivityMs: span.lastActivityMs, quiet: span.quiet && row.waitingFor === null });
   }
-  return { report, delivery: row.delivery, elapsedMs: row.elapsedMs, phase: row.phase, waitingFor: row.waitingFor, active };
+  const summary = allowSummary && (report.runtime.id === "codex" || report.runtime.id === "pi") ? publicSummary(row.reasoningSummary) : undefined;
+  return { report, delivery: row.delivery, elapsedMs: row.elapsedMs, phase: row.phase, waitingFor: row.waitingFor, active,
+    ...(summary ? { reasoningSummary: summary } : {}) };
 }
 
 const TOOL_ACTIONS = {

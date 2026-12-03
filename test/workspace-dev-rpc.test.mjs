@@ -49,6 +49,29 @@ test("conversation diagnostic reading is negotiated only on formal connections",
     client.close();
   }
 });
+test("formal P1 startup forwards the current local preference and requires both capabilities", async t => {
+  const found = new Map([["hara.violet-appearance.v1", JSON.stringify({ showReasoningSummary: false })]]);
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { value: { getItem: key => found.get(key) ?? null }, configurable: true });
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
+    else delete globalThis.localStorage;
+  });
+  const steps = "workspace.live-trace.v1", summary = "workspace.live-trace.reasoning-summary.v1";
+  for (const [capabilities, enabled] of [[[steps, summary], false], [[summary], true], [[steps], true]]) {
+    const client = new WorkspaceDevConnectionClient({ ...info(), syntheticOnly: false, executionMode: "workspace" }, () => {});
+    const socket = Socket.instances.at(-1), ready = client.initialize(info().token);
+    socket.open(); await tick();
+    assert.equal(socket.sent[0].params.liveTraceReasoningSummary, enabled);
+    assert.ok(socket.sent[0].params.clientCapabilities.includes(steps));
+    assert.ok(socket.sent[0].params.clientCapabilities.includes(summary));
+    socket.reply(socket.sent[0].id, { capabilities: ["workspace.v1", ...capabilities], executionMode: "workspace", syntheticOnly: false });
+    await ready;
+    assert.equal(client.supportsCapability(summary), capabilities.includes(steps) && capabilities.includes(summary));
+    client.close();
+    found.delete("hara.violet-appearance.v1");
+  }
+});
 test("invalid native transport metadata never opens a socket or falls back", () => {
   for (const invalid of [{ ...info(), port: 0 }, { ...info(), port: 65536 }, { ...info(), token: "bad" }, { ...info(), syntheticOnly: false }]) {
     assert.throws(() => new WorkspaceDevConnectionClient(invalid, () => {}));

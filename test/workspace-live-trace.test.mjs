@@ -7,7 +7,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { makeT } from "../src/i18n.ts";
 import { WorkspaceDevModel } from "../src/workspace-dev-state.ts";
-import { LIVE_TRACE_CAPABILITY, matchesLiveTrace, parseWorkspaceLiveTrace, traceRows } from "../src/workspace-live-trace.ts";
+import { LIVE_TRACE_CAPABILITY, REASONING_SUMMARY_CAPABILITY, latestReasoningSentence, matchesLiveTrace, parseWorkspaceLiveTrace, traceRows } from "../src/workspace-live-trace.ts";
 
 const id = number => `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
 const scope = { workspaceId: `ws_${id(1)}`, resourceGeneration: id(2), agentId: `ag_${id(3)}`, sessionId: id(4), runId: id(5) };
@@ -53,6 +53,23 @@ test("unsafe paths and active labels outside the trusted report cannot appear", 
   raw.stdout = "SECRET-RAW";
   raw.active[0].output = "SECRET-TOOL";
   assert.doesNotMatch(JSON.stringify(parseWorkspaceLiveTrace(raw)), /SECRET-/);
+});
+
+test("only negotiated Pi or Codex public summary DTOs survive and Unicode bounds apply", () => {
+  const summary = { text: "First sentence. 最後一句。", truncated: true };
+  assert.equal(parseWorkspaceLiveTrace(frame({ reasoningSummary: summary })).reasoningSummary, undefined);
+  assert.deepEqual(parseWorkspaceLiveTrace(frame({ reasoningSummary: summary }), true).reasoningSummary, summary);
+  assert.equal(latestReasoningSentence(summary.text), "最後一句。");
+  assert.equal(latestReasoningSentence("Line one.\nLatest line"), "Latest line");
+  assert.equal(parseWorkspaceLiveTrace(frame({ reasoningSummary: { text: "🍂".repeat(2000), truncated: false } }), true).reasoningSummary.text.length, 4000);
+  for (const bad of [{ ...summary, rawReasoning: "PRIVATE" }, { ...summary, text: "🍂".repeat(2001) },
+    { ...summary, text: "a\x00" }, { ...summary, truncated: "true" }]) {
+    assert.equal(parseWorkspaceLiveTrace(frame({ reasoningSummary: bad }), true).reasoningSummary, undefined);
+  }
+  const unsupported = frame({ reasoningSummary: summary });
+  unsupported.report.runtime.id = "hara";
+  assert.equal(parseWorkspaceLiveTrace(unsupported, true).reasoningSummary, undefined);
+  assert.equal(parseWorkspaceLiveTrace({ ...frame(), report: { ...report(), reasoningSummary: summary } }, true), null);
 });
 
 test("tool attempts group in order, failed outcomes count, and retry and thinking do not count as steps", () => {
@@ -114,6 +131,50 @@ test("snapshot and push require the accepted run in the original window selectio
   assert.equal(model.getLiveTraceSnapshot(), null);
 });
 
+test("public summary clears immediately when disabled and never resumes halfway through the same run", async () => {
+  let notify, running = false, allowAck;
+  const agent = { agentId: scope.agentId, state: "active", identity: { displayName: "Fixture" }, runtime: { id: "pi", available: true } };
+  const summary = { text: "Only current public summary", truncated: false };
+  const settings = [];
+  const rpc = {
+    supportsCapability: capability => [LIVE_TRACE_CAPABILITY, REASONING_SUMMARY_CAPABILITY].includes(capability),
+    setLiveTraceListener(listener) { notify = listener; },
+    async request(method, params) {
+      if (method === "workspace.list") return { revision: 1, syntheticOnly: true, workspaces: [{ workspaceId: scope.workspaceId, active: true }] };
+      if (method === "workspace.session.send") { running = true; return { runId: scope.runId }; }
+      if (method === "workspace.live-trace.reasoning-summary.set") {
+        settings.push(params);
+        return new Promise(resolve => { allowAck = () => resolve(params); });
+      }
+      return { ...scope, selectedAgentId: scope.agentId, syntheticOnly: true, agents: [agent], approvals: [], connections: { defaultConnectionId: "one", connections: [] },
+        conversation: { ...scope, revision: 1, state: running ? "running" : "completed", runId: running ? scope.runId : null,
+          history: running ? [{ role: "user", content: "Fixture" }] : [],
+          ...(running ? { liveTrace: frame({ reasoningSummary: summary }) } : {}) } };
+    },
+  };
+  const model = new WorkspaceDevModel(rpc, () => id(7));
+  await model.selectWorkspace(scope.workspaceId);
+  model.setDraft("fixture");
+  await model.send();
+  assert.deepEqual(model.getReasoningSummarySnapshot(), summary);
+  assert.doesNotMatch(JSON.stringify(model.getSnapshot()), /Only current public summary/);
+  const disabling = model.setReasoningSummary(false);
+  assert.equal(model.getReasoningSummarySnapshot(), null);
+  assert.equal(model.getLiveTraceSnapshot().reasoningSummary, undefined);
+  notify(frame({ reasoningSummary: summary, elapsedMs: 65_100 }));
+  assert.equal(model.getReasoningSummarySnapshot(), null);
+  allowAck();
+  assert.equal(await disabling, true);
+  const enabling = model.setReasoningSummary(true);
+  allowAck();
+  assert.equal(await enabling, true);
+  notify(frame({ reasoningSummary: summary, elapsedMs: 65_200 }));
+  assert.equal(model.getReasoningSummarySnapshot(), null);
+  assert.deepEqual(settings, [{ enabled: false }, { enabled: true }]);
+  await model.selectAgent(scope.agentId);
+  notify(frame({ reasoningSummary: summary, elapsedMs: 65_400 }));
+  assert.equal(model.getReasoningSummarySnapshot(), null);
+});
 const bundled = await build({
   stdin: { contents: 'export { WorkspaceTraceStatus, WorkspaceTraceResult } from "./src/WorkspaceLiveTrace.tsx"; export { Transcript } from "./src/WorkspaceLocalDev.tsx";',
     resolveDir: fileURLToPath(new URL("../", import.meta.url)), loader: "tsx" },
@@ -151,6 +212,18 @@ test("the three locales share one status, one stop, and waiting suppresses quiet
     assert.match(incomplete, /data-trace-result="incomplete"/);
     assert.doesNotMatch(incomplete, /<details|wsd-trace-duration/);
   }
+});
+
+test("only the thinking status uses the latest public sentence and dangerous-looking text stays inert", () => {
+  const reasoningSummary = { text: "Previous sentence. <script>Latest</script>!", truncated: false };
+  const t = makeT("en"), props = { t, canStop: true, stop() {} };
+  const trace = parseWorkspaceLiveTrace(frame({ active: [], phase: "thinking", reasoningSummary }), true);
+  const html = renderToStaticMarkup(createElement(WorkspaceTraceStatus, { ...props, trace }));
+  assert.match(html, /&lt;script&gt;Latest&lt;\/script&gt;!/);
+  assert.doesNotMatch(html, /Previous sentence|<script>/);
+  assert.equal((html.match(/<button/g) || []).length, 1);
+  const waiting = renderToStaticMarkup(createElement(WorkspaceTraceStatus, { ...props, trace: { ...trace, phase: "waiting", waitingFor: "question" } }));
+  assert.doesNotMatch(waiting, /Latest/);
 });
 
 test("a successful turn has a log on its final reply and no inline timing or steps", () => {

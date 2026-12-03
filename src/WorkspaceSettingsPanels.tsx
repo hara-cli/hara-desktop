@@ -46,10 +46,23 @@ export function useStableWorkspaceTheme(model: WorkspaceDevModel) {
   const changeAppearance = (next: Partial<VioletAppearance>) => {
     setAppearance(current => { const value = { ...current, ...next }; saveAppearance(value); return value; });
   };
+  const summaryChange = useRef(false);
+  const [summaryPending, setSummaryPending] = useState(false);
+  const changeReasoningSummary = async (enabled: boolean) => {
+    if (summaryChange.current || !model.supportsReasoningSummary?.()) return;
+    summaryChange.current = true;
+    setSummaryPending(true);
+    // Apply and store only the local preference. The model clears published text before its RPC.
+    changeAppearance({ showReasoningSummary: enabled });
+    const accepted = await model.setReasoningSummary(enabled);
+    setNotice(accepted ? "" : "ws.trace.reasoningSummary.syncFailed");
+    setSummaryPending(false);
+    summaryChange.current = false;
+  };
   const chooseTheme = async (value: "violet-glass" | "obsidian" | "daylight") => {
     if (await change(value === "daylight" ? "light" : "dark")) changeAppearance({ darkTheme: value === "obsidian" ? "obsidian" : "violet-glass" });
   };
-  return { preference, settings, notice, change, changeDetails, changeTimingDiagnostics, appearance, changeAppearance, chooseTheme };
+  return { preference, settings, notice, change, changeDetails, changeTimingDiagnostics, appearance, changeAppearance, chooseTheme, changeReasoningSummary, summaryPending };
 }
 export function WorkspaceThemeSettings({ theme, locale }: { theme: ReturnType<typeof useStableWorkspaceTheme>; locale?: Locale }) {
   const current = useWorkspaceLocale(), t = settingsTranslator(locale ? makeT(locale) : current.t);
@@ -71,15 +84,18 @@ export function WorkspaceThemeSettings({ theme, locale }: { theme: ReturnType<ty
 }
 const systemPrefersLight = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: light)").matches;
 /** Appearance «Advanced»: transparency, motion, timing diagnostics and the brand colour note; defaults unchanged. */
-export function WorkspaceAppearanceAdvanced({ theme, locale, liveTrace = false }: { theme: ReturnType<typeof useStableWorkspaceTheme>; locale?: Locale; liveTrace?: boolean }) {
+export function WorkspaceAppearanceAdvanced({ theme, locale, liveTrace = false, reasoningSummary = false }: { theme: ReturnType<typeof useStableWorkspaceTheme>; locale?: Locale; liveTrace?: boolean; reasoningSummary?: boolean }) {
   const current = useWorkspaceLocale(), t = settingsTranslator(locale ? makeT(locale) : current.t);
   const appearance = theme.appearance ?? loadAppearance(), timing = theme.settings?.alwaysShowTimingDiagnostics === true;
-  const customized = [...(appearance.transparency !== "system" ? [t("vg.transparency")] : []), ...(appearance.motion !== "system" ? [t("vg.motion")] : []), ...(timing ? [t("ws.stages.alwaysShow")] : []), ...(liveTrace && appearance.showLiveTrace === false ? [t("ws.trace.preference")] : [])];
-  return <SettingsAdvanced page="appearance" items={[t("vg.transparency"), t("vg.motion"), t("ws.settings.appearance.timing"), t("ws.settings.appearance.brand")]} customized={customized}>
+  const customized = [...(appearance.transparency !== "system" ? [t("vg.transparency")] : []), ...(appearance.motion !== "system" ? [t("vg.motion")] : []), ...(timing ? [t("ws.stages.alwaysShow")] : []), ...(liveTrace && appearance.showLiveTrace === false ? [t("ws.trace.preference")] : []), ...(reasoningSummary && appearance.showReasoningSummary === false ? [t("ws.trace.reasoningSummary.preference")] : [])];
+  return <SettingsAdvanced page="appearance" items={[t("vg.transparency"), t("vg.motion"), ...(reasoningSummary ? [t("ws.trace.reasoningSummary.preference")] : []), t("ws.settings.appearance.timing"), t("ws.settings.appearance.brand")]} customized={customized}>
     {(["transparency", "motion"] as const).map(kind => <div className="vg-material-pref" key={kind}><h3>{t(kind === "motion" ? "vg.motion" : "vg.transparency")}</h3><div role="group" aria-label={t(kind === "motion" ? "vg.motion" : "vg.transparency")}>{(kind === "motion" ? ["system", "off", "reduced", "standard"] as const : ["system", "off", "standard", "enhanced"] as const).map(value => <button key={value} type="button" aria-pressed={appearance[kind] === value} onClick={() => theme.changeAppearance({ [kind]: value })}>{t(value === "system" ? "ws.theme.system" : `vg.${value}`)}</button>)}</div></div>)}
     {liveTrace ? <div className="wss-setting-row"><span>{t("ws.trace.preference")}</span>
       <ToggleSwitch label={t("ws.trace.preference")} checked={appearance.showLiveTrace !== false}
         onCheckedChange={showLiveTrace => theme.changeAppearance({ showLiveTrace })} /></div> : null}
+    {reasoningSummary ? <div className="wss-setting-row"><span>{t("ws.trace.reasoningSummary.preference")}</span>
+      <ToggleSwitch label={t("ws.trace.reasoningSummary.preference")} checked={appearance.showReasoningSummary !== false}
+        disabled={theme.summaryPending} onCheckedChange={checked => void theme.changeReasoningSummary(checked)} /></div> : null}
     <div className="wss-setting-row"><span>{t("ws.stages.alwaysShow")}</span><ToggleSwitch label={t("ws.stages.alwaysShow")} checked={timing} disabled={!theme.settings || theme.settings.readOnly}
       onCheckedChange={checked => void theme.changeTimingDiagnostics(checked)} /></div>
     <p className="vg-brand-note"><span aria-hidden />{t("vg.brand")} · #7C3AED</p>

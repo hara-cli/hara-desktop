@@ -14,7 +14,9 @@ import { parseWorkspaceAssistantPreview, type WorkspaceAssistantPreview } from "
 import { FOLDER_ACCESS_CAPABILITY, FOLDER_DECISIONS, FOLDER_GRANTS_CAPABILITY, folderDecisionResult, folderGrantView,
   parseFolderAccessRequest, validFolderPath, type FolderAccessScope, type FolderDecision, type FolderDecisionResult,
   type FolderGrantChange, type FolderGrantScope, type FolderGrantView } from "./workspace-folder-grants.ts";
-import { LIVE_TRACE_CAPABILITY, matchesLiveTrace, parseWorkspaceLiveTrace, type WorkspaceLiveTrace } from "./workspace-live-trace.ts";
+import { LIVE_TRACE_CAPABILITY, REASONING_SUMMARY_CAPABILITY, matchesLiveTrace, parseWorkspaceLiveTrace,
+  type WorkspaceLiveTrace } from "./workspace-live-trace.ts";
+import { loadAppearance } from "./violet-appearance.ts";
 import type { MessageTimingInput } from "./message-timing.ts";
 import { parseMessageTimingReport, type MessageTimingReport } from "./message-timing.ts";
 import { mcpReviewList, mcpReviewDetail, type McpReviewList, type McpReviewDetail } from "./workspace-mcp-review.ts";
@@ -196,9 +198,45 @@ export class WorkspaceDevModel {
   private liveTraceOwner?: { key: string; epoch: number; requestId: string; runId?: string };
   private liveTraceFrame: WorkspaceLiveTrace | null = null;
   private readonly liveTraceListeners = new Set<() => void>();
+  private summaryEnabled = loadAppearance().showReasoningSummary !== false;
+  private summaryPreferenceEpoch = 0;
+  private summarySuppressedRun: string | null = null;
   supportsPausedCloseout(): boolean { return this.rpc.supportsCapability?.(PAUSED_CLOSEOUT_CAPABILITY) === true; }
   supportsProviderOutcome(): boolean { return this.rpc.supportsCapability?.("workspace.provider-outcome.v1") === true; }
   supportsLiveTrace(): boolean { return this.rpc.supportsCapability?.(LIVE_TRACE_CAPABILITY) === true; }
+  supportsReasoningSummary(): boolean {
+    return !this.settingsOnly && this.supportsLiveTrace() && this.rpc.supportsCapability?.(REASONING_SUMMARY_CAPABILITY) === true;
+  }
+  private summaryAllowed(runId: string | null): boolean {
+    return Boolean(this.summaryEnabled && runId && runId !== this.summarySuppressedRun && this.supportsReasoningSummary());
+  }
+  clearReasoningSummaryForView(): void {
+    this.summarySuppressedRun = this.view.workspace?.conversation.runId ?? null;
+    if (this.liveTraceFrame?.reasoningSummary) {
+      const { reasoningSummary: _summary, ...trace } = this.liveTraceFrame;
+      this.setLiveTrace(trace);
+    }
+  }
+  async setReasoningSummary(enabled: boolean): Promise<boolean> {
+    if (!this.supportsReasoningSummary()) return false;
+    const sequence = ++this.summaryPreferenceEpoch;
+    this.summaryEnabled = false;
+    this.clearReasoningSummaryForView();
+    try {
+      const result = await this.rpc.request<unknown>("workspace.live-trace.reasoning-summary.set", { enabled });
+      if (sequence !== this.summaryPreferenceEpoch || !this.supportsReasoningSummary() || !result || typeof result !== "object"
+        || Object.keys(result).length !== 1 || !("enabled" in result) || result.enabled !== enabled) return false;
+      this.summaryEnabled = enabled;
+      return true;
+    } catch { return false; }
+  }
+  getReasoningSummarySnapshot = () => {
+    const workspace = this.view.workspace, frame = this.liveTraceFrame, owner = this.liveTraceOwner;
+    return frame?.reasoningSummary && workspace && !this.view.loading && owner?.epoch === this.epoch
+      && owner.runId === frame.report.runId && this.summaryAllowed(owner.runId)
+      && matchesLiveTrace(frame, { ...workspace.conversation, workspaceId: workspace.workspaceId,
+        resourceGeneration: workspace.resourceGeneration, agentId: workspace.selectedAgentId }) ? frame.reasoningSummary : null;
+  };
   getLiveTraceSnapshot = (): WorkspaceLiveTrace | null => {
     const workspace = this.view.workspace;
     const frame = this.liveTraceFrame;
@@ -221,14 +259,19 @@ export class WorkspaceDevModel {
     if (value === null) { this.clearLiveTrace(); return; }
     const workspace = this.view.workspace, owner = this.liveTraceOwner;
     if (!this.supportsLiveTrace() || !workspace || this.view.loading || !owner || owner.key !== this.key()
-      || owner.epoch !== this.epoch || !owner.runId || !["running", "draining"].includes(workspace.conversation.state)) return;
-    const frame = parseWorkspaceLiveTrace(value);
+      || owner.epoch !== this.epoch || !owner.runId) return;
+    const running = ["running", "draining"].includes(workspace.conversation.state);
+    const frame = parseWorkspaceLiveTrace(value, this.summaryAllowed(owner.runId));
+    if (!running && (frame?.phase !== "settled" || !frame.reasoningSummary)) return;
     if (!frame || frame.report.runId !== owner.runId
       || !matchesLiveTrace(frame, { ...workspace.conversation, workspaceId: workspace.workspaceId,
         resourceGeneration: workspace.resourceGeneration, agentId: workspace.selectedAgentId })) return;
     const before = this.liveTraceFrame;
-    if (before && (before.report.attemptId !== frame.report.attemptId
-      || before.report.state !== "running" || frame.elapsedMs < before.elapsedMs
+    if (before && before.report.attemptId !== frame.report.attemptId) {
+      this.clearReasoningSummaryForView();
+      return;
+    }
+    if (before && (before.report.state !== "running" || frame.elapsedMs < before.elapsedMs
       || (frame.report.events[frame.report.events.length - 1]?.seq ?? 0) < (before.report.events[before.report.events.length - 1]?.seq ?? 0))) return;
     this.setLiveTrace(frame);
   }
@@ -457,8 +500,8 @@ export class WorkspaceDevModel {
         || snapshot.conversation.history.slice(this.preview.historyStart).some(message => message.role === "assistant" && message.text)))) this.clearPreview();
     const { liveTrace, ...conversation } = snapshot.conversation;
     snapshot = { ...snapshot, conversation };
-    if (this.liveTraceFrame && (conversation.runId !== this.liveTraceFrame.report.runId
-      || !["running", "draining"].includes(conversation.state))) this.setLiveTrace(null);
+    if (this.liveTraceFrame && (conversation.runId !== this.liveTraceFrame.report.runId || conversation.sessionId !== this.liveTraceFrame.report.sessionId
+      || !["running", "draining"].includes(conversation.state) && !this.liveTraceFrame.reasoningSummary)) this.setLiveTrace(null);
     const key = this.key(snapshot), pending = this.pending.get(key);
     const identity = workspaceRecoveryIdentity(snapshot.conversation);
     const reset = this.nativeResets.get(key), resetVerified = Boolean(reset && snapshot.conversation.nativeSession?.lastResetRequestId === reset.requestId);

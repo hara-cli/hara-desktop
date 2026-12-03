@@ -81,7 +81,7 @@ export default function WorkspaceSettings(props: WorkspaceSettingsProps) {
   return <SettingsOverlay ready={ready} onClose={props.onClose}>{ready ? <SettingsContent {...props} model={session?.model ?? props.mainModel} />
     : <div className="hs wsd-app wss-app" lang={locale} data-platform={workspacePlatform()}><aside className="wss-nav"><button className="wss-close" aria-label={t("vg.closeSettings")} onClick={props.onClose}><XMarkIcon className="hico" /></button><h1>{t("ws.settings")}</h1></aside><main className="wss-main">{props.updateAvailability === "ready" ? <WorkspaceUpdateNotice controller={props.updater} info={props.versionInfo} inline /> : null}<p role="status">{t(error || "ws.settings.opening")}</p></main></div>}</SettingsOverlay>;
 }
-export function SettingsContent({ model, initialPage, root, production, theme, updater, versionInfo, updateAvailability, retryUpdateVersion, onClose, onCreateSkill, onboarding, logs }: WorkspaceSettingsProps & { model: WorkspaceDevModel }) {
+export function SettingsContent({ model, mainModel, initialPage, root, production, theme, updater, versionInfo, updateAvailability, retryUpdateVersion, onClose, onCreateSkill, onboarding, logs }: WorkspaceSettingsProps & { model: WorkspaceDevModel }) {
   const { locale, preference, t: baseT, changeLocale } = useWorkspaceLocale(); const t = settingsTranslator(baseT);
   const rawView = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot), view = localizedWorkspaceView(rawView, locale), updates = useSyncExternalStore(updater.subscribe, updater.getSnapshot, updater.getSnapshot);
   const [page, setPage] = useState<SettingsPage>(initialPage), [scopeOpen, setScopeOpen] = useState(false), [leaveNotice, setLeaveNotice] = useState<"" | Key>("");
@@ -171,7 +171,7 @@ export function SettingsContent({ model, initialPage, root, production, theme, u
             {/* Options come from the registry; only `stable` languages are offered (Jeff decision Q7).
                 zh-Hant is beta for this release: the translations ship in the locale JSON and the
                 contract test still checks them, but the picker must not offer them yet. */}
-            {selectableLanguages().map(language => <option key={language.tag} value={language.tag}>{language.nativeName}</option>)}</select></label><WorkspaceAppearanceAdvanced theme={theme} locale={locale} liveTrace={model.supportsLiveTrace?.() === true} /></div> : page === "updates" ? <WorkspaceSoftwareUpdate controller={updater} info={versionInfo} availability={updateAvailability} onRetry={retryUpdateVersion} />
+            {selectableLanguages().map(language => <option key={language.tag} value={language.tag}>{language.nativeName}</option>)}</select></label><WorkspaceAppearanceAdvanced theme={theme} locale={locale} liveTrace={model.supportsLiveTrace?.() === true} reasoningSummary={mainModel?.supportsReasoningSummary?.() === true} /></div> : page === "updates" ? <WorkspaceSoftwareUpdate controller={updater} info={versionInfo} availability={updateAvailability} onRetry={retryUpdateVersion} />
         : page === "logs" ? <div className="wss-page-card">
           {!selectedLogChat ? <p role="status">{t("ws.trace.pickChat")}</p>
             : !logs?.reports.length ? <p role="status">{t("ws.trace.noSavedLog")}</p>

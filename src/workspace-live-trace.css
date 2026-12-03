@@ -63,3 +63,21 @@
 .hd-redesign .wsd-paused-footer .hs-btn.pri:active:not(:disabled) {
   background: var(--hara-brand-pressed);
 }
+
+.wsd-reasoning-summary {
+  margin-block: var(--hara-space-2);
+  color: var(--hara-text-secondary);
+  font-size: var(--hara-font-size-meta, 12px);
+}
+.wsd-reasoning-summary-text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--hara-text-primary);
+}
+.wsd-reasoning-sentence {
+  min-inline-size: 0;
+  flex: 1 1 10ch;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

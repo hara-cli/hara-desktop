@@ -42,7 +42,7 @@ import { WorkspaceBoot } from "./WorkspaceBoot";
 import { WorkspacePausedCloseout } from "./WorkspacePausedCloseout";
 import { pausedActionAvailable, readPausedCloseout, type PausedAction } from "./workspace-paused-closeout";
 import { WorkspaceTaskRecovery } from "./WorkspaceTaskRecovery";
-import { WorkspaceTraceResult } from "./WorkspaceLiveTrace";
+import { WorkspaceReasoningSummary, WorkspaceTraceResult } from "./WorkspaceLiveTrace";
 import { WorkspaceConversationLog } from "./WorkspaceConversationLog";
 import { runtimeStageIdentity, runtimeStagesBefore, type RuntimeStageReport } from "./runtime-stage-events";
 import { WorkspaceAsyncQuestions, WorkspaceUserQuestion } from "./WorkspaceUserQuestion";
@@ -396,6 +396,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   } as CSSProperties : undefined;
   const stageReports = useMemo(() => model.runtimeStageReports(), [model, workspace]);
   const liveTraceSupported = model.supportsLiveTrace?.() === true;
+  useEffect(() => { if (route.section !== "chat") model.clearReasoningSummaryForView(); }, [model, route.section]);
   const followPreview = useCallback(() => { if (nearBottom.current) end.current?.scrollIntoView({ block: "end", behavior: "auto" }); }, []);
   const [logSelection, setLogSelection] = useState<{ model: WorkspaceDevModel; report: RuntimeStageReport } | null>(null);
   const logReport = logSelection?.model === model && route.section === "chat" && !view.loading && !disconnected
@@ -984,6 +985,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
               model={model} scope={folderAccess} name={agent?.identity.displayName ?? "Hara"} t={t} locale={locale}
               disabled={Boolean(disconnected) || view.sending || view.runtimeChanging || view.pendingUnknown} /> : null}
             {questionSlots}
+            {!disconnected && liveTraceSupported ? <WorkspaceReasoningSummary model={model} t={t} /> : null}
             {!disconnected && liveTraceSupported ? <AssistantDraft model={model} t={t} follow={followPreview} locale={locale} /> : null}
             <WorkspaceWaiting key={`${scope}:${workspace.conversation.sessionId}`} model={model} t={t} name={agent?.identity.displayName ?? "Hara"} mascot={!agent || agent.kind === "main"} runtime={agent?.runtime.label ?? "Hara"} disabled={Boolean(disconnected) || view.runtimeChanging}
               rateLimit={visibleRateLimit} locale={locale} onViewLog={openLog} showLiveTrace={theme.appearance.showLiveTrace !== false} onSettings={action => { if (action === "change-connection") openConnectionRecovery(); else openSettingsPage("runtimes"); }} /><div ref={end} />

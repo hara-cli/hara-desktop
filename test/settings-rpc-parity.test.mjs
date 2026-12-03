@@ -24,6 +24,8 @@ const ADDED = {
   supportsConnectionResponses: "G7: read the negotiated Responses capability locally before showing the official presets.",
   supportsConnectionProbe: "G1: show the manual saved-connection test only when Core advertises workspace.connection-probe.v1.",
   supportsConnectionModels: "#98: Pi can be checked only when Core lists connection models",
+  supportsReasoningSummary: "Read the main chat connection's negotiated public summary capability before exposing the device setting.",
+  setReasoningSummary: "Persist only a local preference and send the user's explicit boolean choice to the main chat connection.",
   supportsLiveTrace: "The Appearance page reads the negotiated workspace.live-trace.v1 capability locally to show the Live Trace preference.",
   listRuntimeModels: "#98 (DESIGN 2.1.2 §11.4): the user-pressed «Check» on an enabled engine",
   listConnectionModels: "#98 Pi Check; Settings explicit model-catalog read for a saved connection, no write or extra request fields",
