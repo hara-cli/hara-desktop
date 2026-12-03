@@ -233,7 +233,7 @@ export class WorkspaceDevModel {
   getReasoningSummarySnapshot = () => {
     const workspace = this.view.workspace, frame = this.liveTraceFrame, owner = this.liveTraceOwner;
     return frame?.reasoningSummary && workspace && !this.view.loading && owner?.epoch === this.epoch
-      && owner.runId === frame.report.runId && this.summaryAllowed(owner.runId)
+      && ["running", "draining"].includes(workspace.conversation.state) && owner.runId === frame.report.runId && this.summaryAllowed(owner.runId)
       && matchesLiveTrace(frame, { ...workspace.conversation, workspaceId: workspace.workspaceId,
         resourceGeneration: workspace.resourceGeneration, agentId: workspace.selectedAgentId }) ? frame.reasoningSummary : null;
   };
@@ -259,10 +259,8 @@ export class WorkspaceDevModel {
     if (value === null) { this.clearLiveTrace(); return; }
     const workspace = this.view.workspace, owner = this.liveTraceOwner;
     if (!this.supportsLiveTrace() || !workspace || this.view.loading || !owner || owner.key !== this.key()
-      || owner.epoch !== this.epoch || !owner.runId) return;
-    const running = ["running", "draining"].includes(workspace.conversation.state);
+      || owner.epoch !== this.epoch || !owner.runId || !["running", "draining"].includes(workspace.conversation.state)) return;
     const frame = parseWorkspaceLiveTrace(value, this.summaryAllowed(owner.runId));
-    if (!running && (frame?.phase !== "settled" || !frame.reasoningSummary)) return;
     if (!frame || frame.report.runId !== owner.runId
       || !matchesLiveTrace(frame, { ...workspace.conversation, workspaceId: workspace.workspaceId,
         resourceGeneration: workspace.resourceGeneration, agentId: workspace.selectedAgentId })) return;
@@ -501,7 +499,7 @@ export class WorkspaceDevModel {
     const { liveTrace, ...conversation } = snapshot.conversation;
     snapshot = { ...snapshot, conversation };
     if (this.liveTraceFrame && (conversation.runId !== this.liveTraceFrame.report.runId || conversation.sessionId !== this.liveTraceFrame.report.sessionId
-      || !["running", "draining"].includes(conversation.state) && !this.liveTraceFrame.reasoningSummary)) this.setLiveTrace(null);
+      || !["running", "draining"].includes(conversation.state))) this.setLiveTrace(null);
     const key = this.key(snapshot), pending = this.pending.get(key);
     const identity = workspaceRecoveryIdentity(snapshot.conversation);
     const reset = this.nativeResets.get(key), resetVerified = Boolean(reset && snapshot.conversation.nativeSession?.lastResetRequestId === reset.requestId);

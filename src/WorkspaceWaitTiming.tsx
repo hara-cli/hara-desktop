@@ -117,7 +117,8 @@ export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings
     canResume={Boolean(w.connections.defaultConnectionId) && !busy && !requestPending && !view.runtimeBlocked && w.conversation.resumeAdmission?.allowed === true}
     onConnection={rateLimit.state === "blocked" && !requestPending ? () => onSettings("change-connection") : undefined}
     onViewLog={report && onViewLog ? () => onViewLog(report) : undefined} />;
-  if (showLiveTrace && trace && !disabled && busy && !view.pendingUnknown && trace.phase !== "settled") return <WorkspaceTraceStatus key={trace.report.attemptId}
+  if (trace && !disabled && busy && !view.pendingUnknown && trace.phase !== "settled"
+    && (showLiveTrace || trace.phase === "thinking" && trace.reasoningSummary)) return <WorkspaceTraceStatus key={trace.report.attemptId}
     trace={trace} t={t} waitingForFolder={folderWaiting} canStop={canStop} stop={() => act("stop")} />;
   const provider = currentProviderFailure(w.conversation, model.supportsProviderOutcome?.() === true, requestPending);
   const failure = !requestPending && compactFailureHandled(w.conversation, report, Boolean(provider), nativeOrigin);

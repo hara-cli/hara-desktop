@@ -1629,7 +1629,7 @@
   "ws.trace.parallel": "{n} 个同时在做",
   "ws.trace.preference": "回复时显示过程",
   "ws.trace.reasoningSummary.title": "思考摘要",
-  "ws.trace.reasoningSummary.about": "这是引擎提供的摘要，只在本次显示。",
+  "ws.trace.reasoningSummary.about": "这是引擎公开的摘要，不是完整思考。仅本次显示，不保存。",
   "ws.trace.reasoningSummary.truncated": "摘要太长，后面没有显示。",
   "ws.trace.reasoningSummary.preference": "显示思考摘要",
   "ws.trace.reasoningSummary.syncFailed": "引擎未确认这项设置，重新连接后生效。",

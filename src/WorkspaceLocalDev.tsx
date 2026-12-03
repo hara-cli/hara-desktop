@@ -985,7 +985,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
               model={model} scope={folderAccess} name={agent?.identity.displayName ?? "Hara"} t={t} locale={locale}
               disabled={Boolean(disconnected) || view.sending || view.runtimeChanging || view.pendingUnknown} /> : null}
             {questionSlots}
-            {!disconnected && liveTraceSupported ? <WorkspaceReasoningSummary model={model} t={t} /> : null}
+            {!disconnected && liveTraceSupported && theme.appearance.showLiveTrace !== false ? <WorkspaceReasoningSummary model={model} t={t} /> : null}
             {!disconnected && liveTraceSupported ? <AssistantDraft model={model} t={t} follow={followPreview} locale={locale} /> : null}
             <WorkspaceWaiting key={`${scope}:${workspace.conversation.sessionId}`} model={model} t={t} name={agent?.identity.displayName ?? "Hara"} mascot={!agent || agent.kind === "main"} runtime={agent?.runtime.label ?? "Hara"} disabled={Boolean(disconnected) || view.runtimeChanging}
               rateLimit={visibleRateLimit} locale={locale} onViewLog={openLog} showLiveTrace={theme.appearance.showLiveTrace !== false} onSettings={action => { if (action === "change-connection") openConnectionRecovery(); else openSettingsPage("runtimes"); }} /><div ref={end} />
