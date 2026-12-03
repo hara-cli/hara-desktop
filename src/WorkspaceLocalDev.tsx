@@ -44,6 +44,8 @@ import { pausedActionAvailable, readPausedCloseout, type PausedAction } from "./
 import { WorkspaceTaskRecovery } from "./WorkspaceTaskRecovery";
 import { WorkspaceReasoningSummary, WorkspaceTraceResult } from "./WorkspaceLiveTrace";
 import { WorkspaceSavedFileLinks } from "./WorkspaceSavedFileLinks";
+import { WorkspaceDiagramPending, useDrawWorkspaceDiagrams } from "./WorkspaceDiagram";
+import { workspacePendingDiagram } from "./workspace-diagram-markdown";
 import { fileLinkSource, opaqueFileLinkId } from "./workspace-file-links";
 import { WorkspaceConversationLog } from "./WorkspaceConversationLog";
 import { runtimeStageIdentity, runtimeStagesBefore, type RuntimeStageReport } from "./runtime-stage-events";
@@ -312,11 +314,17 @@ export function AssistantDraft({ model, t, follow, locale = "en" }: { model: Wor
   }, [model, preview?.attemptId, preview?.itemId]);
   const previewText = preview?.text.replace(/\r\n?/g, "\n") ?? "";
   const boundary = useMemo(() => workspaceRichStreamBoundary(previewText), [previewText]);
+  const drawing = useDrawWorkspaceDiagrams();
+  const tail = previewText.slice(boundary);
+  const pendingDiagram = useMemo(() => {
+    if (!drawing || !/[`~]/.test(tail)) return null;
+    return workspacePendingDiagram(previewText)?.slice(boundary) ?? null;
+  }, [boundary, drawing, previewText, tail]);
   if (!preview) return null;
   return <div className="wsd-message-group wsd-assistant-draft" data-attempt-id={preview.attemptId} data-preview-seq={preview.seq}>
     <div className="hs-msg wsd-message is-agent"><div ref={bubble} className="hs-bub wsd-bubble wsd-preview-text" aria-label={t("ws.preview.label")}>
       {boundary ? <Md rich text={previewText.slice(0, boundary)} locale={locale} copyCodeLabel={t("copyCode")} copiedLabel={t("taskCopied")} copyFailedLabel={t("copyFailed")} /> : null}
-      {previewText.slice(boundary)}
+      {pendingDiagram === null ? tail : <>{pendingDiagram}<WorkspaceDiagramPending t={t} /></>}
     </div></div>
   </div>;
 }

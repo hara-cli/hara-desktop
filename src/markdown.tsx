@@ -13,6 +13,9 @@ import { makeT, normalizeLocale } from "./i18n";
 import { prepareWorkspaceMarkdown, type WorkspaceCodeCopyTarget } from "./workspace-rich-markdown";
 import type { RenderedFileLink } from "./workspace-file-links";
 import { MessageCopyButton } from "./MessageCopyButton";
+import { WorkspaceDiagramBlock } from "./WorkspaceDiagram";
+import { DIAGRAM_MARKER, workspaceDiagramMarkup } from "./workspace-diagram-markdown";
+import { supportsWorkspaceDiagrams } from "./violet-appearance";
 
 marked.setOptions({ gfm: true, breaks: true });
 
@@ -27,7 +30,7 @@ const CHAT_MARKUP = {
     "sup", "table", "tbody", "td", "th", "thead", "tr", "u", "ul", "var",
   ],
   ALLOWED_ATTR: ["href", "title", "class", "align", "colspan", "rowspan", "start",
-    "type", "checked", "disabled", "open", ...MEDIA_ATTRIBUTES],
+    "type", "checked", "disabled", "open", DIAGRAM_MARKER, ...MEDIA_ATTRIBUTES],
   ALLOW_DATA_ATTR: false,
 };
 
@@ -61,12 +64,21 @@ export function Md({
   const [fileTargets, setFileTargets] = useState<{ node: HTMLElement; link: RenderedFileLink }[]>([]);
   const [codeTargets, setCodeTargets] = useState<WorkspaceCodeCopyTarget[]>([]);
   const [targets, setTargets] = useState<Array<{ node: HTMLElement; path: string; alt: string; kind: "image" | "video" | "file" }>>([]);
-  const html = useMemo(() => {
+  const [diagramTargets, setDiagramTargets] = useState<Array<{ node: HTMLElement; source: string; key: string }>>([]);
+  const t = useMemo(() => makeT(normalizeLocale(locale) ?? "en"), [locale]);
+  const rendered = useMemo(() => {
     try {
-      const parsed = marked.parse(text, { async: false }) as string;
-      if (typeof document === "undefined") return DOMPurify.sanitize(parsed, CHAT_MARKUP);
+      const { html: parsed, sources } = rich && typeof document !== "undefined" && supportsWorkspaceDiagrams()
+        ? workspaceDiagramMarkup(text, fileLinks?.map(link => link.marker))
+        : { html: marked.parse(text, { async: false }) as string, sources: undefined };
+      if (typeof document === "undefined") return { html: DOMPurify.sanitize(parsed, CHAT_MARKUP), sources };
       const template = document.createElement("template");
       template.innerHTML = parsed;
+      for (const node of template.content.querySelectorAll(`[${DIAGRAM_MARKER}]`)) {
+        if (node.tagName !== "DIV" || node.hasChildNodes() || !sources?.has(node.getAttribute(DIAGRAM_MARKER) ?? "")) {
+          node.removeAttribute(DIAGRAM_MARKER);
+        }
+      }
       for (const attribute of MEDIA_ATTRIBUTES) {
         for (const node of template.content.querySelectorAll(`[${attribute}]`)) node.removeAttribute(attribute);
       }
@@ -102,11 +114,30 @@ export function Md({
         if (local !== null && /\.(?:pdf|zip|xlsx|md|txt)$/iu.test(local)) { const placeholder = document.createElement("span");
           placeholder.setAttribute("data-hara-media-source", local); placeholder.setAttribute("data-hara-media-kind", "file"); placeholder.setAttribute("data-hara-media-alt", node.textContent ?? ""); node.replaceWith(placeholder); }
       }
-      return DOMPurify.sanitize(template.innerHTML, CHAT_MARKUP);
+      return { html: DOMPurify.sanitize(template.innerHTML, CHAT_MARKUP), sources };
     } catch {
-      return "";
+      return { html: "", sources: undefined };
     }
-  }, [text, locale]);
+  }, [text, locale, rich, fileLinks]);
+  const { html, sources } = rendered;
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root || !sources?.size) {
+      setDiagramTargets(current => current.length ? [] : current);
+      return;
+    }
+    const matched = new Map<string, HTMLElement[]>();
+    for (const node of root.querySelectorAll<HTMLElement>(`[${DIAGRAM_MARKER}]`)) {
+      const key = node.getAttribute(DIAGRAM_MARKER) ?? "";
+      const matches = matched.get(key);
+      if (matches) matches.push(node);
+      else matched.set(key, [node]);
+    }
+    setDiagramTargets([...sources].flatMap(([key, source]) => {
+      const nodes = matched.get(key);
+      return nodes?.length === 1 ? [{ node: nodes[0], source, key }] : [];
+    }));
+  }, [sources, mediaScope]);
   // React compares this object by identity. Keep it stable so parent metadata/menu renders do not
   // replace the code-copy/media nodes installed by effects. A Workspace scope change replaces the root.
   const markup = useMemo(() => ({ __html: html }), [html]);
@@ -220,6 +251,8 @@ export function Md({
   // fallback to plain text when sanitize/parse produced nothing for non-empty input
   if ((!html && text.trim()) || (fileLinks?.length && typeof document === "undefined")) return <>{fallbackText}</>;
   return <><div key={mediaScope} ref={rootRef} className={rich ? "md md-rich" : "md"} onClick={openLink} onAuxClick={e => { if (e.button === 1) openLink(e); }} dangerouslySetInnerHTML={markup} />
+    {diagramTargets.filter(target => sources?.has(target.key) && target.node.isConnected && rootRef.current?.contains(target.node)).map(({ node, source, key }) =>
+      createPortal(<WorkspaceDiagramBlock source={source} t={t} copy={{ copiedLabel, copyFailedLabel }} />, node, key))}
     {onFileLink ? fileTargets.filter(target => target.node.isConnected && rootRef.current?.contains(target.node)).map(({ node, link }) =>
       createPortal(<button type="button" className="md-file-link" onClick={() => onFileLink(link.id)}>{link.label}</button>, node, link.id)) : null}
     {rich ? codeTargets.filter(target => target.node.isConnected && rootRef.current?.contains(target.node)).map((target, index) =>

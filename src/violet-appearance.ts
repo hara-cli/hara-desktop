@@ -6,6 +6,7 @@ export interface VioletAppearance {
   motion: "system" | "off" | "reduced" | "standard";
   showLiveTrace?: boolean;
   showReasoningSummary?: boolean;
+  drawDiagrams?: boolean;
 }
 export interface SystemVisualPreferences {
   reduceTransparency: boolean | null; increaseContrast: boolean | null;
@@ -18,6 +19,7 @@ export function parseAppearance(value: unknown): VioletAppearance {
   return { darkTheme: input.darkTheme === "obsidian" ? "obsidian" : "violet-glass",
     transparency: typeof input.transparency === "string" && ["off", "standard", "enhanced"].includes(input.transparency) ? input.transparency as VioletAppearance["transparency"] : "system",
     ...(input.showLiveTrace === false ? { showLiveTrace: false } : {}),
+    ...(input.drawDiagrams === false ? { drawDiagrams: false } : {}),
     ...(input.showReasoningSummary === false ? { showReasoningSummary: false } : {}),
     motion: typeof input.motion === "string" && ["off", "reduced", "standard"].includes(input.motion) ? input.motion as VioletAppearance["motion"] : "system" };
 }
@@ -37,9 +39,30 @@ export function loadAppearance(): VioletAppearance {
   try { return parseAppearance(JSON.parse(globalThis.localStorage?.getItem(APPEARANCE_KEY) ?? "null")); }
   catch { return { ...DEFAULT_APPEARANCE }; }
 }
+export function supportsWorkspaceDiagrams(userAgent = globalThis.navigator?.userAgent ?? ""): boolean {
+  return /\bMacintosh\b/u.test(userAgent) && !/\b(?:Windows|iPhone|iPad|Android)\b/u.test(userAgent);
+}
+
+let activeDrawing: boolean | undefined;
+const drawingListeners = new Set<() => void>();
+
+export function workspaceDiagramDrawing(): boolean {
+  return supportsWorkspaceDiagrams() && (activeDrawing ?? (loadAppearance().drawDiagrams !== false));
+}
+
+export function subscribeWorkspaceDiagramDrawing(listener: () => void): () => void {
+  drawingListeners.add(listener);
+  return () => { drawingListeners.delete(listener); };
+}
+
 let currentSystemVisuals = { ...UNKNOWN_SYSTEM_VISUALS };
 export function applyAppearance(value: VioletAppearance, system: SystemVisualPreferences = currentSystemVisuals): void {
   currentSystemVisuals = system;
+  const drawing = value.drawDiagrams !== false;
+  if (activeDrawing !== drawing) {
+    activeDrawing = drawing;
+    drawingListeners.forEach(listener => listener());
+  }
   if (typeof document === "undefined") return;
   Object.assign(document.documentElement.dataset, resolveAppearance(value, system), { transparencyPreference: value.transparency, motionPreference: value.motion });
 }

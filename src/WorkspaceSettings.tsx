@@ -14,6 +14,8 @@ import { runtimeStageIdentity, type RuntimeStageReport } from "./runtime-stage-e
 import type { WorkspaceDevModel, WorkspaceDevSnapshot } from "./workspace-dev-state";
 import WorkspaceRuntimeSettings from "./WorkspaceRuntimeSettings";
 import { WorkspaceDefaultRuntime } from "./WorkspaceDefaultRuntime";
+import { ToggleSwitch } from "./ToggleSwitch";
+import { supportsWorkspaceDiagrams } from "./violet-appearance";
 import { WorkspaceAppearanceAdvanced, WorkspaceConnections, WorkspaceFeaturePanel, WorkspaceThemeSettings, type useStableWorkspaceTheme } from "./WorkspaceSettingsPanels";
 import { WorkspaceSoftwareUpdate, WorkspaceUpdateNotice, type DesktopVersionInfo } from "./WorkspaceSoftwareUpdate";
 import type { UpdateAvailability } from "./desktop-update-session";
@@ -171,7 +173,11 @@ export function SettingsContent({ model, mainModel, initialPage, root, productio
             {/* Options come from the registry; only `stable` languages are offered (Jeff decision Q7).
                 zh-Hant is beta for this release: the translations ship in the locale JSON and the
                 contract test still checks them, but the picker must not offer them yet. */}
-            {selectableLanguages().map(language => <option key={language.tag} value={language.tag}>{language.nativeName}</option>)}</select></label><WorkspaceAppearanceAdvanced theme={theme} locale={locale} liveTrace={model.supportsLiveTrace?.() === true} reasoningSummary={mainModel?.supportsReasoningSummary?.() === true} /></div> : page === "updates" ? <WorkspaceSoftwareUpdate controller={updater} info={versionInfo} availability={updateAvailability} onRetry={retryUpdateVersion} />
+            {selectableLanguages().map(language => <option key={language.tag} value={language.tag}>{language.nativeName}</option>)}</select></label>
+          {supportsWorkspaceDiagrams() ? <div className="wss-setting-row"><span>{t("ws.diagram.preference")} <small className="wss-diagram-hint">{t("ws.diagram.preferenceHint")}</small></span>
+            <ToggleSwitch label={t("ws.diagram.preference")} checked={theme.appearance.drawDiagrams !== false}
+              onCheckedChange={drawDiagrams => theme.changeAppearance({ drawDiagrams })} /></div> : null}
+          <WorkspaceAppearanceAdvanced theme={theme} locale={locale} liveTrace={model.supportsLiveTrace?.() === true} reasoningSummary={mainModel?.supportsReasoningSummary?.() === true} /></div> : page === "updates" ? <WorkspaceSoftwareUpdate controller={updater} info={versionInfo} availability={updateAvailability} onRetry={retryUpdateVersion} />
         : page === "logs" ? <div className="wss-page-card">
           {!selectedLogChat ? <p role="status">{t("ws.trace.pickChat")}</p>
             : !logs?.reports.length ? <p role="status">{t("ws.trace.noSavedLog")}</p>

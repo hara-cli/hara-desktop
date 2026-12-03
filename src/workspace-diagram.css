@@ -1,0 +1,125 @@
+.wsd-diagram {
+  margin: 0.75em 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--hara-border-default);
+  border-radius: var(--hara-radius-md);
+  background: var(--hara-bg-surface);
+}
+
+.wsd-diagram-header, .wsd-diagram-zoom-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--hara-border-subtle);
+}
+
+.wsd-diagram-header > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-end: auto;
+  color: var(--hara-text-secondary);
+}
+
+.wsd-diagram-header svg, .wsd-diagram-enlarge svg, .wsd-diagram-zoom-toolbar svg {
+  width: 16px;
+  height: 16px;
+}
+
+.wsd-diagram-view {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.wsd-diagram-view button, .wsd-diagram-enlarge, .wsd-diagram-zoom-toolbar button {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 7px;
+  min-height: 26px;
+  border: 1px solid var(--hara-border-default);
+  border-radius: var(--hara-radius-sm);
+  background: var(--hara-bg-content);
+  color: var(--hara-text-primary);
+  font: inherit;
+}
+
+.wsd-diagram-view button[aria-pressed="true"] {
+  background: var(--hara-bg-selected);
+  font-weight: 600;
+}
+
+.wsd-diagram :is(button, pre):focus-visible, .wsd-diagram-zoom :is(button, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--hara-focus-ring);
+  outline-offset: -2px;
+}
+
+.wsd-diagram .wsd-diagram-canvas {
+  min-height: 112px;
+  max-height: 480px;
+  width: 100%;
+}
+
+.wsd-diagram-frame {
+  display: block;
+  border: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.wsd-diagram-pending {
+  display: grid;
+  min-height: 112px;
+  place-items: center;
+  color: var(--hara-text-secondary);
+}
+
+.wsd-diagram .wsd-diagram-failure {
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--hara-warning-soft);
+  color: var(--hara-text-primary);
+}
+
+.wsd-diagram pre {
+  max-height: 480px;
+  overflow: auto;
+}
+
+.wsd-diagram-zoom {
+  width: min(880px, calc(100vw - 40px));
+  max-width: calc(100vw - 40px);
+  background: var(--hara-bg-elevated);
+  color: var(--hara-text-primary);
+  border: 1px solid var(--hara-border-default);
+  border-radius: var(--hara-radius-lg);
+  box-shadow: var(--hara-glass-b-shadow);
+  padding: 0;
+}
+
+.wsd-diagram-zoom::backdrop {
+  background: var(--hara-overlay, rgba(0, 0, 0, 0.42));
+}
+
+.wsd-diagram-zoom-toolbar {
+  justify-content: flex-end;
+}
+
+.wsd-diagram-zoom-scroll {
+  max-height: min(70vh, 650px);
+  overflow: auto;
+}
+
+.wsd-diagram-zoom-toolbar button:disabled {
+  opacity: 0.45;
+}
+
+.wss-setting-row .wss-diagram-hint {
+  display: block;
+  color: var(--hara-text-secondary);
+}
