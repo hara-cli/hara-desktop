@@ -259,6 +259,7 @@ test("admission reasons only preserve closed matching runtime-kind combinations"
   for (const [runtime, kind, admissionReason] of [
     ["gemini", "runtime_permission_denied", "prompt_reference_refused"],
     ["cursor", "runtime_permission_denied", "prompt_reference_refused"],
+    ["agy", "runtime_permission_denied", "prompt_reference_refused"],
     ["copilot", "runtime_permission_denied", "copilot_paused"],
     ["claude", "runtime_failed", "instruction_import_unverified"],
     ["gemini", "runtime_failed", "instruction_import_unverified"],

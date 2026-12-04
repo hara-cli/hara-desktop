@@ -494,6 +494,7 @@ test("native admission accepts a negotiated reason for the current terminal atte
   for (const [id, engine, admissionReason, kind] of [
     ["gemini", "Gemini", "prompt_reference_refused", "runtime_permission_denied"],
     ["cursor", "Cursor", "prompt_reference_refused", "runtime_permission_denied"],
+    ["agy", "Antigravity", "prompt_reference_refused", "runtime_permission_denied"],
     ["copilot", "Copilot", "copilot_paused", "runtime_permission_denied"],
     ["claude", "Claude", "instruction_import_unverified", "runtime_failed"],
     ["gemini", "Gemini", "instruction_import_unverified", "runtime_failed"],

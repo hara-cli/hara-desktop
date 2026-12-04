@@ -100,7 +100,7 @@ export function currentRuntimeAdmission(view: WorkspaceDevView, reports: readonl
   const c = w.conversation;
   if (c.state !== "blocked" && c.state !== "error") return null;
   const id = w.agents.find(agent => agent.agentId === w.selectedAgentId && agent.state === "active")?.runtime.id;
-  if (id !== "gemini" && id !== "cursor" && id !== "copilot" && id !== "claude") return null;
+  if (id !== "gemini" && id !== "cursor" && id !== "copilot" && id !== "claude" && id !== "agy") return null;
   const diagnostic = parseRuntimeFailure(c.blockReason, id);
   if (!diagnostic?.admissionReason) return null;
   const report = currentWaitReport(c, reports, null);
@@ -111,7 +111,7 @@ export function currentRuntimeAdmission(view: WorkspaceDevView, reports: readonl
   return { report, reason: diagnostic.admissionReason, engine: ADMISSION_ENGINE_NAMES[id] };
 }
 
-const ADMISSION_ENGINE_NAMES = { gemini: "Gemini", cursor: "Cursor", copilot: "Copilot", claude: "Claude" } as const;
+const ADMISSION_ENGINE_NAMES = { gemini: "Gemini", cursor: "Cursor", copilot: "Copilot", claude: "Claude", agy: "Antigravity" } as const;
 
 const PROVIDER_FAILURES = ["subscription", "billing", "auth", "rate_limited", "timeout", "network", "invalid_request", "server", "unknown"] as const;
 type ProviderFailureKind = typeof PROVIDER_FAILURES[number];

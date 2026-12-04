@@ -7,7 +7,7 @@ type RuntimeAdmissionReason = "prompt_reference_refused" | "copilot_paused" | "i
 export const RUNTIME_FAILURE_KINDS = ["not_installed", "version_incompatible", "runtime_auth_required", "runtime_auth_rejected", "runtime_network", "runtime_proxy", "invalid_model", "runtime_quota", "runtime_rate_limit", "runtime_permission_denied", "runtime_crashed", "project_not_trusted", "timeout", "spawn_failed", "runtime_failed"] as const;
 export type RuntimeFailureKind = typeof RUNTIME_FAILURE_KINDS[number];
 export interface RuntimeFailureDiagnostic {
-  runtime: "pi" | "codex" | "claude" | "opencode" | "gemini" | "kimi" | "copilot" | "cursor" | "grok";
+  runtime: "pi" | "codex" | "claude" | "opencode" | "gemini" | "kimi" | "copilot" | "cursor" | "grok" | "agy";
   kind: RuntimeFailureKind;
   admissionReason?: RuntimeAdmissionReason;
   version: string | null;
@@ -73,7 +73,7 @@ export function parseRuntimeFailure(error: string | null | undefined, runtimeId?
     || Object.keys(row).some(field => !FIELDS.includes(field) && field !== "extensionsIsolation" && field !== "errorFirstLine" && field !== "rpcMethod" && field !== "rpcTimeoutMs" && field !== "admissionReason")) return null;
   if (Object.prototype.hasOwnProperty.call(row, "errorFirstLine") && !validErrorFirstLine(row.errorFirstLine)) return null;
   if (Object.prototype.hasOwnProperty.call(row, "extensionsIsolation") && (!["kimi", "copilot", "cursor", "grok"].includes(String(row.runtime)) || row.extensionsIsolation !== "inherited")) return null;
-  if (row.runtime !== "pi" && row.runtime !== "codex" && row.runtime !== "claude" && row.runtime !== "opencode" && row.runtime !== "gemini" && row.runtime !== "kimi" && row.runtime !== "copilot" && row.runtime !== "cursor" && row.runtime !== "grok") return null;
+  if (row.runtime !== "pi" && row.runtime !== "codex" && row.runtime !== "claude" && row.runtime !== "opencode" && row.runtime !== "gemini" && row.runtime !== "kimi" && row.runtime !== "copilot" && row.runtime !== "cursor" && row.runtime !== "grok" && row.runtime !== "agy") return null;
   if (runtimeId !== undefined && row.runtime !== runtimeId) return null;
   const hasRpc = Object.prototype.hasOwnProperty.call(row, "rpcMethod") || Object.prototype.hasOwnProperty.call(row, "rpcTimeoutMs");
   if (hasRpc && (row.runtime !== "codex" || !RPC_METHODS.includes(String(row.rpcMethod))
@@ -90,7 +90,7 @@ export function parseRuntimeFailure(error: string | null | undefined, runtimeId?
   const reason = row.admissionReason;
   const admissionReason = (
     row.kind === "runtime_permission_denied" && (
-      reason === "prompt_reference_refused" && (row.runtime === "gemini" || row.runtime === "cursor")
+      reason === "prompt_reference_refused" && (row.runtime === "gemini" || row.runtime === "cursor" || row.runtime === "agy")
       || reason === "copilot_paused" && row.runtime === "copilot"
     )
     || row.kind === "runtime_failed" && reason === "instruction_import_unverified" && (row.runtime === "claude" || row.runtime === "gemini")
