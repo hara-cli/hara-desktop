@@ -1,6 +1,7 @@
 import type { MessageTimingReport } from "./message-timing.ts";
 import { runtimeStageActivities, type RuntimeStageReport, type RuntimeStageActivity, type RuntimeStageFailure } from "./runtime-stage-events.ts";
-import type { WorkspaceDevSnapshot } from "./workspace-dev-state.ts";
+import { parseRuntimeFailure } from "./runtime-failure.ts";
+import type { WorkspaceDevSnapshot, WorkspaceDevView } from "./workspace-dev-state.ts";
 export type WaitConversation = WorkspaceDevSnapshot["conversation"];
 export type WaitPhase = "idle" | "preparing" | "queued" | "spawn" | "recovering" | "thinking" | "tool" | "approval" | "question" | "output" | "finalizing" | "completed" | "failed" | "cancelled" | "unknown";
 export type TimingAction = "stop" | "login" | "retry" | "new-session" | "runtime-settings" | "proxy-settings" | "model-settings" | "change-connection" | "verify";
@@ -91,6 +92,26 @@ export function currentWaitReport(conversation: WaitConversation, reports: reado
     && row.sessionId === conversation.sessionId && (!local?.attemptId || row.attemptId === local.attemptId));
   return rows[rows.length - 1];
 }
+/** The Core hold is pre-launch. Other Copilot permission failures retain their normal diagnostic. */
+export function currentCopilotPause(view: WorkspaceDevView, reports: readonly RuntimeStageReport[], requestPending: boolean): RuntimeStageReport | null {
+  const w = view.workspace;
+  if (!w || w.syntheticOnly !== false || w.executionMode !== "workspace"
+    || view.loading || view.runtimeChanging || view.freshTask || view.sending || view.pendingUnknown || requestPending) return null;
+  const c = w.conversation;
+  if (!["blocked", "error"].includes(c.state)
+    || !w.agents.some(agent => agent.agentId === w.selectedAgentId && agent.state === "active" && agent.runtime.id === "copilot")) return null;
+  const report = currentWaitReport(c, reports, null);
+  if (!report || report.workspaceId !== w.workspaceId || report.resourceGeneration !== w.resourceGeneration
+    || report.agentId !== w.selectedAgentId || report.runtime.id !== "copilot" || report.state !== "error"
+    || report.errorKind !== "runtime_permission_denied" || report.runtime.loginSource !== "unknown"
+    || report.runtime.version !== null || report.runtime.model !== null || report.runtime.effort !== null
+    || report.events.some(event => event.kind === "spawn" || event.kind === "model_roundtrip")) return null;
+  const diagnostic = parseRuntimeFailure(c.blockReason, "copilot");
+  return diagnostic?.kind === "runtime_permission_denied" && diagnostic.extensionsIsolation === "inherited"
+    && diagnostic.homeMatchesAccount === null && diagnostic.elapsedMs === 0 && diagnostic.retryAtMs === 0
+    && diagnostic.consecutiveFailures === 0 && diagnostic.errorFirstLine === undefined ? report : null;
+}
+
 const PROVIDER_FAILURES = ["subscription", "billing", "auth", "rate_limited", "timeout", "network", "invalid_request", "server", "unknown"] as const;
 type ProviderFailureKind = typeof PROVIDER_FAILURES[number];
 

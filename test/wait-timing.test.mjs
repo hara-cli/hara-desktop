@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";
-import { LocalWaitClock, waitScope, deriveWaitingView, timingSummary, timingVerified, failureActions, currentWaitReport, waitSnapshotPending } from "../src/wait-timing.ts";
+import { LocalWaitClock, waitScope, deriveWaitingView, timingSummary, timingVerified, failureActions, currentCopilotPause, currentWaitReport, waitSnapshotPending } from "../src/wait-timing.ts";
 import { WorkspaceDevModel } from "../src/workspace-dev-state.ts";
 import { RATE_LIMIT_WAIT_CAPABILITY, readRateLimit } from "../src/workspace-rate-limit.ts";
 import { localInteractionClock } from "../src/workspace-interaction-lifecycle.ts";
@@ -470,4 +470,39 @@ test("native Claude failure uses the current attempt, the existing failure row, 
   conversation = {...conversation, providerOutcome: {kind: "billing", httpStatus: 402, retryable: false}};
   assert.match(render(), /data-wait-failure="billing"/);
   assert.doesNotMatch(render(), /data-claude-reset-time/);
+});
+
+test("Copilot's pause requires the selected terminal refusal and its pre-launch evidence", () => {
+  const diagnostic = {runtime: "copilot", extensionsIsolation: "inherited", kind: "runtime_permission_denied",
+    version: "0.0.400", loginSource: "host", homeMatchesAccount: null, elapsedMs: 0, retryAtMs: 0, consecutiveFailures: 0};
+  const marker = (value = diagnostic) => "hara_runtime_failure_v1=" + JSON.stringify(value);
+  const conversation = c({state: "blocked", blockReason: marker()});
+  const stage = report({state: "error", durationMs: 90, errorKind: "runtime_permission_denied",
+    runtime: {id: "copilot", loginSource: "unknown", version: null, model: null, effort: null},
+    events: [event({kind: "complete", phase: "mark", call: null})]});
+  const selected = {agentId: ids.agentId, state: "active", runtime: {id: "copilot"}};
+  const workspace = {workspaceId: ids.workspaceId, resourceGeneration: ids.resourceGeneration,
+    selectedAgentId: ids.agentId, syntheticOnly: false, executionMode: "workspace", conversation, agents: [selected]};
+  const view = {workspace};
+  assert.equal(currentCopilotPause(view, [stage], false), stage);
+  assert.equal(currentCopilotPause(view, [stage], true), null);
+  for (const state of ["running", "completed", "cancelled"]) {
+    assert.equal(currentCopilotPause({workspace: {...workspace, conversation: {...conversation, state}}}, [stage], false), null);
+  }
+  for (const field of ["loading", "freshTask", "runtimeChanging", "sending", "pendingUnknown"]) {
+    assert.equal(currentCopilotPause({workspace, [field]: true}, [stage], false), null);
+  }
+  for (const blockReason of ["runtime_permission_denied", marker({...diagnostic, runtime: "cursor"}),
+    marker({...diagnostic, kind: "runtime_auth_required"}), marker({...diagnostic, homeMatchesAccount: true}),
+    marker({...diagnostic, elapsedMs: 42}), marker({...diagnostic, errorFirstLine: "Earlier permission error"}),
+    marker({...diagnostic, raw: "unexpected field"})]) {
+    assert.equal(currentCopilotPause({workspace: {...workspace, conversation: {...conversation, blockReason}}}, [stage], false), null);
+  }
+  assert.equal(currentCopilotPause({workspace: {...workspace, agents: [{...selected, runtime: {id: "cursor"}}]}}, [stage], false), null);
+  for (const mismatch of [{runId: uuid(93)}, {sessionId: uuid(93)}, {resourceGeneration: uuid(93)},
+    {workspaceId: "ws_" + uuid(93)}, {agentId: "ag_" + uuid(93)}, {runtime: {...stage.runtime, model: "fixture"}},
+    {events: [event({kind: "spawn"})]}, {events: [event()]}]) {
+    assert.equal(currentCopilotPause(view, [{...stage, ...mismatch}], false), null);
+  }
+  assert.equal(currentCopilotPause(view, [stage, {...stage, historyStart: 1, attemptId: uuid(94), state: "running"}], false), null);
 });

@@ -1734,6 +1734,7 @@
   "ws.wait.copy": "复制诊断",
   "ws.wait.copyFailed": "无法复制，请选择下方文字",
   "ws.wait.default": "默认",
+  "ws.wait.copilotPaused": "Copilot 已暂停使用。我们正在核实它是否会自行读取对话中提到的文件，修复后将恢复使用。",
   "ws.wait.claude.host_login_required": "Hara 未检测到这台电脑上的 Claude Code 登录。如需登录，请在终端运行 {command}。必要时解锁钥匙串，再手动重试。",
   "ws.wait.claude.credentials_rejected": "Claude Code 拒绝了登录。请检查所选的登录来源，再重试。",
   "ws.wait.claude.account_action_required": "Claude Code 帐号需要处理。请查看帐号和组织状态。",
