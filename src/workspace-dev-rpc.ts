@@ -3,6 +3,7 @@ import { parseWorkspaceAssistantPreview, type WorkspaceAssistantPreview } from "
 import { FOLDER_ACCESS_CAPABILITY } from "./workspace-folder-grants.ts";
 import { QUESTION_WITHDRAWAL_CAPABILITY } from "./workspace-interaction-lifecycle.ts";
 import { RATE_LIMIT_WAIT_CAPABILITY } from "./workspace-rate-limit.ts";
+import { CLAUDE_OUTCOME_CAPABILITY } from "./claude-outcome.ts";
 import { PAUSED_CLOSEOUT_CAPABILITY } from "./workspace-paused-closeout.ts";
 import { LIVE_TRACE_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY, REASONING_SUMMARY_CAPABILITY } from "./workspace-live-trace.ts";
 import { parseMessageTimingInput, type MessageTimingInput } from "./message-timing.ts";
@@ -74,7 +75,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
     });
     const publicLiveTrace = ENABLE_LIVE_TRACE && this.production;
     const fileLinks = this.production && opaqueFileLinkId(fileLinkBindingId);
-    const chatWork = this.production && privateChat;
+    const localPrivate = this.production && privateChat;
     const result = await this.request<{
       capabilities: string[];
       syntheticOnly: boolean;
@@ -96,7 +97,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
         ...(ENABLE_LIVE_TRACE ? [LIVE_TRACE_CAPABILITY] : []),
         ...(publicLiveTrace ? [REASONING_SUMMARY_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY] : []),
         ...(fileLinks ? [FILE_LINKS_CAPABILITY] : []),
-        ...(chatWork ? [CHAT_WORK_CAPABILITY, CHAT_WORK_COMMANDS_CAPABILITY] : []),
+        ...(localPrivate ? [CHAT_WORK_CAPABILITY, CHAT_WORK_COMMANDS_CAPABILITY, CLAUDE_OUTCOME_CAPABILITY] : []),
       ],
     });
     const capabilities = Array.isArray(result.capabilities) && result.capabilities.length <= 128
@@ -112,8 +113,9 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
       && (![REASONING_SUMMARY_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY].includes(capability)
         || (publicLiveTrace && capabilities.includes(LIVE_TRACE_CAPABILITY)))
       && (capability !== FILE_LINKS_CAPABILITY || fileLinks)
-      && (capability !== CHAT_WORK_CAPABILITY || chatWork)
-      && (capability !== CHAT_WORK_COMMANDS_CAPABILITY || (chatWork && capabilities.includes(CHAT_WORK_CAPABILITY)))));
+      && (capability !== CHAT_WORK_CAPABILITY || localPrivate)
+      && (capability !== CLAUDE_OUTCOME_CAPABILITY || localPrivate)
+      && (capability !== CHAT_WORK_COMMANDS_CAPABILITY || (localPrivate && capabilities.includes(CHAT_WORK_CAPABILITY)))));
     this.platform = parseRuntimePlatform(result.runtimePlatform);
     if (this.capabilities.has("workspace.message-timing.v1")) {
       const began = performance.now();

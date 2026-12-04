@@ -354,3 +354,23 @@ test("command cards require the private production handshake and both acknowledg
     client.close();
   }
 });
+
+test("native Claude outcomes require both a production private offer and a Core echo", async () => {
+  const capability = "workspace.runtime.claude-outcome.v1";
+  for (const [formal, privateChat, echoed] of [[true, true, true], [true, true, false], [true, false, true], [false, true, true]]) {
+    const connection = formal ? { ...info(), syntheticOnly: false, executionMode: "workspace" } : info();
+    const client = new WorkspaceDevConnectionClient(connection, () => {});
+    const socket = Socket.instances.at(-1);
+    const ready = client.initialize(connection.token, undefined, privateChat);
+    socket.open();
+    await tick();
+    assert.equal(socket.sent[0].params.clientCapabilities.includes(capability), formal && privateChat);
+    socket.reply(socket.sent[0].id, {
+      capabilities: [formal ? "workspace.v1" : "workspace.local-dev.v2", ...(echoed ? [capability] : [])],
+      executionMode: formal ? "workspace" : "synthetic", syntheticOnly: !formal,
+    });
+    await ready;
+    assert.equal(client.supportsCapability(capability), formal && privateChat && echoed);
+    client.close();
+  }
+});

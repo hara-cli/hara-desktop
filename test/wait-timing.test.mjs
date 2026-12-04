@@ -94,7 +94,7 @@ test("a push arriving during refresh schedules another snapshot and retains fina
  assert.equal(reads,2);assert.equal(f.model.getSnapshot().workspace.conversation.messageTimings[0].points.T9,8000);
 });
 const require=createRequire(import.meta.url),root=fileURLToPath(new URL("../",import.meta.url));
-const bundle=await build({stdin:{contents:'export { Transcript } from "./src/WorkspaceLocalDev.tsx";export { WorkspaceWaiting, friendlyTool } from "./src/WorkspaceWaitTiming.tsx"; export { currentProviderFailure, waitFailureKind } from "./src/wait-timing.ts";',resolveDir:root,loader:"tsx"},bundle:true,format:"cjs",platform:"node",jsx:"automatic",external:["react"],loader:{".css":"empty",".svg":"dataurl"},write:false});
+const bundle=await build({stdin:{contents:'export { Transcript } from "./src/WorkspaceLocalDev.tsx";export { WorkspaceWaiting, compactFailureHandled, friendlyTool } from "./src/WorkspaceWaitTiming.tsx"; export { currentProviderFailure, waitFailureKind } from "./src/wait-timing.ts";',resolveDir:root,loader:"tsx"},bundle:true,format:"cjs",platform:"node",jsx:"automatic",external:["react"],loader:{".css":"empty",".svg":"dataurl"},write:false});
 const module={exports:{}};new Function("require","module","exports",bundle.outputFiles[0].text)(require,module,module.exports);
 const React=require("react"),{renderToStaticMarkup}=require("react-dom/server");
 test("normal chat shows one menu entry and keeps technical details out of the timeline",()=>{
@@ -403,4 +403,71 @@ test("runtime-stage rate-limit retry accepts only the typed wait metadata", () =
   for (const bad of [{ ...mark, raw: "private" }, { ...mark, errorKind: "timeout" },
     { ...mark, resetAt: "today" }, { ...mark, waitedOnce: "true" }, { ...mark, waitedOnce: undefined }])
     assert.equal(parseRuntimeStageReport(report({ events: [bad] })), null);
+});
+
+test("native Claude failure uses the current attempt, the existing failure row, and only a verified reset", () => {
+  const terminal = report({state: "blocked", durationMs: 500, errorKind: "runtime_failed",
+    runtime: { ...report().runtime, id: "claude", loginSource: "host" }});
+  const resetAtMs = Date.now() + 60_000;
+  const quota = {runtime: "claude", loginSource: "host", runId: ids.runId, attemptId: ids.attemptId,
+    kind: "rate_limited", reason: "usage_window_exhausted", httpStatus: 429, retryable: true, resetAtMs};
+  const login = {runtime: "claude", loginSource: "host", runId: ids.runId, attemptId: ids.attemptId,
+    kind: "auth", reason: "host_login_required", httpStatus: null, retryable: false};
+  const marker = "runtime_auth_required";
+  let conversation = c({state: "blocked", runtimeProviderOutcome: quota, resumeAdmission: {allowed: true}, blockReason: marker});
+  const w = {workspaceId: ids.workspaceId, resourceGeneration: ids.resourceGeneration, selectedAgentId: ids.agentId,
+    syntheticOnly: false, executionMode: "workspace", approvals: [], agents: [{agentId: ids.agentId, state: "active", runtime: {id: "claude"}}]};
+  let flags = {}, supported = true, reportsForView = [terminal];
+  const never = () => { assert.fail("render must not make an RPC"); };
+  const model = {
+    getSnapshot: () => ({workspace: {...w, conversation}, ...flags}), runtimeStageReports: () => reportsForView,
+    supportsClaudeOutcome: () => supported, supportsProviderOutcome: () => true, supportsNativeSessions: () => true,
+    folderAccessScope: () => null, subscribeWaitTiming: () => () => {}, subscribeAssistantPreview: () => () => {},
+    subscribeLiveTrace: () => () => {}, getWaitTimingSnapshot: () => null, getAssistantPreviewSnapshot: () => null,
+    getLiveTraceSnapshot: () => null, refresh: never, cancel: never, send: never,
+  };
+  const render = (locale = "en") => renderToStaticMarkup(React.createElement(module.exports.WorkspaceWaiting, {
+    model, t: makeT(locale), locale, name: "Fixture", runtime: "Claude", disabled: false, onSettings: never,
+  }));
+  assert.match(render(), /data-wait-failure="claude".*data-claude-reset-time/s);
+  assert.match(render(), /<button[^>]*disabled="">Retry<\/button>/);
+  for (const outcome of [
+    {...quota, resetAtMs: undefined}, {...quota, resetAtMs: Date.now() - 1}, {...quota, resetAtMs: Date.now() + 8 * 86_400_000},
+  ]) {
+    conversation = {...conversation, runtimeProviderOutcome: outcome};
+    assert.match(render(), /data-wait-failure="claude"/);
+    assert.doesNotMatch(render(), /data-claude-reset-time/);
+  }
+  conversation = {...conversation, runtimeProviderOutcome: login};
+  for (const lang of ["en", "zh-Hans", "zh-Hant"]) {
+    const html = render(lang);
+    assert.match(html, /data-wait-failure="claude".*claude auth login/s);
+    assert.doesNotMatch(html, /<button[^>]*>[^<]*claude auth login/);
+  }
+  for (const outcome of [
+    {...quota, attemptId: uuid(99)}, {...quota, runId: uuid(99)}, {...quota, httpStatus: 429.5},
+    {...quota, kind: "timeout"}, {...quota, reason: "raw_failure"}, {...quota, resetAtMs: "later"}, {...quota, raw: "PRIVATE_SENTINEL"},
+    {...login, resetAtMs}, {...login, loginSource: "isolated"},
+  ]) {
+    conversation = {...conversation, runtimeProviderOutcome: outcome};
+    assert.doesNotMatch(render(), /data-wait-failure="claude"|data-claude-reset-time|PRIVATE_SENTINEL/);
+  }
+  conversation = {...conversation, runtimeProviderOutcome: quota};
+  for (const mismatch of [{agentId: uuid(99)}, {workspaceId: "ws_" + uuid(99)}, {resourceGeneration: uuid(99)}, {sessionId: uuid(99)}, {state: "running"}]) {
+    reportsForView = [{...terminal, ...mismatch}];
+    assert.doesNotMatch(render(), /data-wait-failure="claude"|data-claude-reset-time/);
+  }
+  reportsForView = [terminal, {...terminal, attemptId: uuid(91), historyStart: 1}];
+  assert.doesNotMatch(render(), /data-wait-failure="claude"|data-claude-reset-time/, "same run with a newer attempt");
+  reportsForView = [terminal];
+  for (const flag of ["freshTask", "sending", "pendingUnknown", "runtimeChanging", "loading"]) {
+    flags = {[flag]: true};
+    assert.doesNotMatch(render(), /data-wait-failure="claude"|data-claude-reset-time/);
+  }
+  flags = {};
+  supported = false;
+  assert.equal(module.exports.compactFailureHandled(conversation, terminal), false, "the existing marker owns legacy recovery");
+  conversation = {...conversation, providerOutcome: {kind: "billing", httpStatus: 402, retryable: false}};
+  assert.match(render(), /data-wait-failure="billing"/);
+  assert.doesNotMatch(render(), /data-claude-reset-time/);
 });

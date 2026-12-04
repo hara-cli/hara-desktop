@@ -9,6 +9,7 @@ import { workspaceErrorState } from "./core-i18n.ts";
 import { workspaceMediaMimeAllowed } from "./workspace-media.ts";
 import type { WorkspaceMedia, WorkspaceMediaDescription } from "./workspace-media";
 import { LocalWaitClock, waitScope } from "./wait-timing.ts";
+import { CLAUDE_OUTCOME_CAPABILITY } from "./claude-outcome.ts";
 import { parseContextCompactions, type ContextCompactionView } from "./context-compaction.ts";
 import { parseWorkspaceAssistantPreview, type WorkspaceAssistantPreview } from "./assistant-preview.ts";
 import { FOLDER_ACCESS_CAPABILITY, FOLDER_DECISIONS, FOLDER_GRANTS_CAPABILITY, folderDecisionResult, folderGrantView,
@@ -123,6 +124,7 @@ export interface WorkspaceDevSnapshot { workspaceId: string; resourceGeneration:
     folderAccessRequest?: unknown;
     nativeSessionFailure?: unknown;
     providerOutcome?: unknown;
+    runtimeProviderOutcome?: unknown;
     pausedCloseout?: unknown;
     rateLimit?: unknown;
     connectionRecovery?: unknown;
@@ -261,6 +263,10 @@ export class WorkspaceDevModel {
     return linkScope === this.fileLinkScope() && this.chatWorkReply(scope, report, historyIndex, text) ? chatWorkReferenceId(value) : null;
   }
   supportsPausedCloseout(): boolean { return this.rpc.supportsCapability?.(PAUSED_CLOSEOUT_CAPABILITY) === true; }
+  supportsClaudeOutcome(): boolean {
+    return !this.settingsOnly && !this.syntheticOnly && this.executionMode === "workspace"
+      && this.rpc.supportsCapability?.(CLAUDE_OUTCOME_CAPABILITY) === true;
+  }
   supportsProviderOutcome(): boolean { return this.rpc.supportsCapability?.("workspace.provider-outcome.v1") === true; }
   supportsLiveTrace(): boolean { return this.rpc.supportsCapability?.(LIVE_TRACE_CAPABILITY) === true; }
   supportsReasoningSummary(): boolean {

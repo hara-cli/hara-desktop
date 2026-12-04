@@ -1,4 +1,5 @@
-import { localInteractionClock } from "./workspace-interaction-lifecycle";
+import { currentClaudeOutcome, currentClaudeReset, type ClaudeOutcome } from "./claude-outcome";
+import { localInteractionClock, localInteractionTime } from "./workspace-interaction-lifecycle";
 import { readRateLimit, type WorkspaceRateLimit } from "./workspace-rate-limit";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { makeT } from "./i18n";
@@ -34,14 +35,15 @@ function useWaiting(model: WorkspaceDevModel) {
   useEffect(() => { if (derived?.nextWakeMs == null) return;
     const timer = setTimeout(() => wake(value => value + 1), derived.nextWakeMs); return () => clearTimeout(timer);
   }, [local, derived?.phase, derived?.hint, derived?.nextWakeMs]);
-  return { view, w, report, derived, folderWaiting, requestPending, nativeOrigin };
+  return { view, w, report, reports, derived, folderWaiting, requestPending, nativeOrigin };
 }
 export function WorkspaceOptimisticMessage({ model, t }: { model: WorkspaceDevModel; t: T }) {
   const text = useSyncExternalStore(model.subscribeWaitTiming, model.getOptimisticMessage, noPreview);
   return text ? <div className="hs-msg me wsd-message is-user wsd-optimistic"><div className="hs-bub wsd-bubble">{text}<small>{t("ws.wait.sending")}</small></div></div> : null;
 }
 export function compactFailureHandled(c: WaitConversation, report?: RuntimeStageReport, providerFailure = false, nativeOrigin = false): boolean {
-  return Boolean(!nativeOrigin && (report?.errorKind || providerFailure) && ["error", "blocked", "needs_recovery"].includes(c.state)
+  const claudeMarker = report?.runtime.id === "claude" && runtimeTurnFailure(c.blockReason, "claude");
+  return Boolean(!nativeOrigin && (providerFailure || report?.errorKind && !claudeMarker) && ["error", "blocked", "needs_recovery"].includes(c.state)
     && c.nativeSession?.status !== "recovery_needed" && c.nativeSession?.status !== "new_session_required");
 }
 function WorkspaceRateLimitStatus({ rate, workspace, model, t, locale, disabled, canResume, onConnection, onViewLog }: {
@@ -95,9 +97,23 @@ function WorkspaceRateLimitStatus({ rate, workspace, model, t, locale, disabled,
   </div>;
 }
 
+function useClaudeReset(outcome: ClaudeOutcome | null): number | null {
+  const [, wake] = useState(0);
+  const resetAt = currentClaudeReset(outcome, Date.now());
+  useEffect(() => {
+    if (resetAt === null) return;
+    const timer = setTimeout(() => wake(value => value + 1), Math.max(0, resetAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [resetAt]);
+  return resetAt;
+}
+
 export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings, onViewLog, showLiveTrace = true, mascot = false, rateLimit, locale }: { model: WorkspaceDevModel; t: T; name: string; runtime: string; disabled: boolean; onSettings(action: TimingAction): void; onViewLog?: (report: RuntimeStageReport) => void; showLiveTrace?: boolean; rateLimit?: WorkspaceRateLimit | null; locale?: string; /** Main Hara only: show the 24px mascot face as the status mark. */ mascot?: boolean }) {
-  const { view, w, report, derived, folderWaiting, requestPending, nativeOrigin } = useWaiting(model);
+  const { view, w, report, reports, derived, folderWaiting, requestPending, nativeOrigin } = useWaiting(model);
   const trace = useWorkspaceLiveTrace(model);
+  const claude = !disabled ? currentClaudeOutcome(view, reports, model.supportsClaudeOutcome?.() === true, requestPending) : null;
+  const claudeReset = useClaudeReset(claude);
+  const failureReport = claude?.report ?? report;
   const [newSession, setNewSession] = useState(false), dialog = useRef<HTMLDialogElement>(null);
   const [cooldownNow, setCooldownNow] = useState(Date.now);
   const diagnostic = w ? runtimeTurnFailure(w.conversation.blockReason, runtime)?.diagnostic : undefined;
@@ -110,7 +126,13 @@ export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings
     && Boolean(w.conversation.runId);
   const canNew = model.supportsNativeSessions() && Boolean(w.conversation.nativeSession);
   const act = (action: TimingAction) => { if (disabled) return; if (action === "stop") { if (canStop) void model.cancel(); }
-    else if (action === "verify") void model.verifyPending(); else if (action === "retry") { if (!cooldown) void model.send(true); }
+    else if (action === "verify") void model.verifyPending(); else if (action === "retry") {
+      if (claude) {
+        const latest = currentClaudeOutcome(model.getSnapshot(), model.runtimeStageReports(), model.supportsClaudeOutcome(), false);
+        if (latest?.report.attemptId !== claude.report.attemptId || currentClaudeReset(latest, Date.now()) !== null) return;
+      } else if (cooldown > 0) return;
+      void model.send(true);
+    }
     else if (action === "new-session") setNewSession(true); else onSettings(action); };
   if (rateLimit) return <WorkspaceRateLimitStatus key={`${rateLimit.runId}:${rateLimit.state}:${rateLimit.resetAt}`} rate={rateLimit}
     workspace={w} model={model} t={t} locale={locale} disabled={disabled || view.loading}
@@ -121,24 +143,28 @@ export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings
     && (showLiveTrace || trace.phase === "thinking" && trace.reasoningSummary)) return <WorkspaceTraceStatus key={trace.report.attemptId}
     trace={trace} t={t} waitingForFolder={folderWaiting} canStop={canStop} stop={() => act("stop")} />;
   const provider = currentProviderFailure(w.conversation, model.supportsProviderOutcome?.() === true, requestPending);
-  const failure = !requestPending && compactFailureHandled(w.conversation, report, Boolean(provider), nativeOrigin);
+  const failure = !requestPending && compactFailureHandled(w.conversation, report, Boolean(claude || provider), nativeOrigin);
   const failureKind = waitFailureKind(report);
   const canRetry = !busy && !view.pendingUnknown && !view.runtimeBlocked && w.conversation.resumeAdmission?.allowed === true;
   const providerAction = provider && (["subscription", "subscription_or_billing", "billing", "auth", "invalid_request"].includes(provider.kind)
     ? "change-connection" : canRetry && (provider.retryable || provider.kind === "unknown") ? "retry" : provider.kind === "network" ? "proxy-settings" : null);
-  const action = provider ? providerAction : failureKind === "runtime_failed" && canRetry ? "retry"
+  const action = claude ? canRetry && (claude.retryable || claude.reason === "host_login_required") ? "retry" : null
+    : provider ? providerAction : failureKind === "runtime_failed" && canRetry ? "retry"
     : failureActions(failureKind, { canRetry, canNewSession: canNew, contextFull: w.conversation.nativeSession?.status === "new_session_required" })[0];
   const phaseText = folderWaiting ? t("ws.folderAccess.waiting") : derived.phase === "spawn" ? t("ws.trace.starting")
     : t(`ws.wait.${derived.phase}` as Parameters<T>[0], { name: friendlyTool(derived.activity?.toolName ?? null, t) });
   return <>
-    {failure ? <div className="wsd-wait-failure" data-wait-failure={provider?.kind ?? failureKind}>
+    {failure ? <div className="wsd-wait-failure" data-wait-failure={claude ? "claude" : provider?.kind ?? failureKind}>
       <div className="wsd-wait-failure-line">
-        <p role="alert">{provider ? t(`ws.wait.provider.${provider.kind}`) : failureKind ? t(`ws.wait.failure.${failureKind}`) : null}</p>
-        {action ? <button type="button" className="hs-btn sec" disabled={disabled || action === "retry" && cooldown > 0}
+        <p role="alert">{claude ? t(`ws.wait.claude.${claude.reason}`, { command: "claude auth login" }) : provider ? t(`ws.wait.provider.${provider.kind}`) : failureKind ? t(`ws.wait.failure.${failureKind}`) : null}</p>
+        {action ? <button type="button" className="hs-btn sec" disabled={disabled || action === "retry" && (claude ? claudeReset !== null : cooldown > 0)}
           onClick={() => act(action)}>{t(`ws.wait.action.${action}`)}</button> : null}
-        {report && onViewLog ? <button type="button" className="hs-btn ghost" onClick={() => onViewLog(report)}>{t("ws.trace.log")}</button> : null}
+        {failureReport && onViewLog ? <button type="button" className="hs-btn ghost" onClick={() => onViewLog(failureReport)}>{t("ws.trace.log")}</button> : null}
       </div>
-      {cooldown > 0 ? <small>{t("ws.runtimeDiagnostic.cooldown", { seconds: Math.ceil(cooldown / 1000) })}</small> : null}
+      {claudeReset !== null ? <small data-claude-reset-time>{t("ws.wait.claude.reset", {
+        time: localInteractionTime(new Date(claudeReset).toISOString(), locale),
+      })}</small> : null}
+      {!claude && cooldown > 0 ? <small>{t("ws.runtimeDiagnostic.cooldown", { seconds: Math.ceil(cooldown / 1000) })}</small> : null}
     </div> : derived.visible || busy ? <div className="wsd-wait" data-wait-phase={derived.phase}>
       <div className="wsd-wait-line">{mascot ? <HaraMascot state={mascotStateForWaitPhase(derived.phase)} variant="face" size={24} decorative /> : <span className="wsd-wait-dot" aria-hidden="true" />}<span role="status">{name} · {phaseText}</span>
         {derived.phase === "unknown" ? <button type="button" className="hs-btn sec" disabled={disabled} onClick={() => act("verify")}>{t("ws.wait.action.verify")}</button> : null}
