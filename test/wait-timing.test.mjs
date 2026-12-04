@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";
-import { LocalWaitClock, waitScope, deriveWaitingView, timingSummary, timingVerified, failureActions, currentCopilotPause, currentWaitReport, waitSnapshotPending } from "../src/wait-timing.ts";
+import { LocalWaitClock, waitScope, deriveWaitingView, timingSummary, timingVerified, failureActions, currentCopilotPause, currentNativeReferenceRefusal, currentWaitReport, waitSnapshotPending } from "../src/wait-timing.ts";
 import { WorkspaceDevModel } from "../src/workspace-dev-state.ts";
 import { RATE_LIMIT_WAIT_CAPABILITY, readRateLimit } from "../src/workspace-rate-limit.ts";
 import { localInteractionClock } from "../src/workspace-interaction-lifecycle.ts";
@@ -505,4 +505,44 @@ test("Copilot's pause requires the selected terminal refusal and its pre-launch 
     assert.equal(currentCopilotPause(view, [{...stage, ...mismatch}], false), null);
   }
   assert.equal(currentCopilotPause(view, [stage, {...stage, historyStart: 1, attemptId: uuid(94), state: "running"}], false), null);
+});
+
+
+test("native reference refusal requires the current pre-launch evidence for Gemini or Cursor", () => {
+  const denied = "runtime_permission_denied";
+  const mark = value => "hara_runtime_failure_v1=" + JSON.stringify(value);
+  for (const id of ["gemini", "cursor"]) {
+    const cursor = id === "cursor";
+    const diagnostic = {runtime: id, kind: denied, version: "1.2.3", loginSource: "host",
+      homeMatchesAccount: cursor ? true : null, elapsedMs: 0, retryAtMs: 0, consecutiveFailures: 0,
+      ...(cursor ? {extensionsIsolation: "inherited"} : {})};
+    const conversation = c({state: "blocked", blockReason: mark(diagnostic)});
+    const stage = report({state: "error", errorKind: denied,
+      runtime: {id, loginSource: cursor ? "host" : "unknown", model: cursor ? "fixture-model" : null,
+        version: cursor ? "1.2.3" : null, effort: null},
+      events: [
+        ...(cursor ? [] : [event({phase: "end", outcome: "error", errorKind: denied})]),
+        event({kind: "complete", phase: "mark", outcome: "error", errorKind: denied, call: null}),
+      ]});
+    const selected = {agentId: ids.agentId, state: "active", runtime: {id}};
+    const workspace = {workspaceId: ids.workspaceId, resourceGeneration: ids.resourceGeneration,
+      selectedAgentId: ids.agentId, syntheticOnly: false, executionMode: "workspace", conversation, agents: [selected]};
+    assert.deepEqual(currentNativeReferenceRefusal({workspace}, [stage], false),
+      {report: stage, engine: cursor ? "Cursor" : "Gemini"});
+    assert.equal(currentNativeReferenceRefusal({workspace}, [stage], true), null);
+    for (const flag of ["loading", "sending", "pendingUnknown", "runtimeChanging", "freshTask"]) {
+      assert.equal(currentNativeReferenceRefusal({workspace, [flag]: true}, [stage], false), null);
+    }
+    for (const failure of [{elapsedMs: 2}, {consecutiveFailures: 1}, {errorFirstLine: "Permission denied"}]) {
+      const changed = {...workspace, conversation: {...conversation, blockReason: mark({...diagnostic, ...failure})}};
+      assert.equal(currentNativeReferenceRefusal({workspace: changed}, [stage], false), null);
+    }
+    for (const wrongStage of [{sessionId: uuid(91)}, {runId: uuid(92)}, {agentId: uuid(93)},
+      {resourceGeneration: uuid(94)}, {droppedEvents: 1}, {events: [...stage.events, event({kind: "spawn"})]},
+      cursor ? {runtime: {...stage.runtime, model: null}} : {events: stage.events.slice(-1)}]) {
+      assert.equal(currentNativeReferenceRefusal({workspace}, [{...stage, ...wrongStage}], false), null);
+    }
+    assert.equal(currentNativeReferenceRefusal({workspace: {...workspace, syntheticOnly: true}}, [stage], false), null);
+    assert.equal(currentNativeReferenceRefusal({workspace: {...workspace, agents: [{...selected, runtime: {id: "kimi"}}]}}, [stage], false), null);
+  }
 });

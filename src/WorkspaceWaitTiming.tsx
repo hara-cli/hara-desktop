@@ -7,7 +7,7 @@ import { runtimeCooldownRemaining } from "./runtime-failure";
 import { nativeSessionOriginAttempt, runtimeTurnFailure } from "./workspace-resume";
 import type { RuntimeStageReport } from "./runtime-stage-events";
 import type { WorkspaceDevModel, WorkspaceDevSnapshot } from "./workspace-dev-state";
-import { currentCopilotPause, currentProviderFailure, currentWaitReport, deriveWaitingView, failureActions, timingFor, timingForRun, waitFailureKind, waitSnapshotPending,
+import { currentCopilotPause, currentNativeReferenceRefusal, currentProviderFailure, currentWaitReport, deriveWaitingView, failureActions, timingFor, timingForRun, waitFailureKind, waitSnapshotPending,
   type TimingAction, type WaitConversation } from "./wait-timing";
 import "./wait-timing.css";
 import { WorkspaceTraceStatus, useWorkspaceLiveTrace } from "./WorkspaceLiveTrace";
@@ -114,7 +114,8 @@ export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings
   const claude = !disabled ? currentClaudeOutcome(view, reports, model.supportsClaudeOutcome?.() === true, requestPending) : null;
   const claudeReset = useClaudeReset(claude);
   const copilotPause = !disabled ? currentCopilotPause(view, reports, requestPending) : null;
-  const failureReport = claude?.report ?? copilotPause ?? report;
+  const referenceRefusal = !disabled ? currentNativeReferenceRefusal(view, reports, requestPending) : null;
+  const failureReport = claude?.report ?? copilotPause ?? referenceRefusal?.report ?? report;
   const [newSession, setNewSession] = useState(false), dialog = useRef<HTMLDialogElement>(null);
   const [cooldownNow, setCooldownNow] = useState(Date.now);
   const diagnostic = w ? runtimeTurnFailure(w.conversation.blockReason, runtime)?.diagnostic : undefined;
@@ -144,20 +145,20 @@ export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings
     && (showLiveTrace || trace.phase === "thinking" && trace.reasoningSummary)) return <WorkspaceTraceStatus key={trace.report.attemptId}
     trace={trace} t={t} waitingForFolder={folderWaiting} canStop={canStop} stop={() => act("stop")} />;
   const provider = currentProviderFailure(w.conversation, model.supportsProviderOutcome?.() === true, requestPending);
-  const failure = !requestPending && compactFailureHandled(w.conversation, report, Boolean(claude || copilotPause || provider), nativeOrigin);
+  const failure = !requestPending && compactFailureHandled(w.conversation, report, Boolean(claude || copilotPause || referenceRefusal || provider), nativeOrigin);
   const failureKind = waitFailureKind(report);
   const canRetry = !busy && !view.pendingUnknown && !view.runtimeBlocked && w.conversation.resumeAdmission?.allowed === true;
   const providerAction = provider && (["subscription", "subscription_or_billing", "billing", "auth", "invalid_request"].includes(provider.kind)
     ? "change-connection" : canRetry && (provider.retryable || provider.kind === "unknown") ? "retry" : provider.kind === "network" ? "proxy-settings" : null);
-  const action = copilotPause ? null : claude ? canRetry && (claude.retryable || claude.reason === "host_login_required") ? "retry" : null
+  const action = copilotPause || referenceRefusal ? null : claude ? canRetry && (claude.retryable || claude.reason === "host_login_required") ? "retry" : null
     : provider ? providerAction : failureKind === "runtime_failed" && canRetry ? "retry"
     : failureActions(failureKind, { canRetry, canNewSession: canNew, contextFull: w.conversation.nativeSession?.status === "new_session_required" })[0];
   const phaseText = folderWaiting ? t("ws.folderAccess.waiting") : derived.phase === "spawn" ? t("ws.trace.starting")
     : t(`ws.wait.${derived.phase}` as Parameters<T>[0], { name: friendlyTool(derived.activity?.toolName ?? null, t) });
   return <>
-    {failure ? <div className="wsd-wait-failure" data-wait-failure={copilotPause ? "copilot-paused" : claude ? "claude" : provider?.kind ?? failureKind}>
+    {failure ? <div className="wsd-wait-failure" data-wait-failure={copilotPause ? "copilot-paused" : referenceRefusal ? "native-reference-refused" : claude ? "claude" : provider?.kind ?? failureKind}>
       <div className="wsd-wait-failure-line">
-        <p role="alert">{copilotPause ? t("ws.wait.copilotPaused") : claude ? t(`ws.wait.claude.${claude.reason}`, { command: "claude auth login" }) : provider ? t(`ws.wait.provider.${provider.kind}`) : failureKind ? t(`ws.wait.failure.${failureKind}`) : null}</p>
+        <p role="alert">{copilotPause ? t("ws.wait.copilotPaused") : referenceRefusal ? t("ws.wait.nativeReferenceRefused", { engine: referenceRefusal.engine }) : claude ? t(`ws.wait.claude.${claude.reason}`, { command: "claude auth login" }) : provider ? t(`ws.wait.provider.${provider.kind}`) : failureKind ? t(`ws.wait.failure.${failureKind}`) : null}</p>
         {action ? <button type="button" className="hs-btn sec" disabled={disabled || action === "retry" && (claude ? claudeReset !== null : cooldown > 0)}
           onClick={() => act(action)}>{t(`ws.wait.action.${action}`)}</button> : null}
         {failureReport && onViewLog ? <button type="button" className="hs-btn ghost" onClick={() => onViewLog(failureReport)}>{t("ws.trace.log")}</button> : null}
@@ -165,7 +166,7 @@ export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings
       {claudeReset !== null ? <small data-claude-reset-time>{t("ws.wait.claude.reset", {
         time: localInteractionTime(new Date(claudeReset).toISOString(), locale),
       })}</small> : null}
-      {!copilotPause && !claude && cooldown > 0 ? <small>{t("ws.runtimeDiagnostic.cooldown", { seconds: Math.ceil(cooldown / 1000) })}</small> : null}
+      {!copilotPause && !referenceRefusal && !claude && cooldown > 0 ? <small>{t("ws.runtimeDiagnostic.cooldown", { seconds: Math.ceil(cooldown / 1000) })}</small> : null}
     </div> : derived.visible || busy ? <div className="wsd-wait" data-wait-phase={derived.phase}>
       <div className="wsd-wait-line">{mascot ? <HaraMascot state={mascotStateForWaitPhase(derived.phase)} variant="face" size={24} decorative /> : <span className="wsd-wait-dot" aria-hidden="true" />}<span role="status">{name} · {phaseText}</span>
         {derived.phase === "unknown" ? <button type="button" className="hs-btn sec" disabled={disabled} onClick={() => act("verify")}>{t("ws.wait.action.verify")}</button> : null}

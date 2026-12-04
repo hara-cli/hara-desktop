@@ -26,7 +26,7 @@ import { WorkspaceContextCompaction } from "./WorkspaceContextCompaction";
 import type { ContextCompactionView } from "./context-compaction";
 import { WorkspaceOptimisticMessage, WorkspaceWaiting, compactFailureHandled } from "./WorkspaceWaitTiming";
 import { currentClaudeOutcome } from "./claude-outcome";
-import { currentCopilotPause, currentProviderFailure, currentWaitReport, timingForRun, waitFailureKind, waitSnapshotPending, type WaitConversation } from "./wait-timing";
+import { currentCopilotPause, currentNativeReferenceRefusal, currentProviderFailure, currentWaitReport, timingForRun, waitFailureKind, waitSnapshotPending, type WaitConversation } from "./wait-timing";
 import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { GlobeAltIcon,
@@ -843,18 +843,19 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   const providerFailure = workspace ? currentProviderFailure(workspace.conversation, model.supportsProviderOutcome?.() === true, failurePending) : null;
   const claudeOutcome = !disconnected ? currentClaudeOutcome(view, stageReports, model.supportsClaudeOutcome?.() === true, failurePending) : null;
   const copilotPause = !disconnected ? currentCopilotPause(view, stageReports, failurePending) : null;
+  const referenceRefusal = !disconnected ? currentNativeReferenceRefusal(view, stageReports, failurePending) : null;
   const nativeOriginAttempt = workspace ? nativeSessionOriginAttempt(workspace.conversation, stageReports) : null;
   const rateLimit = workspace && model.supportsRateLimitWait?.() && !view.freshTask && !question && !retainedQuestion && !folderAccess
     ? readRateLimit(workspace.conversation.rateLimit, workspace.conversation.runId) : null;
   const visibleRateLimit = !failurePending || rateLimit?.state === "waiting" ? rateLimit : null;
   const compactWaitFailure = Boolean(visibleRateLimit && visibleRateLimit.state !== "waiting"
-    || workspace && !failurePending && compactFailureHandled(workspace.conversation, waitReport, Boolean(claudeOutcome || copilotPause || providerFailure), nativeOriginAttempt !== null));
+    || workspace && !failurePending && compactFailureHandled(workspace.conversation, waitReport, Boolean(claudeOutcome || copilotPause || referenceRefusal || providerFailure), nativeOriginAttempt !== null));
   const hasPausedProjection = workspace && workspace.conversation.pausedCloseout !== undefined
     && model.supportsPausedCloseout?.() && !failurePending && !view.freshTask
     && !busy && !retainedQuestion && !question && !folderAccess && !compactWaitFailure && !nativeOriginAttempt
     && !liveApprovals.length && !asyncAsks.length;
   const pausedCard = workspace && hasPausedProjection ? readPausedCloseout(workspace.conversation.pausedCloseout, workspace.conversation.runId) : null;
-  const canShowLegacyRecovery = Boolean(workspace && !copilotPause && !visibleRateLimit && !hasPausedProjection && (retainedQuestion || !failurePending && !compactWaitFailure)
+  const canShowLegacyRecovery = Boolean(workspace && !copilotPause && !referenceRefusal && !visibleRateLimit && !hasPausedProjection && (retainedQuestion || !failurePending && !compactWaitFailure)
     && workspaceRecoveryPromptVisible(workspace.conversation, view.dismissedRecoveryIdentity));
   const pausedReport = pausedCard ? stageReports.find(report => report.runId === pausedCard.runId && report.attemptId === pausedCard.attemptId) : undefined;
   const handlePausedAction = (action: Exclude<PausedAction, "review">) => {
@@ -892,7 +893,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
     ...(lifecycle ? asyncAsks.map(ask => <div key={ask.requestId}><WorkspaceAsyncQuestions asks={[ask]} t={t} lifecycle onTypeAnswer={id => typeAnswer(id, "async")}
       onFollowUp={!busy && followUpAllowed(ask.requestId) ? id => typeAnswer(id, "follow-up") : undefined} disabled={Boolean(disconnected)} onAnswer={(id, answer) => void model.answerAsync(id, answer)} /></div>) : []),
   ]);
-  const rateLimitCard = visibleRateLimit?.state === "blocked" || compactWaitFailure && !claudeOutcome && !copilotPause && (providerFailure ? providerFailure.kind === "rate_limited" : waitFailureKind(waitReport) === "runtime_rate_limit");
+  const rateLimitCard = visibleRateLimit?.state === "blocked" || compactWaitFailure && !claudeOutcome && !copilotPause && !referenceRefusal && (providerFailure ? providerFailure.kind === "rate_limited" : waitFailureKind(waitReport) === "runtime_rate_limit");
   const visibleQuestion = question ?? (!view.freshTask && workspace && workspaceRecoveryPromptVisible(workspace.conversation, view.dismissedRecoveryIdentity) ? retainedQuestion : null);
   const capsule = {
     mainIdentity: agent?.kind === "main", empty: Boolean(workspace && !workspace.conversation.history.length),
@@ -969,7 +970,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
               <strong>{t("ws.permissions.risks")}</strong><ul>{workspace.conversation.nativeRisks.map(event => <li key={event.id}>{t(event.kind === "external-publish" ? "ws.permissions.publish" : "ws.permissions.delete")} · {t("ws.permissions.observed")}</li>)}</ul>
             </aside> : null}
             <Transcript key={workspace.conversation.sessionId} media={model} locale={locale} onOpenAgent={id => { if (agents.some(row => row.agentId === id && row.state === "active")) void openAgent(id); }} history={workspace.conversation.history.slice(view.localHistoryStart)} agent={agent} t={t} detailed={theme.settings?.executionDetails === "detailed" && theme.settings?.collapseDetails === false}
-              conversation={workspace.conversation} hiddenFailureAttemptId={pausedCard?.attemptId ?? claudeOutcome?.report.attemptId ?? copilotPause?.attemptId ?? (compactWaitFailure || canShowLegacyRecovery ? waitReport?.attemptId : nativeOriginAttempt ?? undefined)} compactions={workspace.conversation.contextCompactions} stages={stageReports} historyOffset={view.localHistoryStart} onViewLog={openLog}
+              conversation={workspace.conversation} hiddenFailureAttemptId={pausedCard?.attemptId ?? claudeOutcome?.report.attemptId ?? copilotPause?.attemptId ?? referenceRefusal?.report.attemptId ?? (compactWaitFailure || canShowLegacyRecovery ? waitReport?.attemptId : nativeOriginAttempt ?? undefined)} compactions={workspace.conversation.contextCompactions} stages={stageReports} historyOffset={view.localHistoryStart} onViewLog={openLog}
               fileLinksModel={!disconnected && !view.loading && model.fileLinkScope() ? model : undefined}
               chatWorkModel={!disconnected && !view.loading && model.chatWorkScope() ? model : undefined} />
             <WorkspaceOptimisticMessage model={model} t={t} />
