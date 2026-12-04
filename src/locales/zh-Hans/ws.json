@@ -1735,7 +1735,7 @@
   "ws.wait.copyFailed": "无法复制，请选择下方文字",
   "ws.wait.default": "默认",
   "ws.wait.instructionImportUnverified": "{engine} 未收到这次请求，因为 Hara 无法确认它能在获准的文件范围内加载项目指示。",
-  "ws.wait.nativeReferenceRefused": "{engine} 未收到这次请求。对话中含有 @，引擎可能将它识别为文件引用。请用文字描述你要做的事，省略 @ 符号。若 @ 出现在先前的对话或同事指示中，请开启新对话或更换引擎。",
+  "ws.wait.nativeReferenceRefused": "{engine} 未收到这次请求。对话中含有 @，引擎可能将它识别为文件引用。请用文字描述你要做的事，省略 @ 符号。如果 @ 出现在先前的对话中，请开启新对话或更换引擎。如果 @ 出现在同事的指示中，请更换引擎或修改该同事的指示。",
   "ws.wait.copilotPaused": "Copilot 已暂停使用。我们正在核实它是否会自行读取对话中提到的文件，修复后将恢复使用。",
   "ws.wait.claude.host_login_required": "Hara 未检测到这台电脑上的 Claude Code 登录。如需登录，请在终端运行 {command}。必要时解锁钥匙串，再手动重试。",
   "ws.wait.claude.credentials_rejected": "Claude Code 拒绝了登录。请检查所选的登录来源，再重试。",
