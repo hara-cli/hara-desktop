@@ -72,9 +72,9 @@ export function latestReasoningSentence(text: string): string {
   return parts?.pop()?.trim() ?? "";
 }
 
-export function parseWorkspaceLiveTrace(value: unknown, allowSummary = false, allowPlan = false, allowWebSearch = false, allowSubtasks = false): WorkspaceLiveTrace | null {
+export function parseWorkspaceLiveTrace(value: unknown, allowSummary = false, allowPlan = false, allowWebSearch = false, allowSubtasks = false, allowReadScope = false): WorkspaceLiveTrace | null {
   const row = object(value);
-  const report = parseRuntimeStageReport(row?.report);
+  const report = parseRuntimeStageReport(row?.report, allowReadScope);
   if (!row || !report || !oneOf(PHASES, row.phase) || (row.waitingFor !== null && !oneOf(WAITS, row.waitingFor))
     || !boundedInt(row.elapsedMs, 86_400_000) || !boundedInt(row.steps, 1_000_000)
     || (row.delivery !== "live" && row.delivery !== "buffered") || !Array.isArray(row.active) || row.active.length > 256) return null;

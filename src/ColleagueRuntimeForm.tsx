@@ -284,11 +284,12 @@ export default function ColleagueRuntimeForm({ agent, workspace, model, locale, 
           {!agent.permissionTier ? <option value="unknown">{t("ws.permissions.unknown")}</option> : null}
           {/* Decision B: offer the full tier only where the Host has Seatbelt; keep a stored value visible but unselectable. */}
           {platform.permissionTiers.includes("full-protected") || agent.permissionTier === "full-protected"
-            ? <option value="full-protected" disabled={!platform.permissionTiers.includes("full-protected")}>{t("ws.permissions.full")}</option> : null}
+            ? <option value="full-protected" disabled={!platform.permissionTiers.includes("full-protected")}>{t("ws.permissions.full")}{platform.fullProtectedReadScope === "not_narrowed" ? " · " + t("ws.permissions.readScopeNotNarrowed") : ""}</option> : null}
           <option value="controlled">{t("ws.permissions.controlled")}</option>
         </select>
       </label>
       {platform.writeProtection === "none" ? <p className="vg-platform-note" role="note">{t("ws.permissions.noOsProtection")}</p> : <p>{t("ws.permissions.help")}</p>}
+      {agent.readScope === "not_narrowed" ? <p role="note">{t("ws.permissions.readScopeNotNarrowed")}</p> : null}
       {agent.permissionTierUnavailable ? <div className="vg-platform-alert" role="alert"><p>{t("ws.permissions.unavailableHere")}</p>
         <button type="button" className="hs-btn pri" disabled={permissionBlocked || !onApplyPermissionTier}
           onClick={() => { if (onApplyPermissionTier) void onApplyPermissionTier("controlled").catch(cause => setError(workspaceMessageText(t, cause instanceof Error ? cause.message : String(cause)))); }}>{t("ws.permissions.switchControlled")}</button></div> : null}

@@ -56,6 +56,7 @@ export function WorkspaceRuntimeStages({ report, t, onExport, disabled = false, 
           ? technicalDetails ? <time>{startedAt}</time> : <time dateTime={provenance.startedAt}>{startedAt}</time>
           : t("ws.stages.unknown")}</dd></div> : null}
         <div><dt>{t("ws.stages.runtime")}</dt><dd>{report.runtime.id}</dd></div>
+        {report.runtime.readScope === "not_narrowed" ? <div><dt>{t("ws.permissions.readScope")}</dt><dd>{t("ws.permissions.readScopeNotNarrowed")}</dd></div> : null}
         {report.runtime.version || !technicalDetails && !conversationLog ? <div><dt>{t("ws.stages.version")}</dt><dd>{report.runtime.version ?? t("ws.stages.unknown")}</dd></div> : null}
 
         {report.runtime.model || !technicalDetails && !conversationLog ? <div><dt>{t("ws.stages.model")}</dt><dd>{report.runtime.model ?? t("ws.stages.unknown")}</dd></div> : null}

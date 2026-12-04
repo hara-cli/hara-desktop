@@ -1,3 +1,4 @@
+import { parseRuntimeReadScope, type RuntimeReadScope } from "./runtime-platform.ts";
 import { interactionInstant } from "./workspace-interaction-lifecycle.ts";
 import { parseMessageTimingReport, type MessageTimingReport } from "./message-timing.ts";
 /** Closed metadata projection. Native output and conversation content never enter this view. */
@@ -17,7 +18,7 @@ export interface RuntimeStageEvent {
 export interface RuntimeStageReport {
   provenance?: { startedAt: string; coreInstanceId: string };
   schemaVersion: 1; workspaceId: string; resourceGeneration: string; agentId: string; sessionId: string; runId: string; attemptId: string;
-  historyStart: number; runtime: { extensionsIsolation?: "inherited"; id: "hara" | "pi" | "opencode" | "codex" | "claude" | "agy" | "gemini" | "kimi" | "copilot" | "cursor" | "grok"; version: string | null;
+  historyStart: number; runtime: { extensionsIsolation?: "inherited"; readScope?: RuntimeReadScope; id: "hara" | "pi" | "opencode" | "codex" | "claude" | "agy" | "gemini" | "kimi" | "copilot" | "cursor" | "grok"; version: string | null;
     loginSource: "host" | "isolated" | "unknown"; model: string | null; effort: string | null; effortSource?: "auto" | "user" | "default" };
   state: RuntimeStageState; durationMs: number | null; errorKind: RuntimeStageFailure | null; events: RuntimeStageEvent[]; droppedEvents: number; contextTokens?: number;
 }
@@ -84,7 +85,7 @@ function validProvenance(value: unknown): value is NonNullable<RuntimeStageRepor
     && Number.isFinite(Date.parse(value.startedAt)) && new Date(value.startedAt).toISOString() === value.startedAt
     && typeof value.coreInstanceId === "string" && uuid.test(value.coreInstanceId);
 }
-export function parseRuntimeStageReport(value: unknown): RuntimeStageReport | null {
+export function parseRuntimeStageReport(value: unknown, allowReadScope = false): RuntimeStageReport | null {
   if (!record(value) || !exact(value, ["schemaVersion", "workspaceId", "resourceGeneration", "agentId", "sessionId", "runId", "attemptId", "historyStart", "runtime", "state", "durationMs", "errorKind", "events", "droppedEvents", ...(Object.prototype.hasOwnProperty.call(value, "provenance") ? ["provenance"] : []), ...(Object.prototype.hasOwnProperty.call(value, "contextTokens") ? ["contextTokens"] : [])])
     || Object.prototype.hasOwnProperty.call(value, "provenance") && !validProvenance(value.provenance)
     || value.schemaVersion !== 1 || typeof value.workspaceId !== "string" || !workspaceId.test(value.workspaceId)
@@ -94,8 +95,10 @@ export function parseRuntimeStageReport(value: unknown): RuntimeStageReport | nu
     || !duration(value.durationMs) || !failure(value.errorKind) || Object.prototype.hasOwnProperty.call(value, "contextTokens") && !integer(value.contextTokens, 1_000_000_000)
     || !integer(value.droppedEvents, 1_000_000)
     || !Array.isArray(value.events) || value.events.length > 256 || !record(value.runtime)
-    || !exact(value.runtime, ["id", "version", "loginSource", "model", "effort", ...(Object.prototype.hasOwnProperty.call(value.runtime, "extensionsIsolation") ? ["extensionsIsolation"] : []), ...(Object.prototype.hasOwnProperty.call(value.runtime, "effortSource") ? ["effortSource"] : [])])) return null;
+    || !exact(value.runtime, ["id", "version", "loginSource", "model", "effort", ...(Object.prototype.hasOwnProperty.call(value.runtime, "extensionsIsolation") ? ["extensionsIsolation"] : []), ...(Object.prototype.hasOwnProperty.call(value.runtime, "effortSource") ? ["effortSource"] : []),
+      ...(Object.hasOwn(value.runtime, "readScope") ? ["readScope"] : [])])) return null;
   const runtime = value.runtime;
+  const readScope = allowReadScope ? parseRuntimeReadScope(runtime.readScope) : undefined;
   if (!member(runtime.id, ["hara", "pi", "opencode", "codex", "claude", "agy", "gemini", "kimi", "copilot", "cursor", "grok"])
     || !(runtime.version === null || typeof runtime.version === "string" && runtime.version === runtime.version.trim() && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(runtime.version))
     || !member(runtime.loginSource, ["host", "isolated", "unknown"]) || !model(runtime.model)
@@ -122,15 +125,15 @@ export function parseRuntimeStageReport(value: unknown): RuntimeStageReport | nu
   if (new Set(firstMarks.map(event => event.kind)).size !== firstMarks.length) return null;
   return { schemaVersion: 1, ...(validProvenance(value.provenance) ? { provenance: { ...value.provenance } } : {}), workspaceId: value.workspaceId, resourceGeneration: value.resourceGeneration as string,
     agentId: value.agentId, sessionId: value.sessionId as string, runId: value.runId as string, attemptId: value.attemptId as string,
-    historyStart: value.historyStart, runtime: { id: runtime.id, ...(runtime.extensionsIsolation === "inherited" ? { extensionsIsolation: "inherited" as const } : {}), version: runtime.version, loginSource: runtime.loginSource,
+    historyStart: value.historyStart, runtime: { id: runtime.id, ...(readScope ? { readScope } : {}), ...(runtime.extensionsIsolation === "inherited" ? { extensionsIsolation: "inherited" as const } : {}), version: runtime.version, loginSource: runtime.loginSource,
       model: runtime.model, effort: runtime.effort, ...(member(runtime.effortSource, ["auto", "user", "default"]) ? { effortSource: runtime.effortSource } : {}) }, state: value.state, durationMs: value.durationMs, errorKind: value.errorKind,
     events, droppedEvents: value.droppedEvents, ...(typeof value.contextTokens === "number" ? { contextTokens: value.contextTokens } : {}) };
 }
-export function parseRuntimeStageReports(value: unknown, scope: RuntimeStageScope): RuntimeStageReport[] {
+export function parseRuntimeStageReports(value: unknown, scope: RuntimeStageScope, allowReadScope = false): RuntimeStageReport[] {
   if (!Array.isArray(value) || value.length > 16) return [];
   const reports: RuntimeStageReport[] = [], seen = new Set<string>();
   for (const item of value) {
-    const report = parseRuntimeStageReport(item);
+    const report = parseRuntimeStageReport(item, allowReadScope);
     if (!report || report.workspaceId !== scope.workspaceId || report.resourceGeneration !== scope.resourceGeneration
       || report.agentId !== scope.agentId || report.sessionId !== scope.sessionId || scope.history[report.historyStart]?.role !== "user"
       || seen.has(report.attemptId)) continue;
@@ -146,13 +149,13 @@ export function runtimeStageIdentity(report: Pick<RuntimeStageReport, "workspace
   return JSON.stringify([report.workspaceId, report.resourceGeneration, report.agentId, report.sessionId, report.runId, report.attemptId]);
 }
 /** The current reader is the existing private-chat log entry. Group views require their own scope. */
-export function parseConversationDiagnostic(value: unknown, expected: RuntimeStageReport): ConversationDiagnosticRecord | null {
+export function parseConversationDiagnostic(value: unknown, expected: RuntimeStageReport, allowReadScope = false): ConversationDiagnosticRecord | null {
   if (!record(value) || value.state !== "available" || !exact(value, ["state", "record"]) || !record(value.record)) return null;
   const entry = value.record;
   const hasTiming = Object.hasOwn(entry, "timing"), hasEndedAt = Object.hasOwn(entry, "endedAt");
   if (entry.schemaVersion !== 1 || entry.channelId !== null
     || !exact(entry, ["schemaVersion", "channelId", "stages", ...(hasTiming ? ["timing"] : []), ...(hasEndedAt ? ["endedAt"] : [])])) return null;
-  const stages = parseRuntimeStageReport(entry.stages);
+  const stages = parseRuntimeStageReport(entry.stages, allowReadScope);
   if (!stages?.provenance || stages.events.length > 128 || !sameRuntimeStageIdentity(stages, expected)) return null;
   if (hasEndedAt && (stages.durationMs === null || typeof entry.endedAt !== "string" || entry.endedAt.length !== 24
     || !Number.isFinite(Date.parse(entry.endedAt)) || new Date(entry.endedAt).toISOString() !== entry.endedAt
@@ -214,7 +217,7 @@ export function showRuntimeStageReport(report: RuntimeStageReport, alwaysShow = 
   return alwaysShow || report.state === "error" || report.errorKind !== null || measured > RUNTIME_STAGE_SLOW_MS;
 }
 export function runtimeStageDiagnosticsText(reports: readonly RuntimeStageReport[], timings: readonly MessageTimingReport[] = []): string | null {
-  const safe = reports.slice(-16).map(parseRuntimeStageReport).filter((report): report is RuntimeStageReport => report !== null);
+  const safe = reports.slice(-16).map(report => parseRuntimeStageReport(report)).filter((report): report is RuntimeStageReport => report !== null);
   const messageTimings = timings.slice(-16).map(parseMessageTimingReport).filter((row): row is MessageTimingReport => row !== null
     && safe.some(stage => runtimeStageIdentity(stage) === runtimeStageIdentity(row) && stage.historyStart === row.historyStart));
   return safe.length ? JSON.stringify({ schemaVersion: 1, runtimeStages: safe, ...(messageTimings.length ? { messageTimings } : {}) }, null, 2) : null;

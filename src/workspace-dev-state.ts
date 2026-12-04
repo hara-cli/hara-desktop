@@ -8,7 +8,7 @@ import { PAUSED_CLOSEOUT_CAPABILITY } from "./workspace-paused-closeout.ts";
 import { RATE_LIMIT_WAIT_CAPABILITY, readRateLimit } from "./workspace-rate-limit.ts";
 import { approvalExpired, closedInteractions, INTERACTION_LIFECYCLE, QUESTION_WITHDRAWAL_CAPABILITY } from "./workspace-interaction-lifecycle.ts";
 import { workspaceQuestionDetails, type WorkspaceQuestionDecision } from "./workspace-question-details.ts";
-import { DEFAULT_RUNTIME_PLATFORM, type WorkspaceRuntimePlatform } from "./runtime-platform.ts";
+import { DEFAULT_RUNTIME_PLATFORM, parseRuntimeReadScope, RUNTIME_READ_SCOPE_CAPABILITY, type RuntimeReadScope, type WorkspaceRuntimePlatform } from "./runtime-platform.ts";
 import { CONNECTION_PROBE_CAPABILITY, connectionProbeScope, connectionProbeKey, readConnectionProbe,
   type ConnectionProbeScope, type ConnectionProbeResult } from "./workspace-connection-probe.ts";
 import { workspaceErrorState } from "./core-i18n.ts";
@@ -52,7 +52,7 @@ export interface WorkspaceDevDirectory { revision: number; activeWorkspaceId: st
   workspaces: { workspaceId: string; label: string; labelSource?: "default"; labelKey?: "core.name.workspace"; role: string; active: boolean; kind?: "personal" | "team" }[]; syntheticOnly: boolean; executionMode?: "synthetic" | "ark-real-key" | "workspace" }
 export type RuntimePermissionTier = "full-protected" | "controlled";
 export interface WorkspaceDevAgent { titleSource?: "default"; titleKey?: "core.name.orchestrator"; agentId: string; username?: string; kind: "main" | "colleague"; state: string;
-  configRevision?: number; agentEpoch?: number; description?: string; permissionTier?: RuntimePermissionTier;
+  configRevision?: number; agentEpoch?: number; description?: string; permissionTier?: RuntimePermissionTier; readScope?: RuntimeReadScope;
   /** Core decision B: the stored tier cannot run on this Host platform until the user switches it. */
   permissionTierUnavailable?: true;
   archivedAt?: string; pausedScheduleCount?: number;
@@ -143,6 +143,7 @@ export interface WorkspaceDevSnapshot { workspaceId: string; resourceGeneration:
     messageTimings?: MessageTimingReport[];
     contextCompactions?: ContextCompactionView[];
     permissionTier?: RuntimePermissionTier;
+    readScope?: RuntimeReadScope;
     nativeRisks?: { id: string; runId: string; kind: "outside-workspace-delete" | "external-publish"; state: "observed"; at: string }[];
     nativeSession?: { runtimeId: "codex" | "pi" | "claude"; revision: number; status: "empty" | "ready" | "recovery_needed" | "new_session_required";
       contextTokens: number | null; contextLimit: number | null; lastAttempt: { input: number; output: number; cachedInput: number }; lastResetRequestId: string | null };
@@ -371,7 +372,7 @@ export class WorkspaceDevModel {
     const allowPlan = !this.settingsOnly && this.rpc.supportsCapability?.(LIVE_TRACE_PLAN_CAPABILITY) === true;
     const allowWebSearch = !this.settingsOnly && !this.syntheticOnly && this.executionMode === "workspace" && this.rpc.supportsCapability?.(LIVE_WEB_SEARCH_CAPABILITY) === true;
     const allowSubtasks = !this.settingsOnly && !this.syntheticOnly && this.executionMode === "workspace" && this.rpc.supportsCapability?.(LIVE_SUBTASKS_CAPABILITY) === true;
-    const frame = parseWorkspaceLiveTrace(value, this.summaryAllowed(owner.runId), allowPlan, allowWebSearch, allowSubtasks);
+    const frame = parseWorkspaceLiveTrace(value, this.summaryAllowed(owner.runId), allowPlan, allowWebSearch, allowSubtasks, this.supportsRuntimeReadScope());
     if (!frame || frame.report.runId !== owner.runId
       || !matchesLiveTrace(frame, { ...workspace.conversation, workspaceId: workspace.workspaceId,
         resourceGeneration: workspace.resourceGeneration, agentId: workspace.selectedAgentId })) return;
@@ -607,13 +608,17 @@ export class WorkspaceDevModel {
     return !this.syntheticOnly && this.executionMode === "workspace"
       && this.rpc.supportsCapability?.(WORKSPACE_NATIVE_ZERO_CONNECTION_CAPABILITY) === true;
   }
+  supportsRuntimeReadScope(): boolean {
+    return !this.syntheticOnly && this.executionMode === "workspace"
+      && this.rpc.supportsCapability?.(RUNTIME_READ_SCOPE_CAPABILITY) === true;
+  }
   supportsRuntimeStages(): boolean { return this.rpc.supportsCapability?.("workspace.runtime-stage-events.v1") === true; }
   runtimeStageReports(): RuntimeStageReport[] {
     const workspace = this.view.workspace;
     if (!workspace || !this.supportsRuntimeStages()) return [];
     return parseRuntimeStageReports(workspace.conversation.runtimeStages, { workspaceId: workspace.workspaceId,
       resourceGeneration: workspace.resourceGeneration, agentId: workspace.selectedAgentId,
-      sessionId: workspace.conversation.sessionId, history: workspace.conversation.history });
+      sessionId: workspace.conversation.sessionId, history: workspace.conversation.history }, this.supportsRuntimeReadScope());
   }
   supportsConversationDiagnostics(): boolean {
     return this.rpc.supportsCapability?.(CONVERSATION_DIAGNOSTICS_CAPABILITY) === true;
@@ -638,7 +643,7 @@ export class WorkspaceDevModel {
   async readConversationDiagnostic(report: RuntimeStageReport): Promise<ConversationDiagnosticRecord | null> {
     if (!this.supportsConversationDiagnostics()) return null;
     const value = await this.requestRuntimeDiagnostic("workspace.conversation-diagnostics.read", report, "ws.trace.noSavedLog");
-    return parseConversationDiagnostic(value, report);
+    return parseConversationDiagnostic(value, report, this.supportsRuntimeReadScope());
   }
   async exportRuntimeDiagnostic(report: RuntimeStageReport): Promise<RuntimeDiagnosticReceipt> {
     if (!this.supportsRuntimeStages()) throw new WorkspaceViewError("ws.stages.unsupported");
@@ -752,6 +757,12 @@ export class WorkspaceDevModel {
       });
     }
   }
+  private withRuntimeReadScope<T extends { permissionTier?: RuntimePermissionTier; readScope?: RuntimeReadScope }>(row: T): T {
+    if (!row || !Object.hasOwn(row, "readScope") || (this.supportsRuntimeReadScope() && row.permissionTier === "full-protected"
+      && parseRuntimeReadScope(row.readScope))) return row;
+    const { readScope: _readScope, ...remaining } = row;
+    return remaining as T;
+  }
   private apply(snapshot: WorkspaceDevSnapshot, replyReady = true): void {
     if (this.view.workspace && this.view.workspace.resourceGeneration !== snapshot.resourceGeneration) {
       const hadIntent=!!(this.replyRefreshIntent || this.view.replySelection || this.view.replyChoosing);
@@ -766,9 +777,9 @@ export class WorkspaceDevModel {
       this.invalidateReplyView(false);
       if (hadIntent) this.update({replyNotice:"changed"});
     }
-    const { liveTrace, ...conversation } = snapshot.conversation;
+    const { liveTrace, ...conversation } = this.withRuntimeReadScope(snapshot.conversation);
     replyReady = replyReady && this.supportsReplyTo() && replyRuntimeAllowed(snapshot);
-    snapshot = { ...snapshot, conversation };
+    snapshot = { ...snapshot, agents: snapshot.agents.map(agent => this.withRuntimeReadScope(agent)), conversation };
     if (!replyReady) snapshot=withoutReplyProjection(snapshot);
     if (this.liveTraceFrame && (conversation.runId !== this.liveTraceFrame.report.runId || conversation.sessionId !== this.liveTraceFrame.report.sessionId
       || !["running", "draining"].includes(conversation.state))) this.setLiveTrace(null);

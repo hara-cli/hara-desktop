@@ -26,11 +26,14 @@ export function WorkspaceInspectorActivity({ agent, workspace, features: input, 
   const schedules = features?.schedules.filter(row => row.agentId === agent.agentId) ?? [];
   const state = conversation?.taskState ?? conversation?.state;
   const idle = state === "idle", status = taskStatus(state);
+  const readScope = conversation?.taskId ? conversation.readScope : agent.readScope;
   return <>
     <section className="hd-inspector-section" aria-label={r("inspectorCurrentTask")}><h3>{r("inspectorCurrentTask")}</h3>
       <p className="hd-inspector-state" role="status">{idle ? r("inspectorIdle") : state === "failed" ? t("ws.schedules.failed") : t(`ws.tasks.status.${status}`)}</p>
       {conversation?.taskId && conversation.objective ? <p className="hd-inspector-objective">{conversation.objective}</p> : null}
-      <dl><dt>{t("ws.colleague.manage.runtime")}</dt><dd>{agent.runtime.label}</dd><dt>{r("inspectorLocation")}</dt><dd>{r("inspectorLocationUnknown")}</dd></dl>
+      <dl><dt>{t("ws.colleague.manage.runtime")}</dt><dd>{agent.runtime.label}</dd>
+        {readScope === "not_narrowed" ? <><dt>{t("ws.permissions.readScope")}</dt><dd>{t("ws.permissions.readScopeNotNarrowed")}</dd></> : null}
+        <dt>{r("inspectorLocation")}</dt><dd>{r("inspectorLocationUnknown")}</dd></dl>
     </section>
     {agent.kind === "colleague" ? <section className="hd-inspector-section" aria-label={r("schedules")}><h3>{r("schedules")}{supported && features && !error ? <small>{schedules.length}</small> : null}</h3>
       <FeatureNotice locale={locale} supported={supported} features={features} error={error} onRefresh={onRefresh} />

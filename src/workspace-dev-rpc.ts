@@ -19,7 +19,7 @@ import { CHAT_WORK_SUBTASKS_CAPABILITY, LIVE_SUBTASKS_CAPABILITY } from "./works
 import { FILE_LINKS_CAPABILITY, opaqueFileLinkId } from "./workspace-file-links.ts";
 import type { WorkspaceDevRpc } from "./workspace-dev-state";
 import { WorkspaceRpcWaitError, WorkspaceViewError } from "./workspace-dev-errors.ts";
-import { DEFAULT_RUNTIME_PLATFORM, parseRuntimePlatform, type WorkspaceRuntimePlatform } from "./runtime-platform.ts";
+import { DEFAULT_RUNTIME_PLATFORM, parseRuntimePlatform, RUNTIME_READ_SCOPE_CAPABILITY, type WorkspaceRuntimePlatform } from "./runtime-platform.ts";
 // The local trial pins the Core that fixes live trace view ownership.
 const ENABLE_LIVE_TRACE = true;
 
@@ -89,6 +89,8 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
     this.capabilities.delete(WORKSPACE_NATIVE_ZERO_CONNECTION_CAPABILITY);
     this.capabilities.delete(CHAT_WORK_WEB_SEARCH_CAPABILITY);
     this.capabilities.delete(CHAT_WORK_SUBTASKS_CAPABILITY);
+    this.capabilities.delete(RUNTIME_READ_SCOPE_CAPABILITY);
+    this.platform = parseRuntimePlatform(this.platform);
     const clearedWeb = this.capabilities.delete(LIVE_WEB_SEARCH_CAPABILITY);
     const clearedSubtasks = this.capabilities.delete(LIVE_SUBTASKS_CAPABILITY);
     if (clearedWeb || clearedSubtasks) this.onLiveTrace(null);
@@ -115,7 +117,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
         PAUSED_CLOSEOUT_CAPABILITY,
         RATE_LIMIT_WAIT_CAPABILITY,
         QUESTION_WITHDRAWAL_CAPABILITY,
-        ...(this.production ? [CONVERSATION_DIAGNOSTICS_CAPABILITY, WORKSPACE_NATIVE_ZERO_CONNECTION_CAPABILITY] : []),
+        ...(this.production ? [CONVERSATION_DIAGNOSTICS_CAPABILITY, WORKSPACE_NATIVE_ZERO_CONNECTION_CAPABILITY, RUNTIME_READ_SCOPE_CAPABILITY] : []),
         ...(ENABLE_LIVE_TRACE ? [LIVE_TRACE_CAPABILITY] : []),
         ...(publicLiveTrace ? [REASONING_SUMMARY_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY] : []),
         ...(fileLinks ? [FILE_LINKS_CAPABILITY] : []),
@@ -136,6 +138,8 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
     const echoed=previewFormats(result.filePreviewFormats);
     this.negotiatedPreview=capabilities.includes(FILE_PREVIEW_CAPABILITY) && capabilities.includes(FILE_LINKS_CAPABILITY)
       && echoed.every(f=>offeredPreview.includes(f)) ? echoed : [];
+    const readScopeOffered = this.production && result.runtimePlatform !== undefined
+      && parseRuntimePlatform(result.runtimePlatform).writeProtection === "seatbelt";
     this.capabilities = new Set(capabilities.filter(capability =>
       (capability !== LIVE_TRACE_CAPABILITY || ENABLE_LIVE_TRACE)
       && (capability !== CONVERSATION_DIAGNOSTICS_CAPABILITY || this.production)
@@ -148,13 +152,14 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
       && (capability !== CHAT_WORK_CAPABILITY || localPrivate)
       && (capability !== CLAUDE_OUTCOME_CAPABILITY || localPrivate)
       && (capability !== RUNTIME_ADMISSION_REASONS_CAPABILITY || localPrivate)
+      && (capability !== RUNTIME_READ_SCOPE_CAPABILITY || readScopeOffered)
       && (capability !== CHAT_WORK_COMMANDS_CAPABILITY || (localPrivate && capabilities.includes(CHAT_WORK_CAPABILITY)))
       && (capability !== CHAT_WORK_WEB_SEARCH_CAPABILITY || (localPrivate && capabilities.includes(CHAT_WORK_CAPABILITY)))
       && (capability !== CHAT_WORK_SUBTASKS_CAPABILITY || (localPrivate && capabilities.includes(CHAT_WORK_CAPABILITY)))
       && (capability !== LIVE_WEB_SEARCH_CAPABILITY || (localPrivate && ENABLE_LIVE_TRACE && capabilities.includes(LIVE_TRACE_CAPABILITY)))
       && (capability !== LIVE_SUBTASKS_CAPABILITY || (localPrivate && ENABLE_LIVE_TRACE && capabilities.includes(LIVE_TRACE_CAPABILITY)))));
     if (this.negotiatedPreview.length && opaqueFileLinkId(fileLinkBindingId)) this.previewBindingId = fileLinkBindingId;
-    this.platform = parseRuntimePlatform(result.runtimePlatform);
+    this.platform = parseRuntimePlatform(result.runtimePlatform, this.capabilities.has(RUNTIME_READ_SCOPE_CAPABILITY));
     if (this.capabilities.has("workspace.message-timing.v1")) {
       const began = performance.now();
       try {

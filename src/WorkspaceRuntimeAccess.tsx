@@ -94,6 +94,7 @@ export default function WorkspaceRuntimeAccess({ agent, workspace, locale, compa
   if (compact) return <div className="vg-runtime-strip" aria-label={t("ws.runtimeAccess.compactAria")}>
     {agent.runtime.id === "kimi" ? <span role="note">{t("ws.runtimes.extensionsInherited")}</span> : null}
     <span>{t("ws.permissions.label")} <strong>{t(agent.permissionTier === "full-protected" ? "ws.permissions.full" : agent.permissionTier === "controlled" ? "ws.permissions.controlled" : "ws.permissions.unknown")}</strong></span><span>Runtime <strong>{agent.runtime.label}</strong></span><span>{t("ws.runtimeAccess.model")} <strong>{models?.models.find(row => row.id === models.selectedModelId)?.label ?? (pi ? connection?.defaultModel : null) ?? "—"}</strong></span>
+    {agent.readScope === "not_narrowed" ? <span role="note">{t("ws.permissions.readScopeNotNarrowed")}</span> : null}
     {showEffort ? <span>{t("ws.runtimeAccess.effort")} <strong>{effortChoice(models?.selectedEffort) || t("ws.runtimeAccess.auto")}</strong></span> : null}<span>{t("ws.runtimeAccess.loginSource")} <strong>{t(currentLoginSource === "host" ? "ws.runtimeAccess.host" : "ws.runtimeAccess.isolated")}</strong></span>
   </div>;
   return <div className="vg-runtime-access">
@@ -105,14 +106,16 @@ export default function WorkspaceRuntimeAccess({ agent, workspace, locale, compa
           onChange={event => { const tier = event.target.value; if (tier === "full-protected" || tier === "controlled") void run(() => onApplyPermissionTier!(tier)); }}>
           {!agent.permissionTier ? <option value="unknown">{t("ws.permissions.unknown")}</option> : null}
           {platform.permissionTiers.includes("full-protected") || agent.permissionTier === "full-protected"
-            ? <option value="full-protected" disabled={!platform.permissionTiers.includes("full-protected")}>{t("ws.permissions.full")}</option> : null}
+            ? <option value="full-protected" disabled={!platform.permissionTiers.includes("full-protected")}>{t("ws.permissions.full")}{platform.fullProtectedReadScope === "not_narrowed" ? " · " + t("ws.permissions.readScopeNotNarrowed") : ""}</option> : null}
           <option value="controlled">{t("ws.permissions.controlled")}</option>
         </select>
       </label>
       {platform.writeProtection === "none" ? <p className="vg-platform-note" role="note">{t("ws.permissions.noOsProtection")}</p> : <p>{t("ws.permissions.help")}</p>}
+      {agent.readScope === "not_narrowed" ? <p role="note">{t("ws.permissions.readScopeNotNarrowed")}</p> : null}
       {agent.permissionTierUnavailable ? <div className="vg-platform-alert" role="alert"><p>{t("ws.permissions.unavailableHere")}</p>
         <button type="button" className="hs-btn pri" disabled={!permissionSupported || !onApplyPermissionTier || busy} onClick={() => void run(() => onApplyPermissionTier!("controlled"))}>{t("ws.permissions.switchControlled")}</button></div> : null}
-      {conversation?.taskId && conversation.permissionTier ? <p>{t("ws.permissions.current", { tier: t(conversation.permissionTier === "full-protected" ? "ws.permissions.full" : "ws.permissions.controlled") })}</p> : null}
+      {conversation?.taskId && conversation.permissionTier ? <p>{t("ws.permissions.current", { tier: t(conversation.permissionTier === "full-protected" ? "ws.permissions.full" : "ws.permissions.controlled") })}
+        {conversation.readScope === "not_narrowed" ? " · " + t("ws.permissions.readScopeNotNarrowed") : null}</p> : null}
       {!permissionSupported ? <p role="status">{t("ws.permissions.upgrade")}</p> : null}
       <WorkspaceRuntimeVersion runtimeId={agent.runtime.id} binding={runtimeVersionFor(workspace.runtimes?.options, agent.runtime.id)} t={t} />
       {installation?.registered && installation.loginSource === "isolated" && installation.fingerprint && installation.runtimeId !== "agy" ? <button disabled={busy} onClick={() => { setLoginSource("host"); setLocal({ scope, runtimeId: installation.runtimeId, label: installation.label, fingerprint: installation.fingerprint!, path: installation.path }); }}>{t("ws.runtimeAccess.switchHost")}</button> : null}

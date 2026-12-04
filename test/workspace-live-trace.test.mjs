@@ -349,3 +349,13 @@ test("checked work needs a completed reply and never uses an open or write-only 
   assert.equal(checkedWork(report([read, ends(3, read)], "cancelled")).rows.length, 0);
   assert.equal(checkedWork(report([read, write, ends(3, write)], "completed")).rows.length, 0);
 });
+
+
+test("live trace retains read scope only with ACK, without rejecting the rest for unknown values", () => {
+  const source = frame();
+  const withScope = {...source, report: {...source.report, runtime: {...source.report.runtime, readScope: "not_narrowed"}}};
+  assert.equal(parseWorkspaceLiveTrace(withScope).report.runtime.readScope, undefined);
+  assert.equal(parseWorkspaceLiveTrace(withScope, false, false, false, false, true).report.runtime.readScope, "not_narrowed");
+  withScope.report.runtime.readScope = "future_value";
+  assert.deepEqual(parseWorkspaceLiveTrace(withScope, false, false, false, false, true), parseWorkspaceLiveTrace(source));
+});

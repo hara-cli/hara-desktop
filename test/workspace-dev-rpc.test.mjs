@@ -467,3 +467,36 @@ test("native-zero connection is offered in formal private and group views, requi
     client.close();assert.equal(client.supportsCapability(capability),false);
   }
 });
+
+test("read-scope requires a Workspace offer, a matching ACK and the Seatbelt platform", async () => {
+  const name = "workspace.runtime-read-scope.v1";
+  const mac = {writeProtection: "seatbelt", permissionTiers: ["full-protected", "controlled"], fullProtectedReadScope: "not_narrowed"};
+  const none = {writeProtection: "none", permissionTiers: ["controlled"], fullProtectedReadScope: "not_narrowed"};
+  for (const [formal, ack, platform, allowed] of [
+    [true, true, mac, true], [true, false, mac, false], [true, true, none, false], [false, true, mac, false],
+    [true, true, undefined, false], [true, true, {...mac, fullProtectedReadScope: "unrecognized"}, true],
+  ]) {
+    const connection = formal ? {...info(), syntheticOnly: false, executionMode: "workspace"} : info();
+    const client = new WorkspaceDevConnectionClient(connection, () => {});
+    const socket = Socket.instances.at(-1), ready = client.initialize(connection.token);
+    socket.open(); await tick();
+    const basic = formal ? "workspace.v1" : "workspace.local-dev.v2";
+    const reply = {capabilities: [basic, ...(ack ? [name] : [])], syntheticOnly: !formal,
+      executionMode: formal ? "workspace" : "synthetic", runtimePlatform: platform};
+    assert.equal(socket.sent[0].params.clientCapabilities.includes(name), formal);
+    socket.reply(socket.sent[0].id, reply);
+    await ready;
+    assert.equal(client.supportsCapability(name), allowed);
+    assert.equal(client.runtimePlatform().fullProtectedReadScope, allowed && platform === mac ? "not_narrowed" : undefined);
+    if (allowed) {
+      const reauth = client.initialize(connection.token);
+      assert.equal(client.supportsCapability(name), false);
+      assert.equal(client.runtimePlatform().fullProtectedReadScope, undefined);
+      socket.reply(socket.sent.at(-1).id, {...reply, capabilities: [basic]});
+      await reauth;
+      assert.equal(client.supportsCapability(name), false);
+      assert.equal(client.runtimePlatform().fullProtectedReadScope, undefined);
+    }
+    client.close();
+  }
+});

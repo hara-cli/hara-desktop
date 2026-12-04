@@ -176,7 +176,7 @@ export function ApprovalCard({ card, model, t, disabled = false, onSettled, inDi
         <label>{t("ws.approval.runtimeField")}<select value={draft?.runtimeId ?? ""} onChange={event => edit("runtimeId", event.target.value)} disabled={pending || disabled}>
           {runtimeOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
         <label>{t("ws.approval.tier")}<select value={draft?.permissionTier ?? platform.permissionTiers[0]} onChange={event => edit("permissionTier", event.target.value)} disabled={pending || disabled}>
-          {platform.permissionTiers.includes("full-protected") ? <option value="full-protected">{t("ws.approval.fullProtected")}</option> : null}<option value="controlled">{t("ws.approval.controlled")}</option></select></label>
+          {platform.permissionTiers.includes("full-protected") ? <option value="full-protected">{t("ws.approval.fullProtected")}{platform.fullProtectedReadScope === "not_narrowed" ? " · " + t("ws.permissions.readScopeNotNarrowed") : ""}</option> : null}<option value="controlled">{t("ws.approval.controlled")}</option></select></label>
         {platform.writeProtection === "none" ? <p className="vg-platform-note" role="note">{t("ws.permissions.noOsProtection")}</p> : null}
         <details><summary>{t("ws.approval.details")}</summary><label>{t("ws.approval.instructions")}<textarea value={draft?.instructions ?? ""} maxLength={8000}
           onChange={event => edit("instructions", event.target.value)} disabled={pending || disabled} /></label></details>

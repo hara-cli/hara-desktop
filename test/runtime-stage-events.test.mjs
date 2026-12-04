@@ -369,3 +369,20 @@ test("diagnostic copy includes only closed message timing matching the exact sta
  for(const bad of [{...timing,attemptId:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"},{...timing,historyStart:historyStart+1},{...timing,prompt:"PRIVATE"}])
   assert.equal(Object.hasOwn(JSON.parse(stages.runtimeStageDiagnosticsText([stage],[bad])),"messageTimings"),false);
 });
+
+
+test("read scope is retained only when negotiated and stays with the corresponding attempt", () => {
+  const older = report({provenance: {startedAt: "2026-12-03T01:00:00.000Z", coreInstanceId: uuid(99)},
+    runtime: {...report().runtime, readScope: "not_narrowed"}});
+  const newer = report({attemptId: uuid(7)});
+  assert.deepEqual(stages.parseRuntimeStageReports([older, newer], scope(), true).map(row => row.runtime.readScope),
+    ["not_narrowed", undefined]);
+  assert.deepEqual(stages.parseRuntimeStageReports([older, newer], scope(), false).map(row => row.runtime.readScope),
+    [undefined, undefined]);
+  const malformed = {...older, runtime: {...older.runtime, readScope: {value: "not_narrowed", ignored: "private"}}};
+  assert.deepEqual(stages.parseRuntimeStageReport(malformed, true), stages.parseRuntimeStageReport(older));
+  const reply = {state: "available", record: {schemaVersion: 1, channelId: null, stages: older}};
+  assert.equal(stages.parseConversationDiagnostic(reply, older, true)?.stages.runtime.readScope, "not_narrowed");
+  assert.equal(stages.parseConversationDiagnostic(reply, older)?.stages.runtime.readScope, undefined);
+  assert.equal(stages.parseConversationDiagnostic(reply, newer, true), null);
+});
