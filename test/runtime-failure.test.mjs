@@ -253,3 +253,25 @@ test("native recovery shows the specific safe reason and manual restore retry on
     assert.doesNotMatch(malformed, /PRIVATE|data-runtime-diagnostic|data-recovery-retry/);
   }
 });
+
+
+test("admission reasons only preserve closed matching runtime-kind combinations", () => {
+  for (const [runtime, kind, admissionReason] of [
+    ["gemini", "runtime_permission_denied", "prompt_reference_refused"],
+    ["cursor", "runtime_permission_denied", "prompt_reference_refused"],
+    ["copilot", "runtime_permission_denied", "copilot_paused"],
+    ["claude", "runtime_failed", "instruction_import_unverified"],
+    ["gemini", "runtime_failed", "instruction_import_unverified"],
+  ]) {
+    const value = {runtime, kind, admissionReason};
+    assert.deepEqual(parseRuntimeFailure(envelope(value), runtime), sample(value));
+    for (const override of [{admissionReason: "private_or_future_value"}, {admissionReason: 42},
+      {admissionReason: "COPILOT_PAUSED"}, {kind: "runtime_network"}, {runtime: "kimi"}]) {
+      const {admissionReason: _ignored, ...generic} = {...value, ...override};
+      assert.deepEqual(parseRuntimeFailure(envelope({...value, ...override})), sample(generic));
+    }
+  }
+  const duplicate = envelope({runtime: "copilot", kind: "runtime_permission_denied", admissionReason: "copilot_paused"})
+    .replace('{"runtime"', '{"admissionReason":"unknown","runtime"');
+  assert.equal(parseRuntimeFailure(duplicate, "copilot"), null);
+});

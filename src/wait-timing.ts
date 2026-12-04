@@ -92,55 +92,26 @@ export function currentWaitReport(conversation: WaitConversation, reports: reado
     && row.sessionId === conversation.sessionId && (!local?.attemptId || row.attemptId === local.attemptId));
   return rows[rows.length - 1];
 }
-/** The Core hold is pre-launch. Other Copilot permission failures retain their normal diagnostic. */
-export function currentCopilotPause(view: WorkspaceDevView, reports: readonly RuntimeStageReport[], requestPending: boolean): RuntimeStageReport | null {
+/** The negotiated Core reason is scoped to this terminal attempt. Diagnostic timings are display data. */
+export function currentRuntimeAdmission(view: WorkspaceDevView, reports: readonly RuntimeStageReport[], supported: boolean, requestPending: boolean) {
   const w = view.workspace;
-  if (!w || w.syntheticOnly !== false || w.executionMode !== "workspace"
-    || view.loading || view.runtimeChanging || view.freshTask || view.sending || view.pendingUnknown || requestPending) return null;
-  const c = w.conversation;
-  if (!["blocked", "error"].includes(c.state)
-    || !w.agents.some(agent => agent.agentId === w.selectedAgentId && agent.state === "active" && agent.runtime.id === "copilot")) return null;
-  const report = currentWaitReport(c, reports, null);
-  if (!report || report.workspaceId !== w.workspaceId || report.resourceGeneration !== w.resourceGeneration
-    || report.agentId !== w.selectedAgentId || report.runtime.id !== "copilot" || report.state !== "error"
-    || report.errorKind !== "runtime_permission_denied" || report.runtime.loginSource !== "unknown"
-    || report.runtime.version !== null || report.runtime.model !== null || report.runtime.effort !== null
-    || report.events.some(event => event.kind === "spawn" || event.kind === "model_roundtrip")) return null;
-  const diagnostic = parseRuntimeFailure(c.blockReason, "copilot");
-  return diagnostic?.kind === "runtime_permission_denied" && diagnostic.extensionsIsolation === "inherited"
-    && diagnostic.homeMatchesAccount === null && diagnostic.elapsedMs === 0 && diagnostic.retryAtMs === 0
-    && diagnostic.consecutiveFailures === 0 && diagnostic.errorFirstLine === undefined ? report : null;
-}
-
-/** The prompt refusal has a distinct pre-launch stage shape on each engine. */
-export function currentNativeReferenceRefusal(view: WorkspaceDevView, reports: readonly RuntimeStageReport[], requestPending: boolean) {
-  const w = view.workspace;
-  if (!w || w.syntheticOnly !== false || w.executionMode !== "workspace"
+  if (!supported || !w || w.syntheticOnly !== false || w.executionMode !== "workspace"
     || view.loading || view.runtimeChanging || view.freshTask || view.sending || view.pendingUnknown || requestPending) return null;
   const c = w.conversation;
   if (c.state !== "blocked" && c.state !== "error") return null;
   const id = w.agents.find(agent => agent.agentId === w.selectedAgentId && agent.state === "active")?.runtime.id;
-  if (id !== "gemini" && id !== "cursor") return null;
+  if (id !== "gemini" && id !== "cursor" && id !== "copilot" && id !== "claude") return null;
+  const diagnostic = parseRuntimeFailure(c.blockReason, id);
+  if (!diagnostic?.admissionReason) return null;
   const report = currentWaitReport(c, reports, null);
   if (!report || report.workspaceId !== w.workspaceId || report.resourceGeneration !== w.resourceGeneration
     || report.agentId !== w.selectedAgentId || report.runtime.id !== id || report.state !== "error"
-    || report.errorKind !== "runtime_permission_denied" || report.droppedEvents !== 0
+    || report.errorKind !== diagnostic.kind || report.droppedEvents !== 0
     || report.events.some(event => event.kind === "spawn")) return null;
-  const diagnostic = parseRuntimeFailure(c.blockReason, id);
-  if (diagnostic?.kind !== "runtime_permission_denied" || diagnostic.elapsedMs !== 0
-    || diagnostic.retryAtMs !== 0 || diagnostic.consecutiveFailures !== 0 || diagnostic.errorFirstLine !== undefined) return null;
-  const reported = report.runtime;
-  if (id === "cursor") {
-    // Model selection has finished, unlike a permission denial from platform preflight.
-    return reported.loginSource === "host" && reported.model !== null && diagnostic.extensionsIsolation === "inherited"
-      && diagnostic.loginSource === "host" && diagnostic.homeMatchesAccount === true ? { report, engine: "Cursor" } as const : null;
-  }
-  // The Host recorded a refused turn before Gemini's executable preparation.
-  return reported.loginSource === "unknown" && reported.model === null && reported.version === null
-    && report.events.some(event => event.kind === "model_roundtrip" && event.phase === "end"
-      && event.source === "host" && event.outcome === "error" && event.errorKind === "runtime_permission_denied")
-    ? { report, engine: "Gemini" } as const : null;
+  return { report, reason: diagnostic.admissionReason, engine: ADMISSION_ENGINE_NAMES[id] };
 }
+
+const ADMISSION_ENGINE_NAMES = { gemini: "Gemini", cursor: "Cursor", copilot: "Copilot", claude: "Claude" } as const;
 
 const PROVIDER_FAILURES = ["subscription", "billing", "auth", "rate_limited", "timeout", "network", "invalid_request", "server", "unknown"] as const;
 type ProviderFailureKind = typeof PROVIDER_FAILURES[number];

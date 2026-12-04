@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";
-import { LocalWaitClock, waitScope, deriveWaitingView, timingSummary, timingVerified, failureActions, currentCopilotPause, currentNativeReferenceRefusal, currentWaitReport, waitSnapshotPending } from "../src/wait-timing.ts";
+import { LocalWaitClock, waitScope, deriveWaitingView, timingSummary, timingVerified, failureActions, currentRuntimeAdmission, currentWaitReport, waitSnapshotPending } from "../src/wait-timing.ts";
 import { WorkspaceDevModel } from "../src/workspace-dev-state.ts";
 import { RATE_LIMIT_WAIT_CAPABILITY, readRateLimit } from "../src/workspace-rate-limit.ts";
 import { localInteractionClock } from "../src/workspace-interaction-lifecycle.ts";
@@ -417,11 +417,12 @@ test("native Claude failure uses the current attempt, the existing failure row, 
   let conversation = c({state: "blocked", runtimeProviderOutcome: quota, resumeAdmission: {allowed: true}, blockReason: marker});
   const w = {workspaceId: ids.workspaceId, resourceGeneration: ids.resourceGeneration, selectedAgentId: ids.agentId,
     syntheticOnly: false, executionMode: "workspace", approvals: [], agents: [{agentId: ids.agentId, state: "active", runtime: {id: "claude"}}]};
-  let flags = {}, supported = true, reportsForView = [terminal];
+  let flags = {}, supported = true, admissionSupported = false, reportsForView = [terminal];
   const never = () => { assert.fail("render must not make an RPC"); };
   const model = {
     getSnapshot: () => ({workspace: {...w, conversation}, ...flags}), runtimeStageReports: () => reportsForView,
-    supportsClaudeOutcome: () => supported, supportsProviderOutcome: () => true, supportsNativeSessions: () => true,
+    supportsClaudeOutcome: () => supported, supportsRuntimeAdmissionReasons: () => admissionSupported,
+    supportsProviderOutcome: () => true, supportsNativeSessions: () => true,
     folderAccessScope: () => null, subscribeWaitTiming: () => () => {}, subscribeAssistantPreview: () => () => {},
     subscribeLiveTrace: () => () => {}, getWaitTimingSnapshot: () => null, getAssistantPreviewSnapshot: () => null,
     getLiveTraceSnapshot: () => null, refresh: never, cancel: never, send: never,
@@ -470,79 +471,63 @@ test("native Claude failure uses the current attempt, the existing failure row, 
   conversation = {...conversation, providerOutcome: {kind: "billing", httpStatus: 402, retryable: false}};
   assert.match(render(), /data-wait-failure="billing"/);
   assert.doesNotMatch(render(), /data-claude-reset-time/);
+
+  // The reserved project-instructions reason uses the same compact row once Core sends it.
+  admissionSupported = true;
+  reportsForView = [{...terminal, state: "error"}];
+  conversation = c({state: "blocked", resumeAdmission: {allowed: true}, blockReason: "hara_runtime_failure_v1=" + JSON.stringify({
+    runtime: "claude", kind: "runtime_failed", admissionReason: "instruction_import_unverified", version: null,
+    loginSource: "unknown", homeMatchesAccount: null, elapsedMs: 0, retryAtMs: 0, consecutiveFailures: 0,
+  })});
+  for (const lang of ["en", "zh-Hans", "zh-Hant"]) {
+    const html = render(lang);
+    assert.match(html, /data-wait-failure="instruction-import-unverified"/);
+    assert.ok(html.includes(makeT(lang)("ws.wait.instructionImportUnverified", {engine: "Claude"})));
+    assert.doesNotMatch(html.split("<dialog")[0], /<button|hara_runtime_failure_v1|instruction_import_unverified/);
+  }
+  admissionSupported = false;
+  assert.doesNotMatch(render(), /data-wait-failure="instruction-import-unverified"/);
 });
 
-test("Copilot's pause requires the selected terminal refusal and its pre-launch evidence", () => {
-  const diagnostic = {runtime: "copilot", extensionsIsolation: "inherited", kind: "runtime_permission_denied",
-    version: "0.0.400", loginSource: "host", homeMatchesAccount: null, elapsedMs: 0, retryAtMs: 0, consecutiveFailures: 0};
-  const marker = (value = diagnostic) => "hara_runtime_failure_v1=" + JSON.stringify(value);
-  const conversation = c({state: "blocked", blockReason: marker()});
-  const stage = report({state: "error", durationMs: 90, errorKind: "runtime_permission_denied",
-    runtime: {id: "copilot", loginSource: "unknown", version: null, model: null, effort: null},
-    events: [event({kind: "complete", phase: "mark", call: null})]});
-  const selected = {agentId: ids.agentId, state: "active", runtime: {id: "copilot"}};
-  const workspace = {workspaceId: ids.workspaceId, resourceGeneration: ids.resourceGeneration,
-    selectedAgentId: ids.agentId, syntheticOnly: false, executionMode: "workspace", conversation, agents: [selected]};
-  const view = {workspace};
-  assert.equal(currentCopilotPause(view, [stage], false), stage);
-  assert.equal(currentCopilotPause(view, [stage], true), null);
-  for (const state of ["running", "completed", "cancelled"]) {
-    assert.equal(currentCopilotPause({workspace: {...workspace, conversation: {...conversation, state}}}, [stage], false), null);
-  }
-  for (const field of ["loading", "freshTask", "runtimeChanging", "sending", "pendingUnknown"]) {
-    assert.equal(currentCopilotPause({workspace, [field]: true}, [stage], false), null);
-  }
-  for (const blockReason of ["runtime_permission_denied", marker({...diagnostic, runtime: "cursor"}),
-    marker({...diagnostic, kind: "runtime_auth_required"}), marker({...diagnostic, homeMatchesAccount: true}),
-    marker({...diagnostic, elapsedMs: 42}), marker({...diagnostic, errorFirstLine: "Earlier permission error"}),
-    marker({...diagnostic, raw: "unexpected field"})]) {
-    assert.equal(currentCopilotPause({workspace: {...workspace, conversation: {...conversation, blockReason}}}, [stage], false), null);
-  }
-  assert.equal(currentCopilotPause({workspace: {...workspace, agents: [{...selected, runtime: {id: "cursor"}}]}}, [stage], false), null);
-  for (const mismatch of [{runId: uuid(93)}, {sessionId: uuid(93)}, {resourceGeneration: uuid(93)},
-    {workspaceId: "ws_" + uuid(93)}, {agentId: "ag_" + uuid(93)}, {runtime: {...stage.runtime, model: "fixture"}},
-    {events: [event({kind: "spawn"})]}, {events: [event()]}]) {
-    assert.equal(currentCopilotPause(view, [{...stage, ...mismatch}], false), null);
-  }
-  assert.equal(currentCopilotPause(view, [stage, {...stage, historyStart: 1, attemptId: uuid(94), state: "running"}], false), null);
-});
-
-
-test("native reference refusal requires the current pre-launch evidence for Gemini or Cursor", () => {
-  const denied = "runtime_permission_denied";
+test("native admission accepts a negotiated reason for the current terminal attempt only", () => {
   const mark = value => "hara_runtime_failure_v1=" + JSON.stringify(value);
-  for (const id of ["gemini", "cursor"]) {
-    const cursor = id === "cursor";
-    const diagnostic = {runtime: id, kind: denied, version: "1.2.3", loginSource: "host",
-      homeMatchesAccount: cursor ? true : null, elapsedMs: 0, retryAtMs: 0, consecutiveFailures: 0,
-      ...(cursor ? {extensionsIsolation: "inherited"} : {})};
+  for (const [id, engine, admissionReason, kind] of [
+    ["gemini", "Gemini", "prompt_reference_refused", "runtime_permission_denied"],
+    ["cursor", "Cursor", "prompt_reference_refused", "runtime_permission_denied"],
+    ["copilot", "Copilot", "copilot_paused", "runtime_permission_denied"],
+    ["claude", "Claude", "instruction_import_unverified", "runtime_failed"],
+    ["gemini", "Gemini", "instruction_import_unverified", "runtime_failed"],
+  ]) {
+    // No legacy timing, version, login, or model signature is required.
+    const diagnostic = {runtime: id, kind, admissionReason, version: "9.8.7", loginSource: "isolated",
+      homeMatchesAccount: false, elapsedMs: 317, retryAtMs: 0, consecutiveFailures: 2};
     const conversation = c({state: "blocked", blockReason: mark(diagnostic)});
-    const stage = report({state: "error", errorKind: denied,
-      runtime: {id, loginSource: cursor ? "host" : "unknown", model: cursor ? "fixture-model" : null,
-        version: cursor ? "1.2.3" : null, effort: null},
-      events: [
-        ...(cursor ? [] : [event({phase: "end", outcome: "error", errorKind: denied})]),
-        event({kind: "complete", phase: "mark", outcome: "error", errorKind: denied, call: null}),
-      ]});
-    const selected = {agentId: ids.agentId, state: "active", runtime: {id}};
+    const stage = report({state: "error", durationMs: 90, errorKind: kind,
+      runtime: {id, loginSource: "host", version: "1.2.3", model: "fixture-model", effort: null},
+      events: [event({kind: "complete", phase: "mark", call: null, outcome: "error", errorKind: kind})]});
+    const agent = {agentId: ids.agentId, state: "active", runtime: {id}};
     const workspace = {workspaceId: ids.workspaceId, resourceGeneration: ids.resourceGeneration,
-      selectedAgentId: ids.agentId, syntheticOnly: false, executionMode: "workspace", conversation, agents: [selected]};
-    assert.deepEqual(currentNativeReferenceRefusal({workspace}, [stage], false),
-      {report: stage, engine: cursor ? "Cursor" : "Gemini"});
-    assert.equal(currentNativeReferenceRefusal({workspace}, [stage], true), null);
+      selectedAgentId: ids.agentId, syntheticOnly: false, executionMode: "workspace", conversation, agents: [agent]};
+    const view = {workspace};
+    assert.deepEqual(currentRuntimeAdmission(view, [stage], true, false), {report: stage, reason: admissionReason, engine});
+    assert.equal(currentRuntimeAdmission(view, [stage], false, false), null);
+    assert.equal(currentRuntimeAdmission(view, [stage], true, true), null);
     for (const flag of ["loading", "sending", "pendingUnknown", "runtimeChanging", "freshTask"]) {
-      assert.equal(currentNativeReferenceRefusal({workspace, [flag]: true}, [stage], false), null);
+      assert.equal(currentRuntimeAdmission({workspace, [flag]: true}, [stage], true, false), null);
     }
-    for (const failure of [{elapsedMs: 2}, {consecutiveFailures: 1}, {errorFirstLine: "Permission denied"}]) {
+    for (const failure of [{admissionReason: undefined}, {admissionReason: "future_unknown"},
+      {admissionReason: "other_reason"}, {kind: "runtime_auth_required"}, {runtime: "kimi"}]) {
       const changed = {...workspace, conversation: {...conversation, blockReason: mark({...diagnostic, ...failure})}};
-      assert.equal(currentNativeReferenceRefusal({workspace: changed}, [stage], false), null);
+      assert.equal(currentRuntimeAdmission({workspace: changed}, [stage], true, false), null);
     }
     for (const wrongStage of [{sessionId: uuid(91)}, {runId: uuid(92)}, {agentId: uuid(93)},
-      {resourceGeneration: uuid(94)}, {droppedEvents: 1}, {events: [...stage.events, event({kind: "spawn"})]},
-      cursor ? {runtime: {...stage.runtime, model: null}} : {events: stage.events.slice(-1)}]) {
-      assert.equal(currentNativeReferenceRefusal({workspace}, [{...stage, ...wrongStage}], false), null);
+      {resourceGeneration: uuid(94)}, {workspaceId: uuid(95)}, {errorKind: "timeout"}, {droppedEvents: 1},
+      {events: [...stage.events, event({kind: "spawn"})]}]) {
+      assert.equal(currentRuntimeAdmission(view, [{...stage, ...wrongStage}], true, false), null);
     }
-    assert.equal(currentNativeReferenceRefusal({workspace: {...workspace, syntheticOnly: true}}, [stage], false), null);
-    assert.equal(currentNativeReferenceRefusal({workspace: {...workspace, agents: [{...selected, runtime: {id: "kimi"}}]}}, [stage], false), null);
+    assert.equal(currentRuntimeAdmission(view, [stage, {...stage, attemptId: uuid(96), state: "running"}], true, false), null);
+    assert.equal(currentRuntimeAdmission({workspace: {...workspace, syntheticOnly: true}}, [stage], true, false), null);
+    assert.equal(currentRuntimeAdmission({workspace: {...workspace, conversation: c({state: "running", blockReason: mark(diagnostic)})}}, [stage], true, false), null);
+    assert.equal(currentRuntimeAdmission({workspace: {...workspace, agents: [{...agent, runtime: {id: "kimi"}}]}}, [stage], true, false), null);
   }
 });

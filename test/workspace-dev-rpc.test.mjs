@@ -374,3 +374,35 @@ test("native Claude outcomes require both a production private offer and a Core 
     client.close();
   }
 });
+
+
+test("runtime admission reasons require a private production offer and reset on reauthentication", async () => {
+  const capability = "workspace.runtime-admission-reasons.v1";
+  for (const [formal, privateChat, echoed] of [[true, true, true], [true, true, false], [true, false, true], [false, true, true]]) {
+    const connection = formal ? { ...info(), syntheticOnly: false, executionMode: "workspace" } : info();
+    const client = new WorkspaceDevConnectionClient(connection, () => {});
+    const socket = Socket.instances.at(-1);
+    const ready = client.initialize(connection.token, undefined, privateChat);
+    socket.open();
+    await tick();
+    const basic = formal ? "workspace.v1" : "workspace.local-dev.v2";
+    const result = { capabilities: [basic, ...(echoed ? [capability] : [])],
+      executionMode: formal ? "workspace" : "synthetic", syntheticOnly: !formal };
+    assert.equal(socket.sent[0].params.clientCapabilities.includes(capability), formal && privateChat);
+    socket.reply(socket.sent[0].id, result);
+    await ready;
+    assert.equal(client.supportsCapability(capability), formal && privateChat && echoed);
+    if (formal && privateChat && echoed) {
+      const older = client.initialize(connection.token, undefined, true);
+      const current = client.initialize(connection.token, undefined, true);
+      assert.equal(client.supportsCapability(capability), false);
+      socket.reply(socket.sent[2].id, {...result, capabilities: [basic]});
+      await current;
+      socket.reply(socket.sent[1].id, result);
+      await assert.rejects(older, /disconnected/);
+      assert.equal(client.supportsCapability(capability), false);
+    }
+    client.close();
+    assert.equal(client.supportsCapability(capability), false);
+  }
+});

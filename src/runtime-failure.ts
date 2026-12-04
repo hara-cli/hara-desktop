@@ -2,11 +2,14 @@ import { runtimeStageDiagnosticsText, type RuntimeStageReport } from "./runtime-
 import type { makeT } from "./i18n";
 
 export const RUNTIME_FAILURE_MARKER = "hara_runtime_failure_v1=";
+export const RUNTIME_ADMISSION_REASONS_CAPABILITY = "workspace.runtime-admission-reasons.v1";
+type RuntimeAdmissionReason = "prompt_reference_refused" | "copilot_paused" | "instruction_import_unverified";
 export const RUNTIME_FAILURE_KINDS = ["not_installed", "version_incompatible", "runtime_auth_required", "runtime_auth_rejected", "runtime_network", "runtime_proxy", "invalid_model", "runtime_quota", "runtime_rate_limit", "runtime_permission_denied", "runtime_crashed", "project_not_trusted", "timeout", "spawn_failed", "runtime_failed"] as const;
 export type RuntimeFailureKind = typeof RUNTIME_FAILURE_KINDS[number];
 export interface RuntimeFailureDiagnostic {
   runtime: "pi" | "codex" | "claude" | "opencode" | "gemini" | "kimi" | "copilot" | "cursor" | "grok";
   kind: RuntimeFailureKind;
+  admissionReason?: RuntimeAdmissionReason;
   version: string | null;
   loginSource: "host" | "isolated" | "unknown";
   homeMatchesAccount: boolean | null;
@@ -62,12 +65,12 @@ export function parseRuntimeFailure(error: string | null | undefined, runtimeId?
   const envelope = diagnosticEnvelope(error.slice(index + RUNTIME_FAILURE_MARKER.length));
   if (!envelope || new Set(envelope.keys).size !== envelope.keys.length) return null;
   const fieldCount = envelope.keys.length;
-  if (fieldCount < FIELDS.length || fieldCount > FIELDS.length + 4) return null;
+  if (fieldCount < FIELDS.length || fieldCount > FIELDS.length + 5) return null;
   let row: Record<string, unknown>;
   try { row = JSON.parse(envelope.text); } catch { return null; }
   if (!row || typeof row !== "object" || Array.isArray(row) || Object.keys(row).length !== fieldCount
     || !FIELDS.every(field => Object.prototype.hasOwnProperty.call(row, field))
-    || Object.keys(row).some(field => !FIELDS.includes(field) && field !== "extensionsIsolation" && field !== "errorFirstLine" && field !== "rpcMethod" && field !== "rpcTimeoutMs")) return null;
+    || Object.keys(row).some(field => !FIELDS.includes(field) && field !== "extensionsIsolation" && field !== "errorFirstLine" && field !== "rpcMethod" && field !== "rpcTimeoutMs" && field !== "admissionReason")) return null;
   if (Object.prototype.hasOwnProperty.call(row, "errorFirstLine") && !validErrorFirstLine(row.errorFirstLine)) return null;
   if (Object.prototype.hasOwnProperty.call(row, "extensionsIsolation") && (!["kimi", "copilot", "cursor", "grok"].includes(String(row.runtime)) || row.extensionsIsolation !== "inherited")) return null;
   if (row.runtime !== "pi" && row.runtime !== "codex" && row.runtime !== "claude" && row.runtime !== "opencode" && row.runtime !== "gemini" && row.runtime !== "kimi" && row.runtime !== "copilot" && row.runtime !== "cursor" && row.runtime !== "grok") return null;
@@ -84,7 +87,15 @@ export function parseRuntimeFailure(error: string | null | undefined, runtimeId?
   // Core permits at most 30s. Allow 1s clock skew, but never keep a malformed record ticking forever.
   // Expired history remains valid and does not impose another cooldown.
   if (row.retryAtMs > Date.now() + 31_000) return null;
-  return { runtime: row.runtime, ...(hasRpc ? { rpcMethod: row.rpcMethod as RuntimeFailureDiagnostic["rpcMethod"], rpcTimeoutMs: row.rpcTimeoutMs as number } : {}), ...(typeof row.errorFirstLine === "string" ? { errorFirstLine: row.errorFirstLine } : {}), ...(row.extensionsIsolation === "inherited" ? { extensionsIsolation: "inherited" as const } : {}), kind: row.kind as RuntimeFailureKind, version: row.version as string | null,
+  const reason = row.admissionReason;
+  const admissionReason = (
+    row.kind === "runtime_permission_denied" && (
+      reason === "prompt_reference_refused" && (row.runtime === "gemini" || row.runtime === "cursor")
+      || reason === "copilot_paused" && row.runtime === "copilot"
+    )
+    || row.kind === "runtime_failed" && reason === "instruction_import_unverified" && (row.runtime === "claude" || row.runtime === "gemini")
+  ) ? reason as RuntimeAdmissionReason : undefined;
+  return { runtime: row.runtime, ...(admissionReason ? { admissionReason } : {}), ...(hasRpc ? { rpcMethod: row.rpcMethod as RuntimeFailureDiagnostic["rpcMethod"], rpcTimeoutMs: row.rpcTimeoutMs as number } : {}), ...(typeof row.errorFirstLine === "string" ? { errorFirstLine: row.errorFirstLine } : {}), ...(row.extensionsIsolation === "inherited" ? { extensionsIsolation: "inherited" as const } : {}), kind: row.kind as RuntimeFailureKind, version: row.version as string | null,
     loginSource: row.loginSource as RuntimeFailureDiagnostic["loginSource"], homeMatchesAccount: row.homeMatchesAccount as boolean | null,
     elapsedMs: row.elapsedMs, retryAtMs: row.retryAtMs, consecutiveFailures: row.consecutiveFailures };
 }

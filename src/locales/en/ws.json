@@ -1734,6 +1734,7 @@
   "ws.wait.copy": "Copy diagnostics",
   "ws.wait.copyFailed": "Copy unavailable; select the text below",
   "ws.wait.default": "Default",
+  "ws.wait.instructionImportUnverified": "{engine} didn’t receive this request because Hara couldn’t verify that it can load the project instructions within its allowed file access.",
   "ws.wait.nativeReferenceRefused": "{engine} didn’t receive this request. The conversation contains @, which the engine could treat as a file reference. Describe what you want in words without the @ symbol.",
   "ws.wait.copilotPaused": "Copilot is paused while we check whether it can read files mentioned in a conversation on its own. It will be available again once the issue is fixed.",
   "ws.wait.claude.host_login_required": "Hara couldn’t detect a Claude Code login on this computer. If you need to sign in, run {command} in Terminal. Unlock your keychain if needed, then retry manually.",

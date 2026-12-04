@@ -4,6 +4,7 @@ import { FOLDER_ACCESS_CAPABILITY } from "./workspace-folder-grants.ts";
 import { QUESTION_WITHDRAWAL_CAPABILITY } from "./workspace-interaction-lifecycle.ts";
 import { RATE_LIMIT_WAIT_CAPABILITY } from "./workspace-rate-limit.ts";
 import { CLAUDE_OUTCOME_CAPABILITY } from "./claude-outcome.ts";
+import { RUNTIME_ADMISSION_REASONS_CAPABILITY } from "./runtime-failure.ts";
 import { PAUSED_CLOSEOUT_CAPABILITY } from "./workspace-paused-closeout.ts";
 import { LIVE_TRACE_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY, REASONING_SUMMARY_CAPABILITY } from "./workspace-live-trace.ts";
 import { parseMessageTimingInput, type MessageTimingInput } from "./message-timing.ts";
@@ -28,6 +29,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
   private readonly production: boolean;
   private onChanged: (workspaceId: string, agentId?: string) => void = () => {};
   private capabilities = new Set<string>();
+  private initialization = 0;
   private onPreview: (value: WorkspaceAssistantPreview | null) => void = () => {};
   private onLiveTrace: (value: unknown) => void = () => {};
   private clock: { offset: number; errorMs: number } | null = null;
@@ -73,6 +75,8 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
       const failed = () => { clean();reject(new WorkspaceViewError("ws.rpc.connectFailed")); };
       const timer = setTimeout(failed, 10000);this.socket.addEventListener("open", opened, { once: true });this.socket.addEventListener("error", failed, { once: true });this.socket.addEventListener("close", failed, { once: true });
     });
+    const initialization = ++this.initialization;
+    this.capabilities.delete(RUNTIME_ADMISSION_REASONS_CAPABILITY);
     const publicLiveTrace = ENABLE_LIVE_TRACE && this.production;
     const fileLinks = this.production && opaqueFileLinkId(fileLinkBindingId);
     const localPrivate = this.production && privateChat;
@@ -97,9 +101,11 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
         ...(ENABLE_LIVE_TRACE ? [LIVE_TRACE_CAPABILITY] : []),
         ...(publicLiveTrace ? [REASONING_SUMMARY_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY] : []),
         ...(fileLinks ? [FILE_LINKS_CAPABILITY] : []),
-        ...(localPrivate ? [CHAT_WORK_CAPABILITY, CHAT_WORK_COMMANDS_CAPABILITY, CLAUDE_OUTCOME_CAPABILITY] : []),
+        ...(localPrivate ? [CHAT_WORK_CAPABILITY, CHAT_WORK_COMMANDS_CAPABILITY, CLAUDE_OUTCOME_CAPABILITY, RUNTIME_ADMISSION_REASONS_CAPABILITY] : []),
       ],
     });
+    if (initialization !== this.initialization || this.socket.readyState !== WebSocket.OPEN)
+      throw new WorkspaceViewError("ws.rpc.disconnected");
     const capabilities = Array.isArray(result.capabilities) && result.capabilities.length <= 128
       && result.capabilities.every(value => typeof value === "string" && /^[a-z][a-z0-9.-]{0,100}$/.test(value)) ? result.capabilities : [];
     if (this.production ? !capabilities.includes("workspace.v1") || result.syntheticOnly !== false || result.executionMode !== "workspace"
@@ -115,6 +121,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
       && (capability !== FILE_LINKS_CAPABILITY || fileLinks)
       && (capability !== CHAT_WORK_CAPABILITY || localPrivate)
       && (capability !== CLAUDE_OUTCOME_CAPABILITY || localPrivate)
+      && (capability !== RUNTIME_ADMISSION_REASONS_CAPABILITY || localPrivate)
       && (capability !== CHAT_WORK_COMMANDS_CAPABILITY || (localPrivate && capabilities.includes(CHAT_WORK_CAPABILITY)))));
     this.platform = parseRuntimePlatform(result.runtimePlatform);
     if (this.capabilities.has("workspace.message-timing.v1")) {

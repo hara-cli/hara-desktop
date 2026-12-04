@@ -10,6 +10,7 @@ import { workspaceMediaMimeAllowed } from "./workspace-media.ts";
 import type { WorkspaceMedia, WorkspaceMediaDescription } from "./workspace-media";
 import { LocalWaitClock, waitScope } from "./wait-timing.ts";
 import { CLAUDE_OUTCOME_CAPABILITY } from "./claude-outcome.ts";
+import { RUNTIME_ADMISSION_REASONS_CAPABILITY } from "./runtime-failure.ts";
 import { parseContextCompactions, type ContextCompactionView } from "./context-compaction.ts";
 import { parseWorkspaceAssistantPreview, type WorkspaceAssistantPreview } from "./assistant-preview.ts";
 import { FOLDER_ACCESS_CAPABILITY, FOLDER_DECISIONS, FOLDER_GRANTS_CAPABILITY, folderDecisionResult, folderGrantView,
@@ -266,6 +267,10 @@ export class WorkspaceDevModel {
   supportsClaudeOutcome(): boolean {
     return !this.settingsOnly && !this.syntheticOnly && this.executionMode === "workspace"
       && this.rpc.supportsCapability?.(CLAUDE_OUTCOME_CAPABILITY) === true;
+  }
+  supportsRuntimeAdmissionReasons(): boolean {
+    return !this.settingsOnly && !this.syntheticOnly && this.executionMode === "workspace"
+      && this.rpc.supportsCapability?.(RUNTIME_ADMISSION_REASONS_CAPABILITY) === true;
   }
   supportsProviderOutcome(): boolean { return this.rpc.supportsCapability?.("workspace.provider-outcome.v1") === true; }
   supportsLiveTrace(): boolean { return this.rpc.supportsCapability?.(LIVE_TRACE_CAPABILITY) === true; }
