@@ -1,3 +1,6 @@
+#[path = "formal-preview-gate.rs"]
+mod formal_preview_gate;
+
 fn main() {
     println!("cargo:rerun-if-env-changed=HARA_DESKTOP_UPDATE_CHANNEL");
     let channel = std::env::var("HARA_DESKTOP_UPDATE_CHANNEL").unwrap_or_else(|_| "stable".into());
@@ -11,6 +14,15 @@ fn main() {
         || std::env::var_os("CARGO_FEATURE_WORKSPACE_PREVIEW_CSV").is_some();
     let local = std::env::var_os("CARGO_FEATURE_WORKSPACE_PREVIEW_LOCAL_B").is_some();
     let distribution = std::env::var_os("CARGO_FEATURE_WORKSPACE_PREVIEW_DISTRIBUTION_A").is_some();
+    println!("cargo:rerun-if-env-changed=HARA_FORMAL_PREVIEW_CLOSED");
+    println!("cargo:rerun-if-changed=formal-preview-gate.rs");
+    formal_preview_gate::check(
+        std::env::var_os("HARA_FORMAL_PREVIEW_CLOSED").as_deref(),
+        std::env::var_os("CARGO_FEATURE_WORKSPACE_FILE_LINKS_P2").is_some(),
+        local,
+    )
+    .expect("formal preview gate");
+
     // Explicit mutually exclusive compile-time preview signing modes; no fallback.
     assert!(
         !(local || distribution) || darwin && preview,

@@ -23,6 +23,8 @@ permissions:
   contents: read
 
 env:
+  # Enforce the effective Cargo feature set in the formal matrix and signer.
+  HARA_FORMAL_PREVIEW_CLOSED: "1"
   RELEASE_TAG: ${{ inputs.release_tag }}
   # Hosted runners can carry a machine-level npm mirror. Release inputs must come from the same
   # official registry used by the audit and local preflight, independent of runner image defaults.
@@ -101,6 +103,7 @@ jobs:
           git -C "$CLI_DIR" remote add origin https://github.com/hara-cli/hara.git
           git -C "$CLI_DIR" fetch --quiet --depth 1 origin "$CLI_SHA"
           git -C "$CLI_DIR" checkout --quiet --detach "$CLI_SHA"
+          node scripts/check-formal-preview-core.mjs "$CLI_DIR" "$CLI_SHA"
           [ "$(node -p 'require(process.argv[1]).version' "$CLI_DIR/package.json")" = "$CLI_VERSION" ]
           {
             echo "desktop_sha=$DESKTOP_SHA"
@@ -211,6 +214,7 @@ jobs:
             exit 1
           }
           npm ci
+          node "$GITHUB_WORKSPACE/scripts/check-formal-preview-core.mjs" "$CLI_DIR" "$CLI_SHA"
           npm run build
           if [ "${{ matrix.target }}" = "x86_64-pc-windows-msvc" ]; then
             node "$GITHUB_WORKSPACE/scripts/windows-vault-bundle.mjs" prepare "$CLI_SHA"

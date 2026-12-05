@@ -11,6 +11,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Direct controlled signer invocations are formal even outside Actions.
+export HARA_FORMAL_PREVIEW_CLOSED=1
+
 # shellcheck source=scripts/release-shell-safety.sh
 source scripts/release-shell-safety.sh
 

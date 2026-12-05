@@ -99,6 +99,7 @@ if [ "${HARA_RELEASE_BUILD:-0}" = "1" ]; then
     echo "error: disposable release worktree is unexpectedly dirty" >&2
     exit 1
   }
+  node "$DESKTOP_ROOT/scripts/check-formal-preview-core.mjs" "$BUILD_CLI" "$TAG_COMMIT"
   echo "✓ release sidecar source verified: detached clean $TAG at $TAG_COMMIT (origin matches)"
   SOURCE_COMMIT="$TAG_COMMIT"
 else
@@ -163,6 +164,7 @@ if [ "${HARA_RELEASE_BUILD:-0}" = "1" ]; then
     HARA_NPM_CI_IGNORE_SCRIPTS=1 "$DESKTOP_ROOT/scripts/npm-ci-retry.sh" >/dev/null
     node "$DESKTOP_ROOT/scripts/hydrate-locked-sidecar-dependencies.mjs" "$PWD" "$TRIPLE"
     npm rebuild --no-audit --fund=false >/dev/null
+    node "$DESKTOP_ROOT/scripts/check-formal-preview-core.mjs" "$BUILD_CLI" "$SOURCE_COMMIT"
     npm run build >/dev/null
   )
 else
