@@ -84,6 +84,17 @@ test("same-basename references in distinct grants stay separate; revocation can 
   assert.equal(checkedWork(report).rows.some(row => row.detail?.ref), false);
 });
 
+test("document candidate cannot be swallowed by adjacent identical checked-work rows",()=>{
+  const same={...report,events:[end(2,"workspace_read"),end(4,"workspace_read")]};
+  const details=[2,4].map(endSeq=>({endSeq,ref:{root:grantId,rel:"note.md"}}));
+  assert.deepEqual(checkedWork(same,details).rows.map(row=>[row.seq,row.count]),[[2,2]]);
+  for(const seq of [2,4]){
+    const checked=checkedWork(same,details,[],[],new Set([seq]));
+    assert.deepEqual(checked.rows.map(row=>[row.seq,row.count]),[[2,1],[4,1]]);
+    assert.equal(checked.counts.read,2);
+  }
+});
+
 test("all file hunks are collapsed and omitted files have no hunk or copy affordance", async () => {
   const require = createRequire(import.meta.url);
   const root = fileURLToPath(new URL("../", import.meta.url));

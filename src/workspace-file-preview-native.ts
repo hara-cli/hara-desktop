@@ -4,7 +4,7 @@ import { opaqueFileLinkId } from "./workspace-file-links.ts";
 import { parsePreviewCandidate, parsePreviewReady, parsePreviewRef, type PreviewCandidate, type PreviewRef } from "./workspace-file-preview.ts";
 import type { NativePreviewSession } from "./WorkspaceFilePreview.tsx";
 
-/** Closed, native-only adapter. No caller is mounted on the production chat surface.
+/** Closed, native-only adapter, used only by the negotiated private-chat surface.
  * The renderer sends only a typed opaque ID and a display locale, never Target or Consent. */
 export async function registerPreviewCandidate(candidate: PreviewCandidate): Promise<PreviewRef|null> {
   const parsed=parsePreviewCandidate(candidate);

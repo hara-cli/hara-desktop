@@ -44,6 +44,7 @@ import { WorkspacePausedCloseout } from "./WorkspacePausedCloseout";
 import { pausedActionAvailable, readPausedCloseout, type PausedAction } from "./workspace-paused-closeout";
 import { WorkspaceTaskRecovery } from "./WorkspaceTaskRecovery";
 import { WorkspaceCurrentPlan, WorkspaceReasoningSummary, WorkspaceTraceResult } from "./WorkspaceLiveTrace";
+import { WorkspacePreviewModalContext } from "./WorkspaceFilePreview";
 import { WorkspaceSavedFileLinks } from "./WorkspaceSavedFileLinks";
 import { WorkspaceDiagramPending, useDrawWorkspaceDiagrams } from "./WorkspaceDiagram";
 import { workspacePendingDiagram } from "./workspace-diagram-markdown";
@@ -281,7 +282,7 @@ export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en
       {separator ? <div className="hd-time-separator"><time dateTime={message.createdAt}>{messageTimeLabel(message.createdAt!, locale)}</time></div> : null}
       <WorkspaceMessage text={text} user={message.role === "user"} continuation={continuation} showAuthor={showAuthor} agent={agent} locale={locale} t={t} collapseLong={!preserveLatestReply || index !== latestReply} onViewLog={report && onViewLog ? () => onViewLog(report) : undefined}
         work={report && !showAuthor ? { report, historyIndex: index + historyOffset, model: chatWorkModel } : undefined}>
-        {message.role === "user" ? text : fileLinksModel && linkSource ? <WorkspaceSavedFileLinks model={fileLinksModel} source={linkSource} text={text} media={media} locale={locale} t={t} />
+        {message.role === "user" ? text : fileLinksModel && linkSource ? <WorkspaceSavedFileLinks model={fileLinksModel} source={linkSource} text={text} media={media} locale={locale} t={t} allowDocumentPreview={!showAuthor} />
           : <Md rich text={text} media={media} locale={locale} mediaUnavailableLabel={t("ws.media.unavailable")} revealMediaLabel={t("ws.media.reveal")}
           copyCodeLabel={t("copyCode")} copiedLabel={t("taskCopied")} copyFailedLabel={t("copyFailed")} />}
       </WorkspaceMessage>
@@ -717,7 +718,13 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   };
   const closeSettings = () => { setSettings(false); };
   const openSettingsPage = (page: SettingsPage) => { setSettingsPage(page); setSettings(true); };
-  const modalOpen = Boolean(logReport) || Boolean(recoveryTarget) || settings || onboarding.surface === "sheet" || creating || !!workspaceRename || !!channelDialog || !!rosterMove || approvalDialog?.scope === scope || archiveConfirm?.scope === scope;
+  const [documentPreviewOwner,setDocumentPreviewOwner]=useState<string|null>(null);
+  const ordinaryModalOpen = Boolean(logReport) || Boolean(recoveryTarget) || settings || onboarding.surface === "sheet" || creating || !!workspaceRename || !!channelDialog || !!rosterMove || approvalDialog?.scope === scope || archiveConfirm?.scope === scope;
+  const setDocumentPreviewVisible=useCallback((owner:string,visible:boolean)=>{
+    setDocumentPreviewOwner(current=>visible?owner:current===owner?null:current);
+  },[]);
+  const documentPreviewModal=useMemo(()=>({blocked:ordinaryModalOpen,owner:documentPreviewOwner,setVisible:setDocumentPreviewVisible}),[ordinaryModalOpen,documentPreviewOwner,setDocumentPreviewVisible]);
+  const modalOpen=ordinaryModalOpen||documentPreviewOwner!==null;
   useEffect(() => { if (mentionOpen) mentionMenu.current?.querySelector<HTMLButtonElement>("button")?.focus(); }, [mentionOpen]);
   const attachReference = async () => {
     if (attaching || disconnected) return; setAttaching(true); const selectedScope = model.mediaScope;
@@ -905,7 +912,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
     label: r("manage"), expanded: inspector && !browser, disabled: !workspace,
     onOpen: () => { setBrowser(false); setInspector(true); },
   };
-  return <WorkspaceAgentAppearance.Provider value={appearanceSupported}><div className="hs wsd-app vg-app hd-redesign" lang={locale} data-platform={workspacePlatform()} data-workspace-mode={mode}><div className="hs-frame"><div style={conversationStyle} className={`hs-win${browser ? " has-browser" : showColleagueInspector || showGroupInspector || showContextInspector ? " has-inspector" : ""}`}>
+  return <WorkspacePreviewModalContext.Provider value={documentPreviewModal}><WorkspaceAgentAppearance.Provider value={appearanceSupported}><div className="hs wsd-app vg-app hd-redesign" lang={locale} data-platform={workspacePlatform()} data-workspace-mode={mode}><div className="hs-frame"><div style={conversationStyle} className={`hs-win${browser ? " has-browser" : showColleagueInspector || showGroupInspector || showContextInspector ? " has-inspector" : ""}`}>
     <WorkspaceSidebarC locale={locale} workspaceId={view.workspaceId} workspaceName={workspace?.label ?? t("vg.workspace")} directory={view.directory} main={mainAgent} mainPreview={mainActivity.preview} mainEntry={mainEntry}
       mainActive={route.section === "chat" && view.agentId === mainAgent?.agentId} selectedId={inChannel ? `channel:${channelView.channelId}` : route.section === "chat" ? view.agentId : null}
       rename={inlineRename ? { ...inlineRename, duplicate: agents.some(row => row.state === "active" && row.agentId !== inlineRename.id && row.identity.displayName.trim().toLocaleLowerCase() === inlineRename.name.trim().toLocaleLowerCase()) } : null}
@@ -1116,7 +1123,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
         reports: stageReports.filter(report => report.state !== "running").reverse(),
         open: report => { closeSettings(); openLog(report); },
       } : undefined} onClose={closeSettings} onCreateSkill={id => void draftSkill(id)} /> : null}
-  </div></div></div></WorkspaceAgentAppearance.Provider>;
+  </div></div></div></WorkspaceAgentAppearance.Provider></WorkspacePreviewModalContext.Provider>;
 }
 export default function WorkspaceLocalDev({ mode = "workspace" }: { mode?: "workspace" | "lab" }) {
   const { locale, t } = useWorkspaceLocale();

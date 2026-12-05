@@ -2,6 +2,7 @@ import {fileLinkReferences,type FileLinkReference} from "./workspace-file-links.
 /** Closed A-slice DTO. The native feature and reviewed Core intersection gate the transport. */
 export const FILE_PREVIEW_CAPABILITY = "workspace.file-preview.v1";
 export type PreviewFormat = "md" | "csv";
+export type PreviewAuthority = {scope:string;bindingId:string;formats:readonly PreviewFormat[]};
 export type PreviewRef = { referenceId: string; format: PreviewFormat; name: string; bytes: number };
 export type PreviewCell = { kind: "text"; display: string; clipped?: true };
 export type PreviewContent = { kind: "md"; presentation: "plain"; complete: true; text: string }
@@ -63,9 +64,14 @@ export function splitPreviewWork(value:unknown,negotiated:boolean):{work:unknown
 }
 export function parsePreviewRef(x: unknown): PreviewRef | null {
   if (!record(x) || !exact(x, ["referenceId", "format", "name", "bytes"]) || !format(x.format) || !id(x.referenceId, "prf", x.format)
-    || !bounded(x.name, 255) || !x.name || /[\/\\:%\p{Cc}\p{Cf}]/u.test(x.name) || x.name.startsWith(".") || !x.name.toLowerCase().endsWith("." + x.format)
+    || !bounded(x.name, 255) || !x.name || /[\/\\:%\p{Cc}\p{Cf}\u2065]/u.test(x.name) || x.name.startsWith(".") || !x.name.toLowerCase().endsWith("." + x.format)
     || !count(x.bytes, x.format === "md" ? 1_000_000 : 5_000_000)) return null;
   return { referenceId: x.referenceId as string, format: x.format, name: x.name, bytes: x.bytes };
+}
+/** Label from a validated saved reference or Work row only. Metadata, size,
+ * actual name and consent still come from native register. */
+export function previewCandidateName(candidate:PreviewCandidate,name:string):string|null {
+  return parsePreviewRef({...candidate,name,bytes:0})?.name??null;
 }
 export function parsePreviewReady(x: unknown, f: PreviewFormat): PreviewReady | null {
   if (!record(x) || !exact(x, ["state", "previewId", "content"]) || x.state !== "ready" || !id(x.previewId, "prv", f) || !record(x.content) || x.content.kind !== f) return null;

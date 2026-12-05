@@ -33,6 +33,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
   private capabilities = new Set<string>();
   private initialization = 0;
   private negotiatedPreview: PreviewFormat[] = [];
+  private previewBindingId: string | null = null;
   private onPreview: (value: WorkspaceAssistantPreview | null) => void = () => {};
   private onLiveTrace: (value: unknown) => void = () => {};
   private clock: { offset: number; errorMs: number } | null = null;
@@ -65,7 +66,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
       } else pending.resolve(value.result);
     });
     this.socket.addEventListener("close", () => {
-      this.capabilities.clear(); this.negotiatedPreview = []; this.clock = null; this.platform = DEFAULT_RUNTIME_PLATFORM; this.onPreview(null); this.onLiveTrace(null);
+      this.capabilities.clear(); this.negotiatedPreview = []; this.previewBindingId = null; this.clock = null; this.platform = DEFAULT_RUNTIME_PLATFORM; this.onPreview(null); this.onLiveTrace(null);
       for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(new WorkspaceViewError("ws.rpc.disconnected")); }
       this.pending.clear(); this.onDisconnect();
     });
@@ -79,7 +80,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
       const timer = setTimeout(failed, 10000);this.socket.addEventListener("open", opened, { once: true });this.socket.addEventListener("error", failed, { once: true });this.socket.addEventListener("close", failed, { once: true });
     });
     const initialization = ++this.initialization;
-    this.capabilities.delete(FILE_PREVIEW_CAPABILITY); this.negotiatedPreview = [];
+    this.capabilities.delete(FILE_PREVIEW_CAPABILITY); this.negotiatedPreview = []; this.previewBindingId = null;
     this.capabilities.delete(RUNTIME_ADMISSION_REASONS_CAPABILITY);
     this.capabilities.delete(CHAT_WORK_WEB_SEARCH_CAPABILITY);
     if (this.capabilities.delete(LIVE_WEB_SEARCH_CAPABILITY)) this.onLiveTrace(null);
@@ -140,6 +141,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
       && (capability !== CHAT_WORK_COMMANDS_CAPABILITY || (localPrivate && capabilities.includes(CHAT_WORK_CAPABILITY)))
       && (capability !== CHAT_WORK_WEB_SEARCH_CAPABILITY || (localPrivate && capabilities.includes(CHAT_WORK_CAPABILITY)))
       && (capability !== LIVE_WEB_SEARCH_CAPABILITY || (localPrivate && ENABLE_LIVE_TRACE && capabilities.includes(LIVE_TRACE_CAPABILITY)))));
+    if (this.negotiatedPreview.length && opaqueFileLinkId(fileLinkBindingId)) this.previewBindingId = fileLinkBindingId;
     this.platform = parseRuntimePlatform(result.runtimePlatform);
     if (this.capabilities.has("workspace.message-timing.v1")) {
       const began = performance.now();
@@ -152,6 +154,10 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
     }
   }
   filePreviewFormats(): readonly PreviewFormat[] { return [...this.negotiatedPreview]; }
+  filePreviewBinding(): { bindingId:string; formats:PreviewFormat[] } | null {
+    return this.socket.readyState===WebSocket.OPEN && this.previewBindingId && this.capabilities.has(FILE_PREVIEW_CAPABILITY)
+      ? {bindingId:this.previewBindingId,formats:[...this.negotiatedPreview]} : null;
+  }
   setAssistantPreviewListener(listener: (value: WorkspaceAssistantPreview | null) => void): void { this.onPreview = listener; }
   setLiveTraceListener(listener: (value: unknown) => void): void { this.onLiveTrace = listener; }
   setChangedListener(listener: (workspaceId: string, agentId?: string) => void): void { this.onChanged = listener; }

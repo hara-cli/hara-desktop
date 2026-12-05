@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {readFileSync} from "node:fs";
-import { parsePreviewRef, parsePreviewReady, visiblePreviewText, previewCsvCopy, messageRangeAllowed } from "../src/workspace-file-preview.ts";
+import { parsePreviewRef, parsePreviewReady, visiblePreviewText, previewCsvCopy, messageRangeAllowed, previewCandidateName } from "../src/workspace-file-preview.ts";
 const ref = { referenceId: "prf1_md_"+"a".repeat(32), format:"md", name:"fixture.md",bytes:7 };
 const ready = { state:"ready", previewId:"prv1_md_"+"a".repeat(32),content:{kind:"md",presentation:"plain",complete:true,text:"fixture"} };
 test("only closed typed ref and result; no path or cross-format ticket",()=>{
@@ -27,16 +27,29 @@ test("message ranges reject preview-only, cross-boundary, and spanning selection
  assert.equal(messageRangeAllowed(body,range(inside,inside,true)),false);
  assert.equal(messageRangeAllowed({...body,closest:()=>preview},range(preview,preview,true)),false);
 });
-test("preview is local component state, excluded from selection, transcript search and copy; no production hook",()=>{
+test("preview is local component state, excluded from selection, transcript search and copy; mounted only through the negotiated production sources",()=>{
  const source=p=>readFileSync(new URL(p,import.meta.url),"utf8");
  const ui=source("../src/WorkspaceFilePreview.tsx");
- assert.match(ui,/useState<\{ scope: string; referenceId: string; value: PreviewReady \}/);
+ assert.match(ui,/useState<PreviewView\|null>/);
  assert.match(ui,/setView\(null\)/); assert.match(ui,/native\.onInvalidated/); assert.match(ui,/data-hara-file-preview/);
  assert.doesNotMatch(ui,/localStorage|sessionStorage|indexedDB|console\.|globalThis|dangerouslySetInnerHTML/);
  assert.match(source("../src/MessageActions.tsx"),/messageRangeAllowed\(body\.current, range\)/);
  assert.match(source("../src/workspace-conversation-actions.ts"),/data-hara-file-preview/);
  assert.match(source("../src-tauri/src/lib.rs"),/#\[cfg\(all\(target_os = "macos", any\(feature = "workspace-preview-md", feature = "workspace-preview-csv"\)\)\)\]\s*workspace_file_preview::g2::workspace_file_preview,/);
- assert.doesNotMatch(source("../src/WorkspaceLocalDev.tsx"),/WorkspaceFilePreview/);
+ assert.match(source("../src/WorkspaceLocalDev.tsx"),/allowDocumentPreview=\{!showAuthor\}/);
+ assert.match(source("../src/WorkspaceSavedFileLinks.tsx"),/<WorkspaceFilePreview/);
+ assert.match(source("../src/WorkspaceMessage.tsx"),/<WorkspaceFilePreview/);
+ assert.match(source("../src/workspace-dev-state.ts"),/filePreviewAuthority\(\)/);
+ assert.match(ui,/const open=async\(\)=>\{/);
+ assert.match(ui,/await registerPreviewCandidate\(candidate\)/);
+ assert.match(ui,/await native.start\(file.referenceId\)/);
+});
+
+test("preview card labels use only a matching format and safe leaf name",()=>{
+ const candidate={referenceId:ref.referenceId,format:"md"};
+ assert.equal(previewCandidateName(candidate,"fixture.md"),"fixture.md");
+ for(const name of ["../fixture.md","folder/fixture.md","fixture.csv","bad\u2065.md","bad\u202e.md"])
+  assert.equal(previewCandidateName(candidate,name),null,name);
 });
 
 test("negotiated preview candidates are separated from strict legacy envelopes",async()=>{

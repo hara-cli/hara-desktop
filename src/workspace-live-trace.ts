@@ -161,7 +161,7 @@ interface CheckedWorkRow {
 }
 
 /** Conversation evidence uses only settled tool metadata, with no diagnostic fields. */
-export function checkedWork(report: RuntimeStageReport, toolDetails: readonly WorkToolDetail[] = [], commands: readonly WorkCommandRun[] = [], webSearches: readonly WebSearchStep[] = []) {
+export function checkedWork(report: RuntimeStageReport, toolDetails: readonly WorkToolDetail[] = [], commands: readonly WorkCommandRun[] = [], webSearches: readonly WebSearchStep[] = [], previewEndSeqs?:ReadonlySet<number>) {
   const rows: CheckedWorkRow[] = [];
   const counts = { read: 0, search: 0, list: 0, command: 0, generic: 0 };
   let failures = 0;
@@ -182,7 +182,7 @@ export function checkedWork(report: RuntimeStageReport, toolDetails: readonly Wo
       && row.source === event.source && row.call === event.call && row.seq < event.seq) : [];
     const webSearch = starts.length === 1 ? searchByStart.get(starts[0].seq) : undefined;
     const webQuery = webSearch?.query;
-    if (!webQuery && !last?.webQuery && last?.action === action && last.target === target && last.web === web && last.outcome === outcome
+    if (!previewEndSeqs?.has(event.seq) && !(last&&previewEndSeqs?.has(last.seq)) && !webQuery && !last?.webQuery && last?.action === action && last.target === target && last.web === web && last.outcome === outcome
       && last.detail?.query === detail?.query && last.detail?.ref?.root === detail?.ref?.root && last.detail?.ref?.rel === detail?.ref?.rel) last.count++;
     else rows.push({ seq: event.seq, action, target, detail, web, ...(webSearch ? { webQuery, webSearch } : {}), count: 1, outcome });
     counts[action]++;

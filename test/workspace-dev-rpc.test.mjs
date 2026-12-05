@@ -427,6 +427,8 @@ test("preview negotiation requires native formats, local private chat and exact 
   await ready;
   assert.deepEqual(client.filePreviewFormats(),expected);
   assert.equal(client.supportsCapability(preview),expected.length>0);
+  assert.deepEqual(client.filePreviewBinding(),expected.length?{bindingId:id,formats:expected}:null);
   client.close();
+  assert.equal(client.filePreviewBinding(),null);
  }
 });

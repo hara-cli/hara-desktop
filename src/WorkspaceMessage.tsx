@@ -3,6 +3,7 @@ import { redesignText } from "./desktop-redesign-copy";
 import { Avatar } from "./WorkspaceShell";
 import { MessageActions } from "./MessageActions";
 import { WebCitationContext, WorkspaceWebSources, type SourceFocus } from "./WorkspaceWebSources";
+import { WorkspaceFilePreview } from "./WorkspaceFilePreview";
 import { WorkspaceCheckedWork } from "./WorkspaceCheckedWork";
 import { WorkspaceCommandCard } from "./WorkspaceCommandCard";
 import { WorkspaceChangeCard } from "./WorkspaceChangeCard";
@@ -45,7 +46,8 @@ export function WorkspaceMessage({ text, user = false, continuation = false, sho
       {showAuthor && !user ? <Avatar agent={agent} /> : null}
       <div className="hd-message-body">
         {work ? <WorkspaceCheckedWork key={work.report.attemptId} report={work.report} t={t} details={workView.value?.tools} commands={workView.value?.commands} webSearches={workView.value?.webSearches} currentWeb={currentSources}
-          openFile={workView.open} opening={workView.opening} /> : null}
+          openFile={workView.open} opening={workView.opening} documentPreviews={workView.documents}
+          renderDocument={source=><WorkspaceFilePreview key={JSON.stringify([source.authority.scope,source.candidate.referenceId])} source={source} locale={locale}/>} /> : null}
         {workView.failed ? <p role="status">{t("ws.media.unavailable")}</p> : null}
         {workView.preview ? <WorkspaceFileLinkPreview label={workView.preview.label} value={workView.preview.value} t={t} onClose={workView.close} /> : null}
         <div ref={viewport} id={id} className={"md-message-viewport" + (folded ? " md-message-folded" : "")} onFocusCapture={event => {

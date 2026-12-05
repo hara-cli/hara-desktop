@@ -1,9 +1,10 @@
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import {
   ChevronRightIcon, CommandLineIcon, DocumentTextIcon, EllipsisHorizontalIcon, FolderOpenIcon,
   GlobeAltIcon, MagnifyingGlassIcon, NoSymbolIcon, XCircleIcon,
 } from "@heroicons/react/24/outline";
 import { CHAT_WORK_HIDDEN, type WorkCommandRun, type WorkToolDetail } from "./workspace-chat-work";
+import type { DocumentPreviewSource } from "./WorkspaceFilePreview";
 import { WorkspaceWebStepSources } from "./WorkspaceWebSources";
 import type { WebSearchStep } from "./workspace-web-search";
 import type { makeT } from "./i18n";
@@ -17,14 +18,15 @@ const ICONS = {
   command: CommandLineIcon, generic: EllipsisHorizontalIcon,
 };
 
-export function WorkspaceCheckedWork({ report, t, details, commands, webSearches, currentWeb, openFile, opening }: {
+export function WorkspaceCheckedWork({ report, t, details, commands, webSearches, currentWeb, openFile, opening, documentPreviews, renderDocument }: {
   report: RuntimeStageReport; t: ReturnType<typeof makeT>; details?: readonly WorkToolDetail[]; commands?: readonly WorkCommandRun[]; webSearches?: readonly WebSearchStep[];
   currentWeb?(): boolean;
   openFile?(endSeq: number, label: string): void; opening?: boolean;
+  documentPreviews?:ReadonlyMap<number,DocumentPreviewSource>; renderDocument?(source:DocumentPreviewSource):ReactNode;
 }) {
   const [open, setOpen] = useState(false), [all, setAll] = useState(false);
   const id = useId();
-  const { rows, counts, failures } = checkedWork(report, details, commands, currentWeb?.() ? webSearches : undefined);
+  const { rows, counts, failures } = checkedWork(report, details, commands, currentWeb?.() ? webSearches : undefined, documentPreviews ? new Set(documentPreviews.keys()) : undefined);
   if (!rows.length) return null;
   const webCount = rows.filter(row => row.webQuery).reduce((sum, row) => sum + row.count, 0);
   const displayCounts = { ...counts, search: counts.search - webCount };
@@ -44,10 +46,11 @@ export function WorkspaceCheckedWork({ report, t, details, commands, webSearches
           const Icon = row.web ? GlobeAltIcon : ICONS[row.action];
           const file = row.detail?.ref, query = row.webQuery ?? row.detail?.query;
           const label = file?.rel.split("/").pop() ?? row.target;
+          const document=documentPreviews?.get(row.seq);
           return <li key={row.seq}>
             <Icon aria-hidden="true" />
             <span>{t(`ws.checkedWork.action.${row.web ? "web" : row.action}`)}</span>
-            {label && file && openFile ? <button type="button" className="md-file-link wsd-checked-work-file" disabled={opening}
+            {document && renderDocument ? renderDocument(document) : label && file && openFile ? <button type="button" className="md-file-link wsd-checked-work-file" disabled={opening}
               onClick={() => openFile(row.seq, label)}>{label}</button> : row.target ? <code>{row.target}</code> : null}
             {query === CHAT_WORK_HIDDEN ? <span className="wsd-checked-work-masked">{t(row.webSearch ? "ws.web.queryHidden" : "ws.changeCard.hidden")}</span>
               : query ? <q>{query}</q> : null}
