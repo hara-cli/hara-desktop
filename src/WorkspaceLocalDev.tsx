@@ -4,6 +4,8 @@ import { approvalExpired, closedInteractions, interactionInstant, localInteracti
 import { WorkspaceConnectionResume } from "./WorkspaceConnectionResume";
 import { agentAvatarAccent, agentConversationAccent } from "./agent-visual";
 import { WorkspaceAgentAppearance } from "./WorkspaceAgentAvatar";
+import { WorkspaceReplyBar } from "./WorkspaceReplyBar";
+import { isReplyTranscriptRow, readReplyReference, replyActionForRow, replyId, type ReplyReference } from "./workspace-reply-to";
 import { WorkspaceMessage } from "./WorkspaceMessage";
 import { messageTimeSeparator, messageTimeLabel } from "./conversation-message-layout";
 
@@ -203,11 +205,12 @@ function SettledApprovalCard({ state, name, agentId, t, locale, onOpenAgent }: {
     <p>{t(copy, { name: label })}</p>
   </section>;
 }
-export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en", showAuthor = false, previousMessageAt: initialMessageAt, preserveLatestReply = true, detailed = false, stages = [], historyOffset = 0, onViewLog, conversation, hiddenFailureAttemptId, contextCompactions, compactions = contextCompactions ?? [], fileLinksModel, chatWorkModel }: {
+export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en", showAuthor = false, previousMessageAt: initialMessageAt, preserveLatestReply = true, detailed = false, stages = [], historyOffset = 0, onViewLog, conversation, hiddenFailureAttemptId, contextCompactions, compactions = contextCompactions ?? [], fileLinksModel, chatWorkModel, replyModel, onReplyFocus, onReplyJump, highlightedReplyId }: {
   locale?: string; showAuthor?: boolean; preserveLatestReply?: boolean; previousMessageAt?: string; media?: WorkspaceMediaAccess; onOpenAgent?: (id: string) => void; conversation?: WaitConversation; contextCompactions?: readonly ContextCompactionView[]; compactions?: readonly ContextCompactionView[];
   hiddenFailureAttemptId?: string;
   fileLinksModel?: WorkspaceDevModel;
   chatWorkModel?: WorkspaceDevModel;
+  replyModel?:WorkspaceDevModel; onReplyFocus?:()=>void; onReplyJump?:(id:string)=>void; highlightedReplyId?:string;
   history: WorkspaceDevMessage[]; agent?: WorkspaceDevAgent; t: Translate; detailed?: boolean; stages?: RuntimeStageReport[];
   historyOffset?: number; onViewLog?: (report: RuntimeStageReport) => void;
 }) {
@@ -243,6 +246,15 @@ export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en
     renderedCompactions.add(row.id); return <WorkspaceContextCompaction key={row.id} value={row} t={t} />;
   });
   const transcript = transcriptBlocks(history);
+  const replyKey=replyModel?.replyViewKey()??"";
+  const replyActions=Boolean(replyKey && replyModel?.replyActionsAvailable());
+  // Build the durable-ID index once rather than scanning every history row for each action.
+  const replyRows=new Map<string,{row:WorkspaceDevMessage;index:number}|null>();
+  if (replyKey && replyModel) {
+    const full=replyModel.getSnapshot().workspace?.conversation.history??[];
+    full.forEach((row,index)=>{if(replyId(row.messageId)) replyRows.set(row.messageId,replyRows.has(row.messageId)?null:{row,index});});
+  }
+
   let latestReply = -1;
   for (const item of transcript) {
     if (item.kind === "message" && item.message.role === "assistant") latestReply = item.index;
@@ -276,10 +288,30 @@ export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en
     const report = assistantReports.get(index);
     const linkSource = fileLinksModel && message.role === "assistant" && !message.tools.length
       ? fileLinkSource(message.fileLinkSource, index + historyOffset) : undefined;
+    const own=replyId(message.messageId)?replyRows.get(message.messageId):null;
+    const durableId=own?.index===index+historyOffset && isReplyTranscriptRow(message)?message.messageId as string:undefined;
+    const quoteAction=durableId && replyActions?replyActionForRow(message)??undefined:undefined;
+    let quote:ReplyReference|undefined, earlier=false, jumpId:string|undefined;
+    if (replyKey && message.replyTo!==undefined) {
+      quote=readReplyReference(message.replyTo)??{state:"unavailable",reason:"unavailable"};
+      if (quote.state==="available") {
+        const target=replyRows.get(quote.messageId);
+        if (!target || !isReplyTranscriptRow(target.row) || target.row.role!==quote.sourceRole)
+          quote={state:"unavailable",reason:"unavailable"};
+        else if(target.index<historyOffset) earlier=true;
+        else if(target.index<historyOffset+history.length) jumpId=quote.messageId;
+        else quote={state:"unavailable",reason:"unavailable"};
+      }
+    }
+
     return <Fragment key={`${message.role}-${index}`}>
       {separator ? <div className="hd-time-separator"><time dateTime={message.createdAt}>{messageTimeLabel(message.createdAt!, locale)}</time></div> : null}
       <WorkspaceMessage text={text} user={message.role === "user"} continuation={continuation} showAuthor={showAuthor} agent={agent} locale={locale} t={t} collapseLong={!preserveLatestReply || index !== latestReply} onViewLog={report && onViewLog ? () => onViewLog(report) : undefined}
-        work={report && !showAuthor ? { report, historyIndex: index + historyOffset, model: chatWorkModel } : undefined}>
+        work={report && !showAuthor ? { report, historyIndex: index + historyOffset, model: chatWorkModel } : undefined}
+        replyReference={quote} replyEarlier={earlier} replyMessageId={durableId} replyHighlight={!!durableId && highlightedReplyId===durableId}
+        quoteAction={quoteAction} onReply={quoteAction==="ready" && durableId && replyModel?()=>{
+          if(replyModel.replyViewKey()===replyKey) void replyModel.chooseReply(durableId).then(ok=>{if(ok && replyModel.replyViewKey()===replyKey) onReplyFocus?.();});
+        }:undefined} onReplyJump={jumpId?()=>{if(replyModel?.replyViewKey()===replyKey)onReplyJump?.(jumpId!);}:undefined}>
         {message.role === "user" ? text : fileLinksModel && linkSource ? <WorkspaceSavedFileLinks model={fileLinksModel} source={linkSource} text={text} media={media} locale={locale} t={t} />
           : <Md rich text={text} media={media} locale={locale} mediaUnavailableLabel={t("ws.media.unavailable")} revealMediaLabel={t("ws.media.reveal")}
           copyCodeLabel={t("copyCode")} copiedLabel={t("taskCopied")} copyFailedLabel={t("copyFailed")} />}
@@ -573,7 +605,35 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   };
   const canAnswerAsync = Boolean(asyncTarget && view.draft.trim() && !disconnected);
   const staleReply = Boolean(boundReply && !syncTarget && !asyncTarget && !followUpTarget);
+  const replyPrivate=production && route.section==="chat" && !inChannel && !disconnected;
+  const replyViewKey=replyPrivate?model.replyViewKey():"";
+  const [replyHighlight,setReplyHighlight]=useState<{key:string;id:string}|null>(null);
+  const highlightTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
+  const wasReplyPrivate=useRef(replyPrivate);
+  const currentReplyView=useRef(replyViewKey);
+  useLayoutEffect(()=>{currentReplyView.current=replyViewKey;},[replyViewKey]);
+  useLayoutEffect(()=>{
+    if (!replyPrivate) {if(wasReplyPrivate.current)model.closeReplyView();wasReplyPrivate.current=false;return;}
+    if (!wasReplyPrivate.current) {wasReplyPrivate.current=true;void model.refresh();return;}
+    void model.prepareReplyIndex();
+  },[model,replyPrivate,workspace?.conversation.sessionId,workspace?.conversation.revision,view.replyProjectionReady,agent?.permissionTier,view.runtimeChanging]);
+  useEffect(()=>{
+    setReplyHighlight(null);
+    return ()=>{if(highlightTimer.current)clearTimeout(highlightTimer.current);highlightTimer.current=null;};
+  },[replyViewKey]);
+  const jumpToReply=async(id:string)=>{
+    const key=model.replyViewKey();
+    if(!replyPrivate || !key || key!==currentReplyView.current || !await model.verifyReplyJump(id) || model.replyViewKey()!==key || currentReplyView.current!==key) return;
+    const rows=[...(scroll.current?.querySelectorAll<HTMLElement>("[data-reply-message-id]")??[])].filter(row=>row.dataset.replyMessageId===id);
+    if(rows.length!==1)return;
+    const reduced=document.documentElement.dataset.motion==="reduced" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    rows[0]!.focus({preventScroll:true});rows[0]!.scrollIntoView({block:"center",behavior:reduced?"auto":"smooth"});
+    if(highlightTimer.current)clearTimeout(highlightTimer.current);
+    setReplyHighlight({key,id});highlightTimer.current=setTimeout(()=>setReplyHighlight(null),1600);
+  };
   const submitComposer = () => {
+    if(view.replyChoosing || view.replyNotice)return;
+    if(view.replySelection) {if(replyPrivate && canSend)void model.send();return;}
     if (asyncTarget) { if (canAnswerAsync) void model.answerAsync(asyncTarget.requestId, view.draft, true); }
     else if (!staleReply && canSend) {
       if (followUpTarget) { void model.followUpQuestionFromDraft(followUpTarget.questionId); return; }
@@ -736,6 +796,8 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
     const channelMessages = inChannel ? channelView.channel?.messages ?? [] : null;
     const messages = channelMessages?.map(row => row.message) ?? workspace.conversation.history;
     const authors = channelMessages?.map(row => row.message.role === "user" && row.displayName === "You" ? r("exportYou") : row.displayName || r("unknownAuthor"));
+    // The native save dialog and write are one command. We cannot recheck the reply
+    // projection after the dialog; use the contract's original-body-only fallback.
     try { const saved = await invoke<boolean>("workspace_export_conversation", { text: conversationMarkdown(messages, inChannel ? selectedChannel?.name ?? "Hara" : agent?.identity.displayName ?? "Hara",
       { historyStart: inChannel ? 0 : view.localHistoryStart, userLabel: r("exportYou"), authors }) });
       if (saved) setUndoNotice({ id: ++toastCounter.current, scope, text: r("exported") });
@@ -972,7 +1034,9 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
             <Transcript key={workspace.conversation.sessionId} media={model} locale={locale} onOpenAgent={id => { if (agents.some(row => row.agentId === id && row.state === "active")) void openAgent(id); }} history={workspace.conversation.history.slice(view.localHistoryStart)} agent={agent} t={t} detailed={theme.settings?.executionDetails === "detailed" && theme.settings?.collapseDetails === false}
               conversation={workspace.conversation} hiddenFailureAttemptId={pausedCard?.attemptId ?? runtimeAdmission?.report.attemptId ?? claudeOutcome?.report.attemptId ?? (compactWaitFailure || canShowLegacyRecovery ? waitReport?.attemptId : nativeOriginAttempt ?? undefined)} compactions={workspace.conversation.contextCompactions} stages={stageReports} historyOffset={view.localHistoryStart} onViewLog={openLog}
               fileLinksModel={!disconnected && !view.loading && model.fileLinkScope() ? model : undefined}
-              chatWorkModel={!disconnected && !view.loading && model.chatWorkScope() ? model : undefined} />
+              chatWorkModel={!disconnected && !view.loading && model.chatWorkScope() ? model : undefined}
+              replyModel={replyPrivate && replyViewKey?model:undefined} onReplyFocus={()=>{if(currentReplyView.current===replyViewKey)input.current?.focus();}}
+              onReplyJump={id=>void jumpToReply(id)} highlightedReplyId={replyHighlight?.key===replyViewKey?replyHighlight.id:undefined} />
             <WorkspaceOptimisticMessage model={model} t={t} />
             {!disconnected && liveTraceSupported && theme.appearance.showLiveTrace !== false ? <WorkspaceCurrentPlan model={model} t={t} /> : null}
             {!disconnected && !liveTraceSupported ? <AssistantDraft model={model} t={t} follow={followPreview} locale={locale} /> : null}
@@ -1039,16 +1103,22 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
           onTypeAnswer={asyncAsks.length === 1 ? id => typeAnswer(id, "async") : undefined} disabled={Boolean(disconnected)} onAnswer={(questionId, answer) => void model.answerAsync(questionId, answer)} /> : null}
         {boundReply ? <div className="hd-local-task-intent"><span role="status">{t(staleReply ? "ws.question.stale" : followUpTarget ? "ws.interaction.followUpMode" : "ws.interaction.answerMode")}</span>
           {boundReply.delivery === "follow-up" ? <button type="button" className="hs-btn ghost" disabled={view.sending || view.pendingUnknown}
-            onClick={() => { setTypedReply(null); input.current?.focus(); }}>{t("ws.cancel")}</button> : staleReply || asyncTarget && !question ? <button type="button" className="hs-btn ghost" onClick={() => setTypedReply(null)}>{t("ws.interaction.messageMode")}</button> : null}</div> : null}<div className="hs-field wsd-composer"><textarea id="workspace-composer-input" ref={input} aria-label={t("ws.composer.placeholder", { name: agent?.identity.displayName ?? "Hara" })} value={view.draft}
+            onClick={() => { setTypedReply(null); input.current?.focus(); }}>{t("ws.cancel")}</button> : staleReply || asyncTarget && !question ? <button type="button" className="hs-btn ghost" onClick={() => setTypedReply(null)}>{t("ws.interaction.messageMode")}</button> : null}</div> : null}{replyPrivate && view.replySelection && view.replySelection.scope===replyViewKey?<WorkspaceReplyBar reference={view.replySelection.reference}
+          colleague={agent?.identity.displayName??"Hara"} locale={locale} onCancel={()=>{model.cancelReply();input.current?.focus();}}/>:null}
+        {replyPrivate && (view.replyNotice || view.replyChoosing)?<div className="hd-reply-notice"><span role={view.replyNotice?"alert":"status"}>{r(view.replyNotice==="stale"?"quoteStale":view.replyNotice==="unavailable"?"quoteUnavailable":"quoteLoading")}</span>
+          <button type="button" className="hs-btn ghost" onClick={()=>{model.cancelReply();input.current?.focus();}}>{r("quoteCancel")}</button></div>:null}
+        <div className="hs-field wsd-composer"><textarea id="workspace-composer-input" ref={input} aria-label={t("ws.composer.placeholder", { name: agent?.identity.displayName ?? "Hara" })} value={view.draft}
         placeholder={!hasConnection ? t("ws.composer.noConnection") : t(!followUpTarget && (question || recoveryAnswerId || asyncTarget) ? "ws.question.composerPlaceholder" : "ws.composer.placeholder", { name: agent?.identity.displayName ?? "Hara" })} disabled={!hasConnection || view.runtimeChanging} rows={1}
-        onChange={event => model.setDraft(event.target.value)} onKeyDown={event => { if (sendsOnEnter(event.nativeEvent)) { event.preventDefault(); submitComposer(); } }} />
+        onChange={event => model.setDraft(event.target.value)} onKeyDown={event => {
+          if(event.key==="Escape"&&!isImeCompositionKey(event.nativeEvent)&&(view.replySelection||view.replyChoosing||view.replyNotice)) {event.preventDefault();event.stopPropagation();model.cancelReply();return;}
+          if (sendsOnEnter(event.nativeEvent)) { event.preventDefault(); submitComposer(); } }} />
         <WorkspaceComposerTools key={`${scope}:${view.agentId}`} label={r("composerActions")} attachLabel={r("attach")} mentionLabel={r("mention")}
           attachDisabled={!hasConnection || !!disconnected || attaching} mentionDisabled={!hasConnection || view.runtimeChanging}
           onAttach={() => void attachReference()} onMention={() => setMentionOpen(value => !value)} />
         {mentionOpen ? <div ref={mentionMenu} className="hd-mention-menu" role="menu" aria-label={r("mention")} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setMentionOpen(false); input.current?.focus(); } else if (["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button")], index = buttons.indexOf(document.activeElement as HTMLButtonElement); buttons[(index + (event.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length]?.focus(); } }}>{colleagues.map(person => <button type="button" role="menuitem" key={person.agentId} onClick={() => { model.setDraft(`${model.getSnapshot().draft}@${person.identity.displayName} `); setMentionOpen(false); input.current?.focus(); }}>{person.identity.displayName}<small>{person.identity.title}</small></button>)}</div> : null}
         <div className="hd-composer-send-actions">
           {!busy && view.pendingUnknown ? <button type="button" className="hs-btn sec" onClick={() => void model.verifyPending()} disabled={Boolean(disconnected)}>{t("ws.composer.verify")}</button> : null}
-          <button type="button" className="hs-send wsd-send" onClick={submitComposer} disabled={asyncTarget ? !canAnswerAsync : staleReply || !canSend} aria-label={t(asyncTarget ? "ws.question.async.send" : "ws.composer.send")}><PaperAirplaneIcon className="hico" /></button>
+          <button type="button" className="hs-send wsd-send" onClick={submitComposer} disabled={Boolean(view.replyChoosing||view.replyNotice)|| (asyncTarget ? !canAnswerAsync : staleReply || !canSend)} aria-label={t(asyncTarget ? "ws.question.async.send" : "ws.composer.send")}><PaperAirplaneIcon className="hico" /></button>
         </div></div>
         {view.runtimeBlocked && !question && !busy ? <p role="status">{t("ws.runtimeAccess.runBlocked")} <button type="button" className="hs-btn sec" onClick={() => { if (view.agentId) { setInspectorSettingsRequest({ scope, agentId: view.agentId, serial: ++inspectorRequestSerial.current }); setInspector(true); } }}>{t("ws.runtimeAccess.openInspector")}</button></p> : null}
         {view.draft.trim() ? <p className="hs-hint"><span>{t("ws.composer.hint.keys")}</span></p> : null}</footer> : null}

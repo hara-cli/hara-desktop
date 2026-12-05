@@ -12,10 +12,12 @@ function plainMessageText(node: HTMLElement | null, fallback: string): string {
   return clone.textContent?.trim() || fallback;
 }
 
-export function MessageActions({ text, body, locale, copyLabel, copiedLabel, failedLabel, onReply, log }: {
-  text: string; body: RefObject<HTMLElement | null>; locale: string; copyLabel: string; copiedLabel: string; failedLabel: string; onReply?: () => void; log?: { label: string; open(): void };
+export function MessageActions({ text, body, locale, copyLabel, copiedLabel, failedLabel, onReply, replyLabel, replyDisabled, replyHint, log }: {
+  text: string; body: RefObject<HTMLElement | null>; locale: string; copyLabel: string; copiedLabel: string; failedLabel: string; onReply?: () => void; replyLabel?:string; replyDisabled?:boolean; replyHint?:string; log?: { label: string; open(): void };
 }) {
   const details = useRef<HTMLDetailsElement>(null), [open, setOpen] = useState(false);
+  const [showReplyHint,setShowReplyHint]=useState(false);
+  useEffect(()=>setShowReplyHint(false),[text,replyDisabled]);
   const r = (key: Parameters<typeof redesignText>[1]) => redesignText(locale, key);
   useEffect(() => { if (details.current) details.current.open = false; }, [text]);
   useEffect(() => {
@@ -32,7 +34,9 @@ export function MessageActions({ text, body, locale, copyLabel, copiedLabel, fai
     if (details.current) details.current.open = false;
   };
   return <div className="hd-message-actions" role="group" aria-label={r("messageActions")}>
-    {onReply ? <button type="button" className="hd-message-action" aria-label={r("replyInTopic")} onClick={onReply}><ArrowUturnLeftIcon /></button> : null}
+    {onReply || replyDisabled ? <button type="button" className="hd-message-action" aria-label={replyLabel ?? r("replyInTopic")}
+      title={replyLabel} aria-disabled={replyDisabled || undefined} onClick={()=>{if(replyDisabled) setShowReplyHint(true);else onReply?.();}}><ArrowUturnLeftIcon /></button> : null}
+    {replyDisabled && showReplyHint && replyHint ? <span className="hd-reply-too-long" role="status">{replyHint}</span> : null}
     <MessageCopyButton text={text} copyLabel={copyLabel} copiedLabel={copiedLabel} failedLabel={failedLabel} />
     <details ref={details} className="hd-message-more" onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) event.currentTarget.open = false; }} onToggle={event => setOpen(event.currentTarget.open)} onKeyDown={event => {
       if (event.key === "Escape" && details.current?.open) { event.preventDefault(); event.stopPropagation(); details.current.open = false; details.current.querySelector("summary")?.focus(); }

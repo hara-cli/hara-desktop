@@ -12,6 +12,7 @@ import { CONVERSATION_DIAGNOSTICS_CAPABILITY } from "./runtime-stage-events.ts";
 import { loadAppearance } from "./violet-appearance.ts";
 import { CHAT_WORK_CAPABILITY, CHAT_WORK_COMMANDS_CAPABILITY } from "./workspace-chat-work.ts";
 import { CHAT_WORK_WEB_SEARCH_CAPABILITY, LIVE_WEB_SEARCH_CAPABILITY } from "./workspace-web-search.ts";
+import { REPLY_TO_CAPABILITY } from "./workspace-reply-to.ts";
 import { FILE_LINKS_CAPABILITY, opaqueFileLinkId } from "./workspace-file-links.ts";
 import type { WorkspaceDevRpc } from "./workspace-dev-state";
 import { WorkspaceRpcWaitError, WorkspaceViewError } from "./workspace-dev-errors.ts";
@@ -77,6 +78,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
       const timer = setTimeout(failed, 10000);this.socket.addEventListener("open", opened, { once: true });this.socket.addEventListener("error", failed, { once: true });this.socket.addEventListener("close", failed, { once: true });
     });
     const initialization = ++this.initialization;
+    this.capabilities.delete(REPLY_TO_CAPABILITY);
     this.capabilities.delete(RUNTIME_ADMISSION_REASONS_CAPABILITY);
     this.capabilities.delete(CHAT_WORK_WEB_SEARCH_CAPABILITY);
     if (this.capabilities.delete(LIVE_WEB_SEARCH_CAPABILITY)) this.onLiveTrace(null);
@@ -105,7 +107,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
         ...(publicLiveTrace ? [REASONING_SUMMARY_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY] : []),
         ...(fileLinks ? [FILE_LINKS_CAPABILITY] : []),
         ...(localPrivate && ENABLE_LIVE_TRACE ? [LIVE_WEB_SEARCH_CAPABILITY] : []),
-        ...(localPrivate ? [CHAT_WORK_CAPABILITY, CHAT_WORK_COMMANDS_CAPABILITY, CHAT_WORK_WEB_SEARCH_CAPABILITY, CLAUDE_OUTCOME_CAPABILITY, RUNTIME_ADMISSION_REASONS_CAPABILITY] : []),
+        ...(localPrivate ? [REPLY_TO_CAPABILITY, CHAT_WORK_CAPABILITY, CHAT_WORK_COMMANDS_CAPABILITY, CHAT_WORK_WEB_SEARCH_CAPABILITY, CLAUDE_OUTCOME_CAPABILITY, RUNTIME_ADMISSION_REASONS_CAPABILITY] : []),
       ],
     });
     if (initialization !== this.initialization || this.socket.readyState !== WebSocket.OPEN)
@@ -123,6 +125,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
       && (![REASONING_SUMMARY_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY].includes(capability)
         || (publicLiveTrace && capabilities.includes(LIVE_TRACE_CAPABILITY)))
       && (capability !== FILE_LINKS_CAPABILITY || fileLinks)
+      && (capability !== REPLY_TO_CAPABILITY || localPrivate)
       && (capability !== CHAT_WORK_CAPABILITY || localPrivate)
       && (capability !== CLAUDE_OUTCOME_CAPABILITY || localPrivate)
       && (capability !== RUNTIME_ADMISSION_REASONS_CAPABILITY || localPrivate)

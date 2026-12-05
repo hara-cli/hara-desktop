@@ -1,3 +1,5 @@
+import { REPLY_TO_CAPABILITY, isReplyBody, readReplyIndex, readReplyReference, replyHistoryBoundary, withoutReplyProjection, replyId,
+  replyRowAction, replyRuntimeAllowed, replyScope, visibleReplyRow, type ReplySelection, type ReplyScope } from "./workspace-reply-to.ts";
 import { PAUSED_CLOSEOUT_CAPABILITY } from "./workspace-paused-closeout.ts";
 import { RATE_LIMIT_WAIT_CAPABILITY, readRateLimit } from "./workspace-rate-limit.ts";
 import { approvalExpired, closedInteractions, INTERACTION_LIFECYCLE, QUESTION_WITHDRAWAL_CAPABILITY } from "./workspace-interaction-lifecycle.ts";
@@ -68,7 +70,7 @@ export type WorkspaceDevApproval = { id: string; workspaceId: string; resourceGe
 export interface WorkspaceDevArchiveStatus { workspaceId: string; resourceGeneration: string; agentId: string; configRevision: number; agentEpoch: number; scheduledTasks: number;
   runs: { runId: string; taskId: string; title: string; kind: "chat" | "group"; state: "running" | "draining" }[] }
 export type WorkspaceDevMessage = ({ role: "user"; content: string } | { role: "assistant"; text: string; tools: string[]; fileLinkSource?: unknown }
-  | { role: "tool"; results: { id: string; name: string; content: string; isError: boolean }[] }) & { createdAt?: string };
+  | { role: "tool"; results: { id: string; name: string; content: string; isError: boolean }[] }) & { createdAt?: string; messageId?: unknown; canReply?: unknown; replyTo?: unknown };
 export type WorkspaceQuestionConversation = Pick<WorkspaceDevSnapshot["conversation"], "state" | "taskState" | "pendingQuestion" | "pendingInteractions" | "resumeAdmission" | "blockReason">;
 export interface WorkspaceDevQuestion { id: string; reason: "lookup_missing" | "lookup_ambiguous" | "tool_problem" | "budget_warning" | "runaway_guard" | "explicit";
   messageKey?: `core.question.${WorkspaceDevQuestion["reason"]}`; question: string; options: string[]; optionDetails?: unknown; taskId: string; runId: string; step?: string; header?: string; intent?: "rename_target";
@@ -117,7 +119,7 @@ export interface WorkspaceDevSnapshot { workspaceId: string; resourceGeneration:
   accountUsage?: { agentId: string; state: "ok" | "limit_reached" | "parse_unavailable";
     view: { runtimeId: string; connectionId: string | null; scope: string; authority: string | null;
       availability: "available" | "exhausted" | "unknown"; fresh: boolean; fetchedAt: string | null; resetAt: string | null } }[];
-  approvals: WorkspaceDevApproval[]; conversation: { revision: number; state: string; sessionId: string; taskId: string | null; runId: string | null;
+  approvals: WorkspaceDevApproval[]; conversation: { replyIndex?: unknown; canSendReply?: unknown; revision: number; state: string; sessionId: string; taskId: string | null; runId: string | null;
     taskState: string | null; objective: string; history: WorkspaceDevMessage[]; pastTaskCount: number; updatedAt?: string; unreadCount?: number;
     usage: { modelCalls: number; inputTokens: number; outputTokens: number }; runUsage: { modelCalls: number; inputTokens: number; outputTokens: number };
     completion: { state: string; evidence?: string[] } | null; blockReason?: string | null; pendingQuestion?: WorkspaceDevQuestion | null; recoveryQuestion?: WorkspaceRecoveryQuestion | null;
@@ -141,7 +143,7 @@ export interface WorkspaceDevSnapshot { workspaceId: string; resourceGeneration:
       contextTokens: number | null; contextLimit: number | null; lastAttempt: { input: number; output: number; cachedInput: number }; lastResetRequestId: string | null };
     resumeAdmission?: { allowed: boolean; reason: string | null } } }
 interface PendingMessage { method: "workspace.session.send" | "workspace.session.resume" | "workspace.session.answer" | "workspace.session.decide" | "workspace.session.resumeWithConnection" | "workspace.session.follow-up-question"; payload: Record<string, unknown>;
-  message: string; state: "sending" | "unknown"; expectedRunId?: string; fromDraft?: boolean; replacedRecoveryIdentity?: string | null }
+  message: string; state: "sending" | "unknown"; replySession?: string; replyViewEpoch?: number; expectedRunId?: string; fromDraft?: boolean; replacedRecoveryIdentity?: string | null }
 export type WorkspaceSessionRestart = "keep" | "fresh";
 export type RuntimeLoginSource = "host" | "isolated";
 /** Core runtime-form projection; absent on an older Core. Only "ready" is execution authority. */
@@ -155,7 +157,7 @@ export interface WorkspaceRuntimeFormInput { runtimeId: AgentRuntimeId; confirm?
 export interface WorkspaceRuntimeFormResult { applied: ("confirm" | "runtime" | "model")[]; failed?: { step: string; message: string; data?: { code: string; params: Record<string, string | number>; technicalDetail: string } } }
 const RUNTIME_USES = ["ready", "confirm_first_use", "confirm_update", "unavailable", "detecting"];
 export interface WorkspaceDevView { directory: WorkspaceDevDirectory | null; workspaceId: string | null; agentId: string | null;
-  localHistoryStart: number; freshTask: boolean; runtimeChanging: boolean; runtimeBlocked: boolean;
+  localHistoryStart: number; replyProjectionReady?: boolean; replySelection?: ReplySelection | null; replyChoosing?: boolean; replyNotice?: "stale" | "unavailable" | null; freshTask: boolean; runtimeChanging: boolean; runtimeBlocked: boolean;
   roster: WorkspaceDevAgent[];
   workspace: WorkspaceDevSnapshot | null; draft: string; loading: boolean; sending: boolean; pendingUnknown: boolean; error: string; errorTechnicalDetail?: string; syncNotice: string; dismissedRecoveryIdentity: string | null }
 export interface RuntimeApprovalCard { id: string; runtimeId: string; label: string; version: string; origin: string; sha256: string;
@@ -397,6 +399,101 @@ export class WorkspaceDevModel {
   private readonly approvalDecisions = new Set<string>();
   private readonly mcpReviewRecords = new Map<string, { workspaceId: string; generation: string; epoch: number }>();
   private epoch = 0;
+  private replyStamp = 0;
+  private replyChooseSerial = 0;
+  private replyJumpSerial = 0;
+  private replyPrepareKey = "";
+  supportsReplyTo(): boolean {
+    return !this.settingsOnly && !this.syntheticOnly && this.executionMode === "workspace"
+      && this.rpc.supportsCapability?.(REPLY_TO_CAPABILITY) === true;
+  }
+  private replyContext(allowUnavailable = false): {key:string; scope:ReplyScope; epoch:string|null} | undefined {
+    const w=this.view.workspace;
+    if (!this.supportsReplyTo() || this.view.loading || !this.view.replyProjectionReady || !replyRuntimeAllowed(w)) return;
+    const scope=replyScope(w), index=readReplyIndex(w?.conversation.replyIndex);
+    if (!scope || !index || (!allowUnavailable && index.state!=="ready")) return;
+    return {key:JSON.stringify([this.epoch,this.replyStamp,scope,index.epoch]),scope,epoch:index.epoch};
+  }
+  replyViewKey(): string { return this.replyContext()?.key ?? ""; }
+  private replyIdle(): boolean {
+    const w=this.view.workspace;
+    return Boolean(w && !this.view.sending && !this.view.pendingUnknown && !this.view.runtimeChanging && !this.view.runtimeBlocked
+      && !this.view.freshTask && !w.conversation.pendingQuestion && !w.conversation.recoveryQuestion
+      && !(w.conversation.pendingInteractions?.length) && !["running","draining"].includes(w.conversation.state)
+      && !this.pending.has(this.key()) && !this.nativeResets.has(this.key()) && !this.questionPauses.has(this.key()));
+  }
+  replyActionsAvailable(): boolean {
+    return Boolean(this.view.workspace && this.replyContext() && this.replyIdle() && this.view.workspace.conversation.canSendReply===true);
+  }
+  replyAction(id:unknown): "ready"|"too_long"|null {
+    const w=this.view.workspace;
+    if (!w || !this.replyActionsAvailable()) return null;
+    return replyRowAction(w.conversation.history,this.view.localHistoryStart,id);
+  }
+  private invalidateReplyView(retainIntent:boolean): void {
+    ++this.replyStamp; ++this.replyChooseSerial; ++this.replyJumpSerial;
+    const stale=retainIntent && (this.view.replySelection || this.view.replyNotice || this.view.replyChoosing);
+    const workspace=this.view.workspace;
+    // Drop the projection itself, not just its painted bar. Ordinary history is unchanged.
+    const clean=workspace?withoutReplyProjection(workspace):null;
+    this.update({...(clean!==workspace?{workspace:clean}:{}),
+      replyProjectionReady:false,replySelection:null,replyChoosing:false,replyNotice:stale?"stale":null});
+  }
+  closeReplyView(): void { this.invalidateReplyView(false); }
+  cancelReply(): void {
+    ++this.replyChooseSerial;
+    this.update({replySelection:null,replyChoosing:false,replyNotice:null});
+  }
+  async prepareReplyIndex(): Promise<void> {
+    const context=this.replyContext(true);
+    if (!context || context.epoch!==null || !this.replyIdle()) return;
+    const key=JSON.stringify([this.epoch,context.scope.workspaceId,context.scope.expectedGeneration,context.scope.agentId,context.scope.sessionId]);
+    if (this.replyPrepareKey===key) return;
+    this.replyPrepareKey=key;
+    try {
+      const result=await this.rpc.request<unknown>("workspace.session.replyIndex.prepare",context.scope);
+      if (this.replyContext(true)?.key!==context.key || !result || typeof result!=="object") return;
+      const row=result as Record<string,unknown>;
+      if (Object.keys(row).length===3 && row.state==="ready" && replyId(row.epoch)
+        && Number.isSafeInteger(row.revision) && row.revision===context.scope.expectedConversationRevision) await this.refresh();
+    } catch { /* This view gets one explicit prepare attempt. Ordinary chat still works. */ }
+  }
+  async chooseReply(id:string): Promise<boolean> {
+    const context=this.replyContext();
+    if (!context?.epoch || this.replyAction(id)!=="ready") return false;
+    const serial=++this.replyChooseSerial;
+    this.update({replySelection:null,replyChoosing:true,replyNotice:null});
+    try {
+      const result=readReplyReference(await this.rpc.request<unknown>("workspace.session.replyPreview",{...context.scope,epoch:context.epoch,messageId:id}));
+      if (serial!==this.replyChooseSerial || this.replyContext()?.key!==context.key) return false;
+      const w=this.view.workspace!, row=visibleReplyRow(w.conversation.history,this.view.localHistoryStart,id);
+      if (result?.state==="available" && result.messageId===id && row?.role===result.sourceRole && this.replyAction(id)==="ready") {
+        this.update({replySelection:{scope:context.key,epoch:context.epoch,reference:result},replyChoosing:false,replyNotice:null});
+        return true;
+      }
+    } catch { /* never project a raw error or unconfirmed preview */ }
+    if (serial===this.replyChooseSerial && this.replyContext()?.key===context.key) this.update({replySelection:null,replyChoosing:false,replyNotice:"unavailable"});
+    return false;
+  }
+  async verifyReplyJump(id:string): Promise<boolean> {
+    const context=this.replyContext(), w=this.view.workspace;
+    if (!context?.epoch || !w || !visibleReplyRow(w.conversation.history,this.view.localHistoryStart,id)) return false;
+    const serial=++this.replyJumpSerial;
+    try {
+      const result=readReplyReference(await this.rpc.request<unknown>("workspace.session.replyPreview",{...context.scope,epoch:context.epoch,messageId:id}));
+      const current=this.view.workspace;
+      if (serial!==this.replyJumpSerial || this.replyContext()?.key!==context.key) return false;
+      if (result?.state==="available" && result.messageId===id
+        && current && visibleReplyRow(current.conversation.history,this.view.localHistoryStart,id)?.role===result.sourceRole) return true;
+    } catch { /* Refresh authority rather than keeping the cached excerpt. */ }
+    if (serial===this.replyJumpSerial && this.replyContext()?.key===context.key) void this.refresh();
+    return false;
+  }
+  private replyRejected(pending:PendingMessage): Partial<WorkspaceDevView> {
+    return pending.replySession && this.view.workspace?.conversation.sessionId===pending.replySession && this.epoch===pending.replyViewEpoch
+      ? {replySelection:null,replyNotice:"stale",error:"",errorTechnicalDetail:""} : {};
+  }
+
   private refreshEpoch: number | null = null;
   private refreshWait: Promise<void> | null = null;
   private refreshDirty = false;
@@ -566,13 +663,16 @@ export class WorkspaceDevModel {
       });
     }
   }
-  private apply(snapshot: WorkspaceDevSnapshot): void {
-    if (this.view.workspace && this.view.workspace.resourceGeneration !== snapshot.resourceGeneration) { this.epoch++; this.clearPreview(); this.clearLiveTrace(); }
+  private apply(snapshot: WorkspaceDevSnapshot, replyReady = true): void {
+    if (this.view.workspace && this.view.workspace.resourceGeneration !== snapshot.resourceGeneration) { this.epoch++; this.clearPreview(); this.clearLiveTrace(); this.invalidateReplyView(false); }
     if (this.preview && (snapshot.conversation.sessionId !== this.preview.sessionId
       || snapshot.conversation.runId === this.preview.runId && (!(["running", "draining"].includes(snapshot.conversation.state))
         || snapshot.conversation.history.slice(this.preview.historyStart).some(message => message.role === "assistant" && message.text)))) this.clearPreview();
+    if (this.view.workspace && this.view.workspace.conversation.sessionId !== snapshot.conversation.sessionId) this.invalidateReplyView(false);
     const { liveTrace, ...conversation } = snapshot.conversation;
+    replyReady = replyReady && this.supportsReplyTo() && replyRuntimeAllowed(snapshot);
     snapshot = { ...snapshot, conversation };
+    if (!replyReady) snapshot=withoutReplyProjection(snapshot);
     if (this.liveTraceFrame && (conversation.runId !== this.liveTraceFrame.report.runId || conversation.sessionId !== this.liveTraceFrame.report.sessionId
       || !["running", "draining"].includes(conversation.state))) this.setLiveTrace(null);
     const key = this.key(snapshot), pending = this.pending.get(key);
@@ -583,9 +683,9 @@ export class WorkspaceDevModel {
     const dismissed = identity && this.dismissedRecovery.get(key) === identity ? identity : null;
     if (identity && this.dismissedRecovery.get(key) && this.dismissedRecovery.get(key) !== identity) this.dismissedRecovery.delete(key);
     const localStart = this.localHistoryStarts.get(key);
-    this.update({ workspace: snapshot, workspaceId: snapshot.workspaceId, agentId: snapshot.selectedAgentId, roster: snapshot.agents,
+    this.update({ workspace: snapshot, workspaceId: snapshot.workspaceId, agentId: snapshot.selectedAgentId, roster: snapshot.agents, replyProjectionReady: replyReady,
       localHistoryStart: localStart && localStart.sessionId === snapshot.conversation.sessionId
-        && (localStart.offset === 0 || JSON.stringify(snapshot.conversation.history[localStart.offset - 1]) === localStart.boundary)
+        && (localStart.offset === 0 || replyHistoryBoundary(snapshot.conversation.history[localStart.offset - 1]) === localStart.boundary)
         ? localStart.offset : 0,
       draft: this.drafts.get(key) ?? "", pendingUnknown: pending?.state === "unknown", sending: pending?.state === "sending", loading: false, error: "",
       dismissedRecoveryIdentity: dismissed,
@@ -601,7 +701,7 @@ export class WorkspaceDevModel {
     if (epoch === this.epoch) this.update({ directory });
   }
   async selectWorkspace(workspaceId: string): Promise<void> {
-    const epoch = ++this.epoch; this.clearPreview(); this.clearLiveTrace();
+    const epoch = ++this.epoch; this.clearPreview(); this.clearLiveTrace(); this.invalidateReplyView(false);
     this.update({ workspaceId, agentId: null, roster: [], workspace: null, draft: "", loading: true, sending: false, pendingUnknown: false, error: "", syncNotice: "" });
     try {
       const directory = await this.rpc.request<WorkspaceDevDirectory>("workspace.list", {});
@@ -615,7 +715,7 @@ export class WorkspaceDevModel {
   }
   async selectAgent(agentId: string): Promise<void> {
     const workspace = this.view.workspace; if (!workspace || !workspace.agents.some(agent => agent.agentId === agentId)) return;
-    const epoch = ++this.epoch; this.clearPreview(); this.clearLiveTrace();
+    const epoch = ++this.epoch; this.clearPreview(); this.clearLiveTrace(); this.invalidateReplyView(false);
     this.update({ agentId, workspace: null, draft: "", loading: true, sending: false, pendingUnknown: false, error: "", syncNotice: "" });
     try {
       const snapshot = await this.rpc.request<WorkspaceDevSnapshot>("workspace.agent.select", { workspaceId: workspace.workspaceId,
@@ -626,13 +726,15 @@ export class WorkspaceDevModel {
   async refresh(): Promise<void> {
     const { workspaceId, agentId } = this.view; if (!workspaceId || !agentId) return;
     const epoch = this.epoch;
+    this.invalidateReplyView(true);
+    const replyStamp = this.replyStamp;
     if (this.refreshEpoch === epoch) { this.refreshDirty = true; await this.refreshWait; return; }
     this.refreshEpoch = epoch;
     let refreshed!: () => void;
     this.refreshWait = new Promise<void>(resolve => { refreshed = resolve; });
     try {
       const snapshot = await this.rpc.request<WorkspaceDevSnapshot>("workspace.snapshot", { workspaceId, agentId });
-      if (epoch !== this.epoch) return; this.valid(snapshot, workspaceId, agentId); this.apply(snapshot);
+      if (epoch !== this.epoch) return; this.valid(snapshot, workspaceId, agentId); this.apply(snapshot, replyStamp === this.replyStamp && !this.refreshDirty);
     } catch (error) { if (epoch === this.epoch) this.update(error instanceof WorkspaceRpcWaitError
       ? { syncNotice: "ws.notice.syncing" } : { ...workspaceErrorState(error) }); }
     finally {
@@ -772,7 +874,7 @@ export class WorkspaceDevModel {
       this.overviewCache.clear(); this.overviewDirty.clear(); this.overviewPending = null;
     }
     if (!reuseUnchanged) this.invalidateOverview();
-    this.overviewCache.set(snapshot.selectedAgentId, snapshot);
+    this.overviewCache.set(snapshot.selectedAgentId, withoutReplyProjection(snapshot));
     if (this.overviewPending?.epoch === epoch) {
       await this.overviewPending.promise;
       if (epoch !== this.epoch || !this.view.workspace) throw new Error("Overview view changed");
@@ -792,7 +894,7 @@ export class WorkspaceDevModel {
             this.valid(value, snapshot.workspaceId, agent.agentId);
             if (epoch !== this.epoch || this.overviewRoster !== roster) continue;
             if (value.resourceGeneration !== snapshot.resourceGeneration) throw new Error("Overview generation changed");
-            this.overviewCache.set(agent.agentId, value);
+            this.overviewCache.set(agent.agentId, withoutReplyProjection(value));
             if (revision === this.overviewDirty.get(agent.agentId)) this.overviewDirty.delete(agent.agentId);
           } catch {
             if (epoch === this.epoch && this.overviewRoster === roster) this.overviewCache.delete(agent.agentId);
@@ -804,7 +906,7 @@ export class WorkspaceDevModel {
     finally { if (this.overviewPending === pending) this.overviewPending = null; }
     if (epoch !== this.epoch || this.view.workspace?.resourceGeneration !== snapshot.resourceGeneration) throw new Error("Overview view changed");
     const current = this.view.workspace;
-    return { snapshots: [current, ...current.agents.flatMap(agent => agent.agentId === current.selectedAgentId ? [] : this.overviewCache.get(agent.agentId) ?? [])],
+    return { snapshots: [withoutReplyProjection(current), ...current.agents.flatMap(agent => agent.agentId === current.selectedAgentId ? [] : this.overviewCache.get(agent.agentId) ?? [])],
       incomplete: current.agents.some(agent => agent.agentId !== current.selectedAgentId && (!this.overviewCache.has(agent.agentId) || this.overviewDirty.has(agent.agentId))) };
   }
   workspaceChanged(workspaceId: string, agentId?: string): void {
@@ -1091,9 +1193,10 @@ export class WorkspaceDevModel {
   }
   /** Desk-only reset: never claim or send an engine-session restart. Keep Core history and task bindings. */
   private resetDeskSession(workspace: WorkspaceDevSnapshot, key: string, epoch: number, agent: WorkspaceDevAgent): void {
+    this.cancelReply();
     this.drafts.delete(key);
     this.localHistoryStarts.set(key, { sessionId: workspace.conversation.sessionId, offset: workspace.conversation.history.length,
-      boundary: JSON.stringify(workspace.conversation.history[workspace.conversation.history.length - 1]) ?? "" });
+      boundary: replyHistoryBoundary(workspace.conversation.history[workspace.conversation.history.length - 1]) });
     const identity = workspaceRecoveryIdentity(workspace.conversation);
     if (identity) this.dismissedRecovery.set(key, identity);
     this.overviewCache.delete(agent.agentId);
@@ -1450,6 +1553,12 @@ export class WorkspaceDevModel {
     if (!workspace || !key || this.runtimeChanges.has(key) || this.nativeResets.has(key) || this.view.sending || ["running", "draining"].includes(workspace.conversation.state)) return;
     const retained = this.pending.get(key);
     if (retained || this.questionPauses.has(key)) return;
+    const selectedReply = this.view.replySelection;
+    if (this.view.replyChoosing) return;
+    if (this.view.replyNotice || selectedReply && (resume || answer || decision || followUpQuestionId
+      || selectedReply.scope !== this.replyViewKey() || this.replyAction(selectedReply.reference.messageId)!=="ready")) {
+      this.update({replySelection:null, replyNotice:"stale"}); return;
+    }
     // Desk preflight: retain drafts and pending questions; Core still owns run admission.
     if (!answer && this.view.runtimeBlocked) { this.update({ error: "ws.runtimeAccess.runBlocked" }); return; }
     if (!workspace.connections.defaultConnectionId) { this.update({ error: this.syntheticOnly ? "ws.notice.syntheticRequired" : "ws.notice.connectionRequired" }); return; }
@@ -1468,6 +1577,9 @@ export class WorkspaceDevModel {
     const message = answer ? answer.message.trim() : resume ? "/continue" : this.view.draft.trim(); if (!message) return;
     if ((answer || followUpQuestionId) && message === "/continue") { this.update({ error: "ws.question.answerRequired" }); return; }
     resume ||= (!fresh && !followUpQuestionId && message === "/continue") || Boolean(answer);
+    if (selectedReply && (fresh || resume || answer || followUpQuestionId || !isReplyBody(message))) {
+      this.update({replySelection:null,replyNotice:"stale"}); return;
+    }
     if (resume && !answer && recovery && (recovery.canContinue === false || workspaceQuestionDetails(recovery).outcomeUnknown)) {
       this.update({ error: "ws.question.answerRequired" }); return;
     }
@@ -1480,12 +1592,15 @@ export class WorkspaceDevModel {
     const pending: PendingMessage = {
       method: followUpQuestionId ? "workspace.session.follow-up-question" : decision ? "workspace.session.decide" : answer ? "workspace.session.answer" : resume ? "workspace.session.resume" : "workspace.session.send", message, state: "sending",
       ...(answer?.fromDraft || followUpQuestionId ? { fromDraft: true } : {}),
+      ...(selectedReply ? {replySession:workspace.conversation.sessionId,replyViewEpoch:this.epoch} : {}),
       ...(followUpQuestionId && workspace.conversation.runId ? { expectedRunId: workspace.conversation.runId } : {}),
       ...(fresh ? { replacedRecoveryIdentity: workspaceRecoveryIdentity(workspace.conversation) } : {}),
       payload: { workspaceId: workspace.workspaceId, expectedGeneration: workspace.resourceGeneration,
         agentId: workspace.selectedAgentId, requestId: this.nonce(), ...(decision ? { decision } : { message }),
         ...(followUpQuestionId ? { questionId: followUpQuestionId } : answer ? { questionId: answer.questionId } : { source: "ui" }),
-        ...(fresh ? { startFresh: true } : {}) } };
+        ...(fresh ? { startFresh: true } : {}),
+        ...(selectedReply ? { replyTo:{sessionId:workspace.conversation.sessionId,epoch:selectedReply.epoch,messageId:selectedReply.reference.messageId},
+          expectedConversationRevision:workspace.conversation.revision } : {}) } };
     // A normal send archives the old task in Core; suppress its resume card so clear/new work is not forced back.
     if (!resume && !answer && !fresh && !followUpQuestionId) {
       const identity = workspaceRecoveryIdentity(workspace.conversation);
@@ -1506,9 +1621,10 @@ export class WorkspaceDevModel {
   }
 
   private async dispatchMessage(key: string, pending: PendingMessage, timingScope: ReturnType<typeof waitScope>, requestId: string): Promise<void> {
-    this.pending.set(key, pending); this.update({ sending: true, pendingUnknown: false, error: "" });
+    this.pending.set(key, pending); this.update({ sending: true, pendingUnknown: false, error: "", ...(pending.replySession ? {replySelection:null,replyNotice:null} : {}) });
     try {
-      const accepted = await this.rpc.request<{ runId?: string }>(pending.method, pending.payload);
+      const accepted = await this.rpc.request<{ runId?: string; duplicate?: boolean }>(pending.method, pending.payload);
+      if (pending.replySession && (typeof accepted?.runId!=="string" || !accepted.runId || accepted.runId.length>128 || typeof accepted.duplicate!=="boolean")) throw new WorkspaceRpcWaitError(pending.method);
       if (pending.method === "workspace.session.decide" && (typeof accepted?.runId !== "string" || !accepted.runId)
         || pending.expectedRunId && accepted?.runId !== pending.expectedRunId) throw new WorkspaceRpcWaitError(pending.method);
       this.waitClock.accept(timingScope, requestId, accepted?.runId); this.notifyWait();
@@ -1520,7 +1636,7 @@ export class WorkspaceDevModel {
       }
       if (this.pending.get(key) !== pending) return; this.pending.delete(key);
       const freshAccepted = this.acceptFreshTask(key, pending);
-      if ((pending.fromDraft || pending.method === "workspace.session.send" || pending.method === "workspace.session.resume") && this.drafts.get(key)?.trim() === pending.message) this.drafts.set(key, "");
+      if ((pending.fromDraft || pending.method === "workspace.session.send" || pending.method === "workspace.session.resume") && (!pending.replySession || this.key()!==key || this.view.workspace?.conversation.sessionId===pending.replySession) && this.drafts.get(key)?.trim() === pending.message) this.drafts.set(key, "");
       // A→B→A may return to the exact same pending nonce. Settle its status without applying any
       // stale transcript; refresh starts a new read using the current view's epoch.
       if (this.key() === key) { this.update({ ...freshAccepted, sending: false, pendingUnknown: false, draft: this.drafts.get(key) ?? "" }); await this.refresh(); }
@@ -1529,7 +1645,7 @@ export class WorkspaceDevModel {
       if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "number") {
         this.pending.delete(key); // explicit server refusal, not a transport-unknown mutation
         this.waitClock.refuse(timingScope, requestId); this.notifyWait();
-        if (this.key() === key) this.update({ sending: false, pendingUnknown: false, ...workspaceErrorState(error) });
+        if (this.key() === key) this.update({ sending: false, pendingUnknown: false, ...workspaceErrorState(error), ...this.replyRejected(pending) });
         return;
       }
       this.waitClock.unknown(timingScope, requestId); this.notifyWait();
@@ -1584,7 +1700,7 @@ export class WorkspaceDevModel {
       if (this.pending.get(key) !== pending) return;
       if (receipt.workspaceId !== workspaceId || receipt.agentId !== agentId || receipt.resourceGeneration !== expectedGeneration || receipt.requestId !== requestId
         || !["accepted", "rejected", "unknown"].includes(receipt.state)
-        || (receipt.state === "accepted" && (!receipt.runId || pending.expectedRunId
+        || (receipt.state === "accepted" && (!receipt.runId || pending.replySession && (typeof receipt.runId!=="string" || receipt.runId.length>128 || receipt.reason !== "reply_to") || pending.expectedRunId
           && (receipt.runId !== pending.expectedRunId || receipt.reason !== (pending.method === "workspace.session.follow-up-question" ? "question_follow_up" : "connection_switched"))))) throw new WorkspaceViewError("ws.notice.invalidReceipt");
       if (receipt.state === "unknown") {
         if (this.key() === key) this.update({ syncNotice: "ws.notice.receiptPending" }); return;
@@ -1594,11 +1710,11 @@ export class WorkspaceDevModel {
       const freshAccepted = receipt.state === "accepted" ? this.acceptFreshTask(key, pending) : {};
       const w = this.view.workspace;
       if (w && this.key() === key) { const scope = waitScope(w); if (receipt.state === "accepted") this.waitClock.accept(scope, String(requestId), receipt.runId!); else this.waitClock.refuse(scope, String(requestId)); this.notifyWait(); }
-      if (receipt.state === "accepted" && (pending.fromDraft || pending.method === "workspace.session.send" || pending.method === "workspace.session.resume") && this.drafts.get(key)?.trim() === pending.message) this.drafts.set(key, "");
+      if (receipt.state === "accepted" && (pending.fromDraft || pending.method === "workspace.session.send" || pending.method === "workspace.session.resume") && (!pending.replySession || this.key()!==key || this.view.workspace?.conversation.sessionId===pending.replySession) && this.drafts.get(key)?.trim() === pending.message) this.drafts.set(key, "");
       if (this.key() === key) {
         this.update({ ...freshAccepted, sending: false, pendingUnknown: false, draft: this.drafts.get(key) ?? "", error: "", syncNotice: "" });
         await this.refresh();
-        if (receipt.state === "rejected" && this.key() === key) this.update({ error: "ws.notice.requestRejected" });
+        if (receipt.state === "rejected" && this.key() === key) this.update({ error: "ws.notice.requestRejected", ...this.replyRejected(pending) });
       }
     } catch (error) {
       if (this.key() === key && this.pending.get(key) === pending) this.update({ ...(error instanceof WorkspaceRpcWaitError ? { error: "", errorTechnicalDetail: "" } : workspaceErrorState(error)),

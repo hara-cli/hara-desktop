@@ -1,0 +1,151 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {randomUUID} from "node:crypto";
+import {WorkspaceDevModel} from "../src/workspace-dev-state.ts";
+import {WorkspaceRpcWaitError} from "../src/workspace-dev-errors.ts";
+import {REPLY_TO_CAPABILITY,readReplyReference,readReplyIndex,isReplyBody,replyRowAction,visibleReplyRow} from "../src/workspace-reply-to.ts";
+
+const generation=randomUUID(), sessionId=randomUUID(), epoch=randomUUID(), messageId=randomUUID();
+const ref={state:"available",messageId,sourceRole:"assistant",preview:"Plain **text** <tag> ①",truncated:false};
+const row={role:"assistant",text:"First answer",tools:[],messageId,canReply:true};
+const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
+function fixture({capability=true,tier="controlled",runtime="pi",index={state:"ready",epoch}}={}){
+  let revision=4, history=[row], currentAgent="main";
+  const handlers={}, calls=[];
+  const agents=["main","other"].map(agentId=>({agentId,kind:agentId==="main"?"main":"colleague",state:"active",permissionTier:tier,identity:{displayName:agentId},runtime:{id:runtime,label:runtime,available:true}}));
+  const snapshot=()=>({workspaceId:"ws",selectedAgentId:currentAgent,resourceGeneration:generation,label:"Fixture",syntheticOnly:false,executionMode:"workspace",agents,approvals:[],
+    connections:{revision:1,defaultConnectionId:"fixture",connections:[]},conversation:{revision,state:"completed",sessionId,taskId:null,runId:null,taskState:null,objective:"",history,pastTaskCount:0,usage:{modelCalls:0,inputTokens:0,outputTokens:0},runUsage:{modelCalls:0,inputTokens:0,outputTokens:0},completion:null,replyIndex:index,canSendReply:true}});
+  const rpc={supportsCapability:name=>capability&&name===REPLY_TO_CAPABILITY,async request(method,params){
+    calls.push({method,params}); if(handlers[method])return handlers[method](params);
+    if(method==="workspace.list")return {revision:2,syntheticOnly:false,executionMode:"workspace",workspaces:[{workspaceId:"ws",active:true,role:"OWNER"}]};
+    if(method==="workspace.agent.select")currentAgent=params.agentId;
+    if(["workspace.select","workspace.agent.select","workspace.snapshot"].includes(method))return snapshot();
+    if(method==="workspace.session.replyPreview")return ref;
+    if(method==="workspace.session.send")return {runId:"fixture-run",duplicate:false};
+    return {};
+  }};
+  const model=new WorkspaceDevModel(rpc,randomUUID,false,"workspace");
+  return {model,calls,handlers,snapshot,ready:()=>model.selectWorkspace("ws"),setHistory:v=>history=v,setIndex:v=>index=v,bump:()=>revision++,sends:()=>calls.filter(c=>c.method==="workspace.session.send")};
+}
+test("bounded closed preview and index shapes: UTF-8, Unicode scalars, lines and invisible characters",()=>{
+  assert.deepEqual(readReplyReference(ref),ref);
+  for(const preview of ["界".repeat(171),"a".repeat(241),"a\nb\nc\nd","a\u206a","a\u0000","a\ud800"," "]) assert.equal(readReplyReference({...ref,preview}),null);
+  assert.equal(readReplyReference({...ref,messageId:"id"}),null);
+  assert.equal(readReplyReference({...ref,extra:1}),null);
+  for(const reason of ["removed","access_revoked","unavailable"]){assert.deepEqual(readReplyReference({state:"unavailable",reason}),{state:"unavailable",reason});assert.equal(readReplyReference({state:"unavailable",reason,preview:"old"}),null);}
+  assert.deepEqual(readReplyIndex({state:"ready",epoch}),{state:"ready",epoch});
+  assert.equal(readReplyIndex({state:"unavailable",epoch}),null);
+});
+test("8 KiB UTF-8 source bound, ID uniqueness and visible range; canReply only a hint",()=>{
+  assert.equal(replyRowAction([row],0,messageId),"ready");
+  assert.equal(replyRowAction([{...row,text:"界".repeat(2731)}],0,messageId),"too_long");
+  assert.equal(replyRowAction([{...row,text:"x".repeat(8192)}],0,messageId),"ready");
+  assert.equal(replyRowAction([{...row,canReply:false}],0,messageId),null);
+  assert.equal(visibleReplyRow([row,row],0,messageId),undefined);
+  assert.equal(visibleReplyRow([row],1,messageId),undefined);
+  assert.equal(replyRowAction([{...row,tools:[{}]}],0,messageId),null);
+});
+test("no affordance without negotiated controlled Pi; ordinary chat unchanged",async()=>{
+  for(const options of [{capability:false},{tier:"full-protected"},{runtime:"claude"}]){
+    const f=fixture(options);await f.ready();assert.equal(f.model.replyAction(messageId),null);
+    assert.equal(await f.model.chooseReply(messageId),false); f.model.setDraft("ordinary");await f.model.send();
+    assert.equal(f.sends().length,1);assert.equal(f.sends()[0].params.replyTo,undefined);
+  }
+});
+test("explicit prepare at most once per selected session; successful response refreshes",async()=>{
+  const f=fixture({index:{state:"unavailable",epoch:null}});await f.ready();
+  f.handlers["workspace.session.replyIndex.prepare"]=()=>({state:"unavailable",reason:"unavailable"});
+  await f.model.prepareReplyIndex();await f.model.prepareReplyIndex();await f.model.refresh();await f.model.prepareReplyIndex();
+  assert.equal(f.calls.filter(c=>c.method==="workspace.session.replyIndex.prepare").length,1);
+  assert.equal(f.model.replyAction(messageId),null);
+  const g=fixture({index:{state:"unavailable",epoch:null}});await g.ready();
+  g.handlers["workspace.session.replyIndex.prepare"]=()=>{g.setIndex({state:"ready",epoch});return {state:"ready",epoch,revision:4};};
+  await g.model.prepareReplyIndex();assert.equal(g.model.replyAction(messageId),"ready");
+});
+test("fresh preview required; refused or pending preview cannot silently send text",async()=>{
+  const f=fixture();await f.ready();f.model.setDraft("draft");
+  const pending=deferred();f.handlers["workspace.session.replyPreview"]=()=>pending.promise;
+  const choosing=f.model.chooseReply(messageId);await f.model.send();assert.equal(f.sends().length,0);
+  pending.resolve({state:"unavailable",reason:"unavailable"});assert.equal(await choosing,false);
+  assert.equal(f.model.getSnapshot().replyNotice,"unavailable");await f.model.send();assert.equal(f.sends().length,0);
+  f.model.cancelReply();await f.model.send();assert.equal(f.sends().length,1);assert.equal(f.sends()[0].params.replyTo,undefined);
+});
+test("quote send has only stable reference + revision, never the preview or author",async()=>{
+  const f=fixture();await f.ready();assert.equal(await f.model.chooseReply(messageId),true);
+  f.model.setDraft("my own text");await f.model.send();
+  const p=f.sends()[0].params;assert.deepEqual(p.replyTo,{sessionId,epoch,messageId});assert.equal(p.expectedConversationRevision,4);
+  assert.equal(p.message,"my own text");assert.equal(p.source,"ui");assert.equal(JSON.stringify(p).includes(ref.preview),false);
+  assert.equal(f.model.getSnapshot().draft,"");
+});
+test("both N3 envelopes and /continue cannot be sent with a quote",async()=>{
+  for(const text of ["/continue","[HARA_DESKTOP_ACTIVE_WORK_OBJECT context] body","[Sent while you were working on the above — TRIAGE before continuing: body]"]){
+    assert.equal(isReplyBody(text),false);const f=fixture();await f.ready();await f.model.chooseReply(messageId);f.model.setDraft(text);await f.model.send();
+    assert.equal(f.sends().length,0);assert.equal(f.model.getSnapshot().draft,text);assert.equal(f.model.getSnapshot().replyNotice,"stale");
+  }
+});
+test("refresh clears selection and old projected text immediately; requires explicit reselect or cancel",async()=>{
+  const f=fixture();f.setHistory([row,{role:"user",content:"prior",messageId:randomUUID(),replyTo:ref,canReply:true}]);await f.ready();
+  await f.model.chooseReply(messageId);f.model.setDraft("keep");
+  const pending=deferred();f.handlers["workspace.snapshot"]=()=>pending.promise;
+  const refresh=f.model.refresh();assert.equal(f.model.getSnapshot().replySelection,null);
+  assert.equal(f.model.getSnapshot().workspace.conversation.history[1].replyTo,undefined);
+  f.setHistory([row,{role:"user",content:"prior",messageId:randomUUID(),replyTo:{state:"unavailable",reason:"access_revoked"}}]);f.bump();pending.resolve(f.snapshot());await refresh;
+  await f.model.send();assert.equal(f.sends().length,0);assert.equal(f.model.getSnapshot().draft,"keep");
+});
+test("late A preview and jump cannot project in B, hidden and duplicate rows never jump",async()=>{
+  const f=fixture();await f.ready();const pending=deferred();f.handlers["workspace.session.replyPreview"]=()=>pending.promise;
+  const choose=f.model.chooseReply(messageId),jump=f.model.verifyReplyJump(messageId);
+  await f.model.selectAgent("other");pending.resolve(ref);assert.equal(await choose,false);assert.equal(await jump,false);assert.equal(f.model.getSnapshot().replySelection,null);
+  f.setHistory([row,row]);await f.model.refresh();assert.equal(await f.model.verifyReplyJump(messageId),false);
+});
+test("explicit refusal keeps draft; unknown delivery never downgrades or re-dispatches",async()=>{
+  const f=fixture();await f.ready();await f.model.chooseReply(messageId);f.model.setDraft("keep");
+  f.handlers["workspace.session.send"]=()=>{throw Object.assign(new Error("fixture refusal"),{code:-32602});};
+  await f.model.send();assert.equal(f.model.getSnapshot().draft,"keep");assert.equal(f.model.getSnapshot().replyNotice,"stale");await f.model.send();assert.equal(f.sends().length,1);
+  const g=fixture();await g.ready();await g.model.chooseReply(messageId);g.model.setDraft("keep");
+  g.handlers["workspace.session.send"]=()=>{throw new WorkspaceRpcWaitError("workspace.session.send");};
+  let reason=null;g.handlers["workspace.session.receipt"]=p=>({...p,resourceGeneration:generation,state:"accepted",runId:"fixture-run",reason});
+  await g.model.send();assert.equal(g.model.getSnapshot().pendingUnknown,true);assert.equal(g.model.getSnapshot().draft,"keep");await g.model.send();assert.equal(g.sends().length,1);
+  reason="reply_to";await g.model.verifyPending();assert.equal(g.model.getSnapshot().pendingUnknown,false);assert.equal(g.sends().length,1);
+});
+
+test("N1: an in-flight accepted reply remains a single dispatched run when changing view",async()=>{
+  const f=fixture();await f.ready();await f.model.chooseReply(messageId);f.model.setDraft("quoted task");
+  const pending=deferred();f.handlers["workspace.session.send"]=()=>pending.promise;
+  const sending=f.model.send();assert.equal(f.sends().length,1);await f.model.selectAgent("other");
+  f.model.setDraft("other draft");pending.resolve({runId:"accepted-run",duplicate:false});await sending;
+  assert.equal(f.model.getSnapshot().workspace.selectedAgentId,"other");
+  assert.equal(f.model.getSnapshot().draft,"other draft");
+  assert.equal(f.model.getSnapshot().replySelection,null);
+  assert.equal(f.calls.some(c=>/cancel|resume/.test(c.method)),false);
+  assert.equal(f.sends().length,1);
+});
+
+test("a jump requires a fresh available response; a prior cached edge cannot authorize navigation",async()=>{
+  const f=fixture();await f.ready();
+  f.handlers["workspace.session.replyPreview"]=()=>({state:"unavailable",reason:"unavailable"});
+  assert.equal(await f.model.verifyReplyJump(messageId),false);
+  assert.equal(f.calls.filter(c=>c.method==="workspace.session.replyPreview").length,1);
+  assert.equal(f.calls.filter(c=>c.method==="workspace.snapshot").length,1);
+});
+
+test("ordinary export fallback does not serialize quote projection or a second excerpt",async()=>{
+  const {conversationMarkdown}=await import("../src/workspace-conversation-actions.ts");
+  const body=conversationMarkdown([row,{role:"user",content:"new text",messageId:randomUUID(),replyTo:ref,canReply:true}],"Fixture",{historyStart:0,userLabel:"You"});
+  assert.ok(body.includes("new text"));
+  assert.equal(body.includes(ref.preview),false);
+  assert.equal(body.includes(messageId),false);
+  assert.equal(body.match(/First answer/g)?.length,1);
+});
+
+test("overview cache and return values never own a private-chat reply projection",async()=>{
+  const f=fixture();f.setHistory([row,{role:"user",content:"prior",messageId:randomUUID(),replyTo:ref,canReply:true}]);await f.ready();
+  f.handlers["workspace.snapshot"]=p=>({...f.snapshot(),selectedAgentId:p.agentId});
+  const overview=await f.model.readOverview(f.model.getSnapshot().workspace);
+  assert.equal(overview.snapshots.length,2);
+  for(const s of overview.snapshots){
+    assert.equal(s.conversation.replyIndex,undefined);assert.equal(s.conversation.canSendReply,undefined);
+    assert.ok(s.conversation.history.every(row=>row.replyTo===undefined&&row.messageId===undefined&&row.canReply===undefined));
+  }
+  assert.equal(f.model.getSnapshot().workspace.conversation.history[1].replyTo.preview,ref.preview);
+});

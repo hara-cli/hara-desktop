@@ -51,6 +51,7 @@ export class WorkspaceStartupModel {
   }
   start = (): Promise<void> => {
     if (this.pending) return this.pending;
+    this.view.model?.closeReplyView?.();
     const epoch = ++this.epoch;this.client?.close();this.client = null;
     this.update({ phase: "connecting", attempt: this.view.attempt + 1, diagnostic: null, model: null, root: "" });
     const request = this.open(epoch);this.pending = request;
@@ -63,7 +64,7 @@ export class WorkspaceStartupModel {
       const info = await this.connect();if (epoch !== this.epoch) return;
       client = this.makeClient(info, () => {
         if (epoch !== this.epoch) return;
-        if (this.view.model) { this.view.model.assistantPreview(null); this.update({ phase: "disconnected", diagnostic: "CORE_CONNECTION_CLOSED" }); }
+        if (this.view.model) { this.view.model.assistantPreview(null); this.view.model.closeReplyView?.(); this.update({ phase: "disconnected", diagnostic: "CORE_CONNECTION_CLOSED" }); }
         else {
           ++this.epoch;this.client = null;this.pending = null;
           this.update({ phase: "failed", diagnostic: phase === "loading" ? "WORKSPACE_LOAD_FAILED" : "CORE_HANDSHAKE_FAILED", model: null, root: "" });
@@ -97,5 +98,5 @@ export class WorkspaceStartupModel {
       client?.close();this.client = null;this.update({ phase: "failed", diagnostic, model: null, root: "" });
     }
   }
-  stop = () => { ++this.epoch;this.client?.close();this.client = null;this.pending = null; };
+  stop = () => { this.view.model?.closeReplyView?.();++this.epoch;this.client?.close();this.client = null;this.pending = null; };
 }

@@ -1,6 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { redesignText } from "./desktop-redesign-copy";
 import { Avatar } from "./WorkspaceShell";
+import { WorkspaceReplyBar } from "./WorkspaceReplyBar";
+import type { ReplyReference } from "./workspace-reply-to";
 import { MessageActions } from "./MessageActions";
 import { WebCitationContext, WorkspaceWebSources, type SourceFocus } from "./WorkspaceWebSources";
 import { WorkspaceCheckedWork } from "./WorkspaceCheckedWork";
@@ -13,9 +15,10 @@ import type { WorkspaceDevAgent } from "./workspace-dev-state";
 import type { makeT } from "./i18n";
 import "./workspace-rich-markdown.css";
 
-export function WorkspaceMessage({ text, user = false, continuation = false, showAuthor = false, agent, locale, children, work, t, onReply, onViewLog, collapseLong = false }: {
+export function WorkspaceMessage({ text, user = false, continuation = false, showAuthor = false, agent, locale, children, work, t, onReply, onViewLog, collapseLong = false, replyReference, replyEarlier, onReplyJump, replyMessageId, replyHighlight, quoteAction }: {
   text: string; user?: boolean; continuation?: boolean; showAuthor?: boolean; agent?: WorkspaceDevAgent; locale: string; children: ReactNode; work?: WorkspaceWorkReply;
   t: ReturnType<typeof makeT>; onReply?: () => void; onViewLog?: () => void; collapseLong?: boolean;
+  replyReference?: ReplyReference; replyEarlier?:boolean; onReplyJump?:()=>void; replyMessageId?:string; replyHighlight?:boolean; quoteAction?:"ready"|"too_long";
 }) {
   const article = useRef<HTMLElement>(null);
   const workView = useWorkspaceChatWork(article, work, text, locale);
@@ -39,11 +42,12 @@ export function WorkspaceMessage({ text, user = false, continuation = false, sho
   }, [collapseLong, text]);
   const foldable = collapseLong && long;
   const folded = foldable && !expanded;
-  return <article ref={article} aria-label={user ? redesignText(locale, "yourMessage") : redesignText(locale, "messageFrom", { name: agent?.identity.displayName ?? "Hara" })} className={`wsd-message-group hd-chat-message${user ? " is-user" : " is-agent"}${continuation ? " cont" : ""}${showAuthor ? " has-author" : " is-direct"}`}>
+  return <article ref={article} data-reply-message-id={replyMessageId} tabIndex={replyMessageId?-1:undefined} aria-label={user ? redesignText(locale, "yourMessage") : redesignText(locale, "messageFrom", { name: agent?.identity.displayName ?? "Hara" })} className={`wsd-message-group hd-chat-message${user ? " is-user" : " is-agent"}${continuation ? " cont" : ""}${showAuthor ? " has-author" : " is-direct"}${replyHighlight?" hd-reply-highlight":""}`}>
     {showAuthor && !user && !continuation ? <div className="hs-who">{agent?.identity.displayName ?? "Hara"}{role ? <span className="hd-message-role"> · {role}</span> : null}</div> : null}
     <div className={`hs-msg${user ? " me" : ""} wsd-message${user ? " is-user" : " is-agent"}${continuation ? " cont" : ""}`}>
       {showAuthor && !user ? <Avatar agent={agent} /> : null}
       <div className="hd-message-body">
+        {replyReference?<WorkspaceReplyBar reference={replyReference} colleague={agent?.identity.displayName??"Hara"} locale={locale} earlier={replyEarlier} onJump={onReplyJump}/>:null}
         {work ? <WorkspaceCheckedWork key={work.report.attemptId} report={work.report} t={t} details={workView.value?.tools} commands={workView.value?.commands} webSearches={workView.value?.webSearches} currentWeb={currentSources}
           openFile={workView.open} opening={workView.opening} /> : null}
         {workView.failed ? <p role="status">{t("ws.media.unavailable")}</p> : null}
@@ -59,7 +63,8 @@ export function WorkspaceMessage({ text, user = false, continuation = false, sho
           request={sourceFocus?.scope===scope && sourceFocus.attempt===workView.value.attemptId ? sourceFocus.request : null} /> : null}
         {workView.value?.commands?.map(command => <WorkspaceCommandCard key={`${workView.value?.attemptId}:${command.startSeq}`} command={command} t={t} />)}
         {workView.value?.changeSet ? <WorkspaceChangeCard key={workView.value.attemptId} changes={workView.value.changeSet} t={t} /> : null}
-        <MessageActions text={text} body={body} locale={locale} copyLabel={redesignText(locale, "copyMessage")} copiedLabel={t("taskCopied")} failedLabel={t("copyFailed")} onReply={onReply} log={onViewLog ? { label: t("ws.trace.log"), open: onViewLog } : undefined} />
+        <MessageActions text={text} body={body} locale={locale} copyLabel={redesignText(locale, "copyMessage")} copiedLabel={t("taskCopied")} failedLabel={t("copyFailed")} onReply={onReply} replyLabel={quoteAction?redesignText(locale,quoteAction==="too_long"?"quoteTooLongAction":"quoteReply"):undefined}
+          replyDisabled={quoteAction==="too_long"} replyHint={quoteAction==="too_long"?redesignText(locale,"quoteTooLong"):undefined} log={onViewLog ? { label: t("ws.trace.log"), open: onViewLog } : undefined} />
       </div>
     </div>
   </article>;
