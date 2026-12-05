@@ -14,7 +14,9 @@ import type { makeT } from "./i18n";
 import type { WorkspaceDevAgent } from "./workspace-dev-state";
 import {
   SUBTASK_HIDDEN,
+  isSubtaskWaitingResolved,
   summarizeSubtasks,
+  type SubtaskColleagueStatus,
   type WorkSubtaskItem,
   type WorkSubtaskResultCode,
 } from "./workspace-chat-subtasks";
@@ -64,6 +66,7 @@ export function WorkspaceSubtasksCard({
   moreSubtasks,
   historical = false,
   agents,
+  colleagueStatuses,
   currentScope,
   onSelectAgent,
   onViewLog,
@@ -73,12 +76,13 @@ export function WorkspaceSubtasksCard({
   moreSubtasks?: number;
   historical?: boolean;
   agents?: readonly WorkspaceDevAgent[];
+  colleagueStatuses?: ReadonlyMap<string, SubtaskColleagueStatus>;
   currentScope?: () => boolean;
   onSelectAgent?: (agentId: string) => void;
   onViewLog?: () => void;
   t: T;
 }) {
-  const { total, waiting, unfinished, defaultExpanded } = summarizeSubtasks(subtasks, moreSubtasks, historical);
+  const { total, waiting, unfinished, defaultExpanded } = summarizeSubtasks(subtasks, moreSubtasks, historical, colleagueStatuses);
   const [open, setOpen] = useState(defaultExpanded);
   const listId = useId();
   if (!subtasks.length) return null;
@@ -128,7 +132,8 @@ export function WorkspaceSubtasksCard({
                 const nameHidden = item.name === SUBTASK_HIDDEN;
                 const labelHidden = item.taskLabel === SUBTASK_HIDDEN;
                 const code: WorkSubtaskResultCode = item.resultCode ?? "failed";
-                const resultKey: Parameters<T>[0] = code === "needs_input" && historical
+                const pastWaiting = historical || isSubtaskWaitingResolved(item, colleagueStatuses);
+                const resultKey: Parameters<T>[0] = code === "needs_input" && pastWaiting
                   ? "ws.subtasks.result.needs_input_past"
                   : `ws.subtasks.result.${code}`;
                 const canJump = Boolean(onSelectAgent && active && (code === "retained_receipt" || code === "needs_input"));

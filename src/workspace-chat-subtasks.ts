@@ -191,14 +191,45 @@ export function parseSubtaskProjection(
   return { subtasks: items, ...(moreSubtasks !== undefined ? { moreSubtasks } : {}) };
 }
 
+export interface SubtaskColleagueStatus {
+  agentId: string;
+  runId: string | null;
+  taskState: string | null;
+  completionState: string | null;
+  hasPendingQuestion: boolean;
+}
+
+/**
+ * True when a fresh colleague snapshot confirms the colleague is no longer paused/awaiting_user
+ * on this subtask's runId (e.g., the user already answered in the colleague's chat).
+ */
+export function isSubtaskWaitingResolved(
+  item: WorkSubtaskItem,
+  colleagueStatuses?: ReadonlyMap<string, SubtaskColleagueStatus>,
+): boolean {
+  if (item.resultCode !== "needs_input" || !colleagueStatuses) return false;
+  const status = colleagueStatuses.get(item.agentId);
+  if (!status) return false;
+  const stillWaitingHere = status.runId === item.id
+    && status.taskState === "paused"
+    && (status.completionState === "awaiting_user" || status.hasPendingQuestion);
+  return !stillWaitingHere;
+}
+
 /** Q3 summary counts: total includes `moreSubtasks`, status breakdowns count only the listed <=16 items.
- * B1: historical (earlier-turn) cards never count `needs_input` as currently waiting or auto-expand for it. */
-export function summarizeSubtasks(subtasks: readonly WorkSubtaskItem[], moreSubtasks?: number, historical = false) {
+ * B1: historical (earlier-turn) cards or colleagues whose live status moved past awaiting_user
+ * never count `needs_input` as currently waiting or auto-expand for it. */
+export function summarizeSubtasks(
+  subtasks: readonly WorkSubtaskItem[],
+  moreSubtasks?: number,
+  historical = false,
+  colleagueStatuses?: ReadonlyMap<string, SubtaskColleagueStatus>,
+) {
   const total = subtasks.length + (moreSubtasks ?? 0);
   let waiting = 0;
   let unfinished = 0;
   for (const item of subtasks) {
-    if (!historical && item.resultCode === "needs_input") waiting++;
+    if (!historical && item.resultCode === "needs_input" && !isSubtaskWaitingResolved(item, colleagueStatuses)) waiting++;
     if (item.status === "error" || item.status === "cancelled") unfinished++;
   }
   return { total, waiting, unfinished, defaultExpanded: waiting > 0 || unfinished > 0 };

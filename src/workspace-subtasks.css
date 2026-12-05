@@ -88,6 +88,17 @@
   overflow: hidden;
 }
 
+.wsd-subtasks-avatar .wsd-avatar {
+  inline-size: 20px;
+  block-size: 20px;
+  min-inline-size: 20px;
+  min-block-size: 20px;
+  padding: 2px;
+  box-sizing: border-box;
+  font-size: 9px;
+  line-height: 1;
+}
+
 .wsd-subtasks-avatar-generic {
   background: var(--hara-bg-hover);
   border: 1px solid var(--hara-border-default);

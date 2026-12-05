@@ -4,6 +4,7 @@ import { approvalExpired, closedInteractions, interactionInstant, localInteracti
 import { WorkspaceConnectionResume } from "./WorkspaceConnectionResume";
 import { agentAvatarAccent, agentConversationAccent } from "./agent-visual";
 import { WorkspaceAgentAppearance } from "./WorkspaceAgentAvatar";
+import type { SubtaskColleagueStatus } from "./workspace-chat-subtasks";
 import { WorkspaceMessage } from "./WorkspaceMessage";
 import { messageTimeSeparator, messageTimeLabel } from "./conversation-message-layout";
 
@@ -203,11 +204,12 @@ function SettledApprovalCard({ state, name, agentId, t, locale, onOpenAgent }: {
     <p>{t(copy, { name: label })}</p>
   </section>;
 }
-export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en", showAuthor = false, previousMessageAt: initialMessageAt, preserveLatestReply = true, detailed = false, stages = [], historyOffset = 0, onViewLog, conversation, hiddenFailureAttemptId, contextCompactions, compactions = contextCompactions ?? [], fileLinksModel, chatWorkModel }: {
+export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en", showAuthor = false, previousMessageAt: initialMessageAt, preserveLatestReply = true, detailed = false, stages = [], historyOffset = 0, onViewLog, conversation, hiddenFailureAttemptId, contextCompactions, compactions = contextCompactions ?? [], fileLinksModel, chatWorkModel, colleagueStatuses }: {
   locale?: string; showAuthor?: boolean; preserveLatestReply?: boolean; previousMessageAt?: string; media?: WorkspaceMediaAccess; onOpenAgent?: (id: string) => void; conversation?: WaitConversation; contextCompactions?: readonly ContextCompactionView[]; compactions?: readonly ContextCompactionView[];
   hiddenFailureAttemptId?: string;
   fileLinksModel?: WorkspaceDevModel;
   chatWorkModel?: WorkspaceDevModel;
+  colleagueStatuses?: ReadonlyMap<string, SubtaskColleagueStatus>;
   history: WorkspaceDevMessage[]; agent?: WorkspaceDevAgent; t: Translate; detailed?: boolean; stages?: RuntimeStageReport[];
   historyOffset?: number; onViewLog?: (report: RuntimeStageReport) => void;
 }) {
@@ -278,7 +280,7 @@ export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en
       ? fileLinkSource(message.fileLinkSource, index + historyOffset) : undefined;
     return <Fragment key={`${message.role}-${index}`}>
       {separator ? <div className="hd-time-separator"><time dateTime={message.createdAt}>{messageTimeLabel(message.createdAt!, locale)}</time></div> : null}
-      <WorkspaceMessage text={text} user={message.role === "user"} continuation={continuation} showAuthor={showAuthor} agent={agent} agents={chatWorkModel?.getSnapshot().workspace?.agents} locale={locale} t={t} collapseLong={!preserveLatestReply || index !== latestReply} historical={index !== latestReply} onSelectAgent={onOpenAgent} onViewLog={report && onViewLog ? () => onViewLog(report) : undefined}
+      <WorkspaceMessage text={text} user={message.role === "user"} continuation={continuation} showAuthor={showAuthor} agent={agent} agents={chatWorkModel?.getSnapshot().workspace?.agents} colleagueStatuses={colleagueStatuses} locale={locale} t={t} collapseLong={!preserveLatestReply || index !== latestReply} historical={index !== latestReply} onSelectAgent={onOpenAgent} onViewLog={report && onViewLog ? () => onViewLog(report) : undefined}
         work={report && !showAuthor ? { report, historyIndex: index + historyOffset, model: chatWorkModel } : undefined}>
         {message.role === "user" ? text : fileLinksModel && linkSource ? <WorkspaceSavedFileLinks model={fileLinksModel} source={linkSource} text={text} media={media} locale={locale} t={t} />
           : <Md rich text={text} media={media} locale={locale} mediaUnavailableLabel={t("ws.media.unavailable")} revealMediaLabel={t("ws.media.reveal")}
@@ -972,7 +974,14 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
             <Transcript key={workspace.conversation.sessionId} media={model} locale={locale} onOpenAgent={id => { if (agents.some(row => row.agentId === id && row.state === "active")) void openAgent(id); }} history={workspace.conversation.history.slice(view.localHistoryStart)} agent={agent} t={t} detailed={theme.settings?.executionDetails === "detailed" && theme.settings?.collapseDetails === false}
               conversation={workspace.conversation} hiddenFailureAttemptId={pausedCard?.attemptId ?? runtimeAdmission?.report.attemptId ?? claudeOutcome?.report.attemptId ?? (compactWaitFailure || canShowLegacyRecovery ? waitReport?.attemptId : nativeOriginAttempt ?? undefined)} compactions={workspace.conversation.contextCompactions} stages={stageReports} historyOffset={view.localHistoryStart} onViewLog={openLog}
               fileLinksModel={!disconnected && !view.loading && model.fileLinkScope() ? model : undefined}
-              chatWorkModel={!disconnected && !view.loading && model.chatWorkScope() ? model : undefined} />
+              chatWorkModel={!disconnected && !view.loading && model.chatWorkScope() ? model : undefined}
+              colleagueStatuses={shell.loading ? undefined : new Map(shell.snapshots.map(row => [row.selectedAgentId, {
+                agentId: row.selectedAgentId,
+                runId: row.conversation.runId,
+                taskState: row.conversation.taskState,
+                completionState: row.conversation.completion?.state ?? null,
+                hasPendingQuestion: Boolean(row.conversation.pendingQuestion),
+              }]))} />
             <WorkspaceOptimisticMessage model={model} t={t} />
             {!disconnected && liveTraceSupported && theme.appearance.showLiveTrace !== false ? <WorkspaceCurrentPlan model={model} t={t} /> : null}
             {!disconnected && !liveTraceSupported ? <AssistantDraft model={model} t={t} follow={followPreview} locale={locale} /> : null}

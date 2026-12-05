@@ -15,6 +15,7 @@ import {
   SUBTASK_CORE_TOOL_NAMES,
   SUBTASK_HIDDEN,
   formatSubtaskElapsed,
+  isSubtaskWaitingResolved,
   parseSubtaskProjection,
   parseWorkSubtaskItem,
   subtaskElapsedBaseMs,
@@ -330,6 +331,13 @@ test("B1 historical summary, Q2 elapsed, and Q3 counts follow exact Core contrac
   assert.deepEqual(summarizeSubtasks(waitingOnly, undefined, false), { total: 1, waiting: 1, unfinished: 0, defaultExpanded: true });
   // B1: historical needs_input is not counted in waiting and does not auto-expand
   assert.deepEqual(summarizeSubtasks(waitingOnly, undefined, true), { total: 1, waiting: 0, unfinished: 0, defaultExpanded: false });
+  // Live colleague status update: still paused/awaiting_user -> still waiting; once answered (running/completed) -> resolved immediately
+  const stillWaitingMap = new Map([[AGENT_A, { agentId: AGENT_A, runId: UUID_1, taskState: "paused", completionState: "awaiting_user", hasPendingQuestion: true }]]);
+  const answeredMap = new Map([[AGENT_A, { agentId: AGENT_A, runId: UUID_1, taskState: "completed", completionState: "verified", hasPendingQuestion: false }]]);
+  assert.equal(isSubtaskWaitingResolved(waitingOnly[0], stillWaitingMap), false);
+  assert.equal(isSubtaskWaitingResolved(waitingOnly[0], answeredMap), true);
+  assert.deepEqual(summarizeSubtasks(waitingOnly, undefined, false, stillWaitingMap), { total: 1, waiting: 1, unfinished: 0, defaultExpanded: true });
+  assert.deepEqual(summarizeSubtasks(waitingOnly, undefined, false, answeredMap), { total: 1, waiting: 0, unfinished: 0, defaultExpanded: false });
 
   const mixed = [
     makeItem({ id: UUID_1, startSeq: 1, agentId: AGENT_A, status: "completed", resultCode: "needs_input" }),
@@ -506,6 +514,19 @@ test("N5 real React render: B1 historical, B2 active & toConv copy, N4 English A
   assert.doesNotMatch(histEn, /：/, "N4 English must not contain full-width colon");
   assert.match(histEn, /Was waiting for your answer/);
   assert.match(histEn, /Go to Design Helper’s chat/);
+
+  // Latest turn where colleague has already been answered (live status -> completed) switches to 當時在等你回答 immediately
+  const answeredStatus = new Map([[AGENT_A, { agentId: AGENT_A, runId: UUID_1, taskState: "completed", completionState: "verified", hasPendingQuestion: false }]]);
+  const answeredLatestHtml = renderToStaticMarkup(createElement(WorkspaceSubtasksCard, {
+    subtasks: histMixed,
+    historical: false,
+    agents: [activeAgent, pausedAgent],
+    colleagueStatuses: answeredStatus,
+    onSelectAgent: () => {},
+    t: makeT("zh-Hant"),
+  }));
+  assert.doesNotMatch(answeredLatestHtml, /位在等你/, "answered colleague drops from waiting summary before next assistant reply");
+  assert.match(answeredLatestHtml, /當時在等你回答/, "answered colleague switches row text to waitedThen immediately");
 
   // 3. Live trace status: single stop button, running elapsed 0:10, settled sibling has no elapsed
   const liveTrace = {
