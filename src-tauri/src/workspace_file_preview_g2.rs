@@ -562,6 +562,7 @@ async fn open_confirmed(
                     &helpers,
                     &o.cancelled,
                     deadline,
+                    || current(v, o),
                     |w| {
                         ack(
                             v,

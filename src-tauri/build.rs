@@ -6,10 +6,22 @@ fn main() {
         "unsupported Hara update channel"
     );
     println!("cargo:rustc-env=HARA_DESKTOP_UPDATE_CHANNEL={channel}");
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")
-        && (std::env::var_os("CARGO_FEATURE_WORKSPACE_PREVIEW_MD").is_some()
-            || std::env::var_os("CARGO_FEATURE_WORKSPACE_PREVIEW_CSV").is_some())
-    {
+    let darwin = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos");
+    let preview = std::env::var_os("CARGO_FEATURE_WORKSPACE_PREVIEW_MD").is_some()
+        || std::env::var_os("CARGO_FEATURE_WORKSPACE_PREVIEW_CSV").is_some();
+    let local = std::env::var_os("CARGO_FEATURE_WORKSPACE_PREVIEW_LOCAL_B").is_some();
+    let distribution = std::env::var_os("CARGO_FEATURE_WORKSPACE_PREVIEW_DISTRIBUTION_A").is_some();
+    // G3a only: distribution remains compile-time HOLD until its own signer path
+    // has been reviewed and paired. No default mode or runtime fallback.
+    assert!(
+        !(local || distribution) || darwin && preview,
+        "preview signing mode requires macOS preview"
+    );
+    assert!(
+        !preview || darwin && local && !distribution,
+        "G3a requires explicit local B; distribution is not wired"
+    );
+    if preview {
         let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
         let arch = std::env::var("CARGO_CFG_TARGET_ARCH").expect("target arch");
         let arch = match arch.as_str() {
@@ -58,6 +70,52 @@ fn main() {
             .status()
             .expect("source pins")
             .success());
+        let verify_source = dir.join("desk-signature.c");
+        println!("cargo:rerun-if-changed={}", verify_source.display());
+        let verify_object = out.join("preview-identity.o");
+        let verify_archive = out.join("libpreview_identity.a");
+        let pin_tool = out.join("preview-pin-tool");
+        let c_flags = [
+            "-mmacosx-version-min=13.3",
+            "-std=c11",
+            "-D_DARWIN_C_SOURCE",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+        ];
+        assert!(std::process::Command::new("/usr/bin/clang")
+            .args(c_flags)
+            .args(["-arch", arch, "-c"])
+            .arg(&verify_source)
+            .arg("-o")
+            .arg(&verify_object)
+            .status()
+            .expect("native verifier")
+            .success());
+        assert!(std::process::Command::new("/usr/bin/ar")
+            .arg("rcs")
+            .arg(&verify_archive)
+            .arg(&verify_object)
+            .status()
+            .expect("native verifier archive")
+            .success());
+        // Run the host-arch pin tool even for cross-architecture local builds.
+        assert!(std::process::Command::new("/usr/bin/clang")
+            .args(c_flags)
+            .arg("-DHARA_PREVIEW_BUILD_PIN_TOOL")
+            .arg(&verify_source)
+            .args([
+                "-framework",
+                "Security",
+                "-framework",
+                "CoreFoundation",
+                "-lbsm",
+                "-o"
+            ])
+            .arg(&pin_tool)
+            .status()
+            .expect("build pin tool")
+            .success());
         let parser = out.join("preview-parser.a");
         let worker = out.join("preview-worker");
         let supervisor = out.join("preview-supervisor");
@@ -102,14 +160,32 @@ fn main() {
             if let Some(lib) = library {
                 cmd.arg(lib);
             }
+            if library.is_none() {
+                cmd.args([
+                    "-DHARA_PREVIEW_LOCAL_B",
+                    "-framework",
+                    "Security",
+                    "-framework",
+                    "CoreFoundation",
+                ]);
+            }
+            if binary.exists() {
+                std::fs::remove_file(binary).expect("replace own prior generated helper");
+            }
             assert!(cmd
                 .arg("-o")
                 .arg(binary)
                 .status()
                 .expect("helper compile")
                 .success());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(binary, std::fs::Permissions::from_mode(0o555))
+                    .expect("signed fixture mode");
+            }
             assert!(std::process::Command::new("/usr/bin/codesign")
-                .args(["--force", "--sign", "-"])
+                .args(["--force", "--sign", "-", "--options", "runtime"])
                 .arg(binary)
                 .status()
                 .expect("local fixture signature")
@@ -120,6 +196,26 @@ fn main() {
                 .status()
                 .expect("helper verify")
                 .success());
+            let hash = std::process::Command::new(&pin_tool)
+                .arg(binary)
+                .output()
+                .expect("native CDHash");
+            assert!(hash.status.success(), "local helper signature check");
+            let cdhash = std::str::from_utf8(&hash.stdout).expect("CDHash").trim();
+            assert!(
+                cdhash.len() == 40
+                    && cdhash
+                        .bytes()
+                        .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+            );
+            println!(
+                "cargo:rustc-env=HARA_PREVIEW_{}_CDHASH={cdhash}",
+                if library.is_some() {
+                    "WORKER"
+                } else {
+                    "SUPERVISOR"
+                }
+            );
             let output = std::process::Command::new("/usr/bin/shasum")
                 .args(["-a", "256"])
                 .arg(binary)
@@ -143,6 +239,10 @@ fn main() {
         }
         println!("cargo:rustc-link-search=native={}", out.display());
         println!("cargo:rustc-link-lib=static=preview_name");
+        println!("cargo:rustc-link-lib=static=preview_identity");
+        println!("cargo:rustc-link-lib=framework=Security");
+        println!("cargo:rustc-link-lib=framework=CoreFoundation");
+        println!("cargo:rustc-link-lib=bsm");
     }
     tauri_build::build()
 }

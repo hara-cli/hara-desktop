@@ -4,9 +4,14 @@ pub(super) mod g2;
 use super::workspace_file_link_fs as fs;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::ffi::CString;
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::{
+    ffi::OsStrExt,
+    net::{UnixListener, UnixStream},
+};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +26,182 @@ const WORKER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/preview-worker")
 const SUPERVISOR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/preview-supervisor"));
 const WORKER_SHA: &str = env!("HARA_PREVIEW_WORKER_SHA");
 const SUPERVISOR_SHA: &str = env!("HARA_PREVIEW_SUPERVISOR_SHA");
+const WORKER_CDHASH: &str = env!("HARA_PREVIEW_WORKER_CDHASH");
+const SUPERVISOR_CDHASH: &str = env!("HARA_PREVIEW_SUPERVISOR_CDHASH");
+extern "C" {
+    fn workspace_preview_local_parent() -> libc::c_int;
+    fn workspace_preview_local_path(
+        path: *const libc::c_char,
+        hash: *const libc::c_char,
+    ) -> libc::c_int;
+    fn workspace_preview_local_peer(
+        fd: libc::c_int,
+        pid: libc::c_int,
+        hash: *const libc::c_char,
+    ) -> libc::c_int;
+}
+fn static_helper(path: &Path, full: &str, cdhash: &str) -> Option<()> {
+    let name = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let hash = CString::new(cdhash).ok()?;
+    let canonical = path.canonicalize().ok()?;
+    let m = std::fs::symlink_metadata(path).ok()?;
+    if canonical != path
+        || !m.is_file()
+        || m.nlink() != 1
+        || m.uid() != unsafe { libc::geteuid() }
+        || m.mode() & 0o7777 != 0o555
+    {
+        return None;
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .ok()?;
+    let stamp = |m: &std::fs::Metadata| {
+        (
+            m.dev(),
+            m.ino(),
+            m.len(),
+            m.mode(),
+            m.uid(),
+            m.nlink(),
+            m.ctime(),
+            m.ctime_nsec(),
+            m.mtime(),
+            m.mtime_nsec(),
+        )
+    };
+    if stamp(&file.metadata().ok()?) != stamp(&m) || m.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(8 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 != m.len()
+        || sha(&bytes) != full
+        || unsafe { workspace_preview_local_path(name.as_ptr(), hash.as_ptr()) } != 1
+        || stamp(&file.metadata().ok()?) != stamp(&m)
+        || stamp(&std::fs::symlink_metadata(path).ok()?) != stamp(&m)
+    {
+        return None;
+    }
+    Some(())
+}
+
+// One private post-exec socket per operation. The listener is short enough
+// for Darwin sun_path even when TEMP or the snapshot directory is very long.
+struct PeerGate {
+    dir: PathBuf,
+    socket: PathBuf,
+    listener: Option<UnixListener>,
+    peer: Option<UnixStream>,
+    ready: bool,
+}
+impl PeerGate {
+    fn bind() -> Option<Self> {
+        let mut template = b"/private/tmp/hp3-desk-XXXXXX\0".to_vec();
+        if unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) }.is_null() {
+            return None;
+        }
+        template.pop();
+        let dir = PathBuf::from(std::ffi::OsStr::from_bytes(&template));
+        let socket = dir.join("r");
+        let mut gate = Self {
+            dir,
+            socket,
+            listener: None,
+            peer: None,
+            ready: false,
+        };
+        let m = std::fs::symlink_metadata(&gate.dir).ok()?;
+        if !m.is_dir()
+            || m.uid() != unsafe { libc::geteuid() }
+            || m.mode() & 0o7777 != 0o700
+            || gate.dir.canonicalize().ok()? != gate.dir
+        {
+            return None;
+        }
+        let listener = UnixListener::bind(&gate.socket).ok()?;
+        std::fs::set_permissions(&gate.socket, std::fs::Permissions::from_mode(0o600)).ok()?;
+        listener.set_nonblocking(true).ok()?;
+        gate.listener = Some(listener);
+        Some(gate)
+    }
+    // False = not yet ready; None = invalid, never retry another peer.
+    fn poll_ready(&mut self) -> Option<bool> {
+        use std::io::ErrorKind;
+        if self.ready {
+            return Some(true);
+        }
+        if self.peer.is_none() {
+            match self.listener.as_ref()?.accept() {
+                Ok((peer, _)) => {
+                    peer.set_nonblocking(true).ok()?;
+                    self.peer = Some(peer);
+                    self.listener = None;
+                }
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
+                    return Some(false)
+                }
+                Err(_) => return None,
+            }
+        }
+        let mut bytes = [0u8; 2];
+        match self.peer.as_mut()?.read(&mut bytes) {
+            Ok(1) if bytes[0] == b'R' => {
+                self.ready = true;
+                Some(true)
+            }
+            Ok(_) => None,
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
+                Some(false)
+            }
+            Err(_) => None,
+        }
+    }
+    fn verified(&self, pid: u32, expected: &str) -> bool {
+        let Some(peer) = self.peer.as_ref() else {
+            return false;
+        };
+        if !self.ready || pid > i32::MAX as u32 {
+            return false;
+        }
+        // The supervisor keeps its socket open until G. EOF or extra framing
+        // before G is a failure. Authority comes from the kernel token, not R.
+        let mut byte = 0u8;
+        let n = unsafe {
+            libc::recv(
+                peer.as_raw_fd(),
+                (&mut byte as *mut u8).cast(),
+                1,
+                libc::MSG_PEEK | libc::MSG_DONTWAIT,
+            )
+        };
+        if n != -1 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::WouldBlock {
+            return false;
+        }
+        let Ok(hash) = CString::new(expected) else {
+            return false;
+        };
+        unsafe {
+            workspace_preview_local_peer(peer.as_raw_fd(), pid as libc::c_int, hash.as_ptr()) == 1
+        }
+    }
+    fn close(&mut self) {
+        self.peer = None;
+        self.listener = None;
+    }
+}
+impl Drop for PeerGate {
+    fn drop(&mut self) {
+        self.close();
+        let _ = std::fs::remove_file(&self.socket);
+        let _ = std::fs::remove_dir(&self.dir);
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Format {
@@ -197,10 +378,12 @@ impl Helpers {
             let mut f = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
-                .mode(0o500)
+                .mode(0o555)
                 .open(path)
                 .ok()?;
             f.write_all(bytes).ok()?;
+            f.set_permissions(std::fs::Permissions::from_mode(0o555))
+                .ok()?;
             f.sync_all().ok()?;
             drop(f);
             if sha(&std::fs::read(path).ok()?) != digest {
@@ -227,6 +410,7 @@ fn parse(
     input: &[u8],
     deadline: Instant,
     cancelled: &AtomicBool,
+    still_current: impl Fn() -> bool,
 ) -> Option<Content> {
     if input.len() as u64 > format.input()
         || !format.enabled()
@@ -235,14 +419,39 @@ fn parse(
     {
         return None;
     }
-    if sha(&std::fs::read(&helpers.worker).ok()?) != WORKER_SHA
-        || sha(&std::fs::read(&helpers.supervisor).ok()?) != SUPERVISOR_SHA
-    {
+    if unsafe { workspace_preview_local_parent() } != 1 {
+        return None;
+    }
+    static_helper(&helpers.worker, WORKER_SHA, WORKER_CDHASH)?;
+    static_helper(&helpers.supervisor, SUPERVISOR_SHA, SUPERVISOR_CDHASH)?;
+    run_supervisor(
+        helpers,
+        format,
+        input,
+        deadline,
+        cancelled,
+        still_current,
+        SUPERVISOR_CDHASH,
+    )
+}
+fn run_supervisor(
+    helpers: &Helpers,
+    format: Format,
+    input: &[u8],
+    deadline: Instant,
+    cancelled: &AtomicBool,
+    still_current: impl Fn() -> bool,
+    supervisor_cdhash: &str,
+) -> Option<Content> {
+    let mut gate = PeerGate::bind()?;
+    if cancelled.load(Ordering::SeqCst) || !still_current() || Instant::now() >= deadline {
         return None;
     }
     let mut child = Command::new(&helpers.supervisor)
         .arg(&helpers.worker)
         .arg(format.label())
+        .arg(&gate.socket)
+        .arg(WORKER_CDHASH)
         .current_dir(&helpers.dir)
         .env_clear()
         .stdin(Stdio::piped())
@@ -254,15 +463,15 @@ fn parse(
     let mut stdout = child.stdout.take();
     let mut out = Vec::new();
     let mut started = false;
+    let mut wrote_go = false;
     let mut exit_seen = false;
     let result = (|| {
         if !nonblocking(stdin.as_ref()?.as_raw_fd()) || !nonblocking(stdout.as_ref()?.as_raw_fd()) {
             return None;
         }
         let mut sent = 0;
-        let mut wrote_go = false;
         let mut buf = [0u8; 8192];
-        while Instant::now() < deadline && !cancelled.load(Ordering::SeqCst) {
+        while Instant::now() < deadline && !cancelled.load(Ordering::SeqCst) && still_current() {
             let mut progressed = false;
             // Drain ready output without sleeping per chunk. Check the absolute
             // deadline and cancellation between every bounded read, including floods.
@@ -300,8 +509,35 @@ fn parse(
             if Instant::now() >= deadline || cancelled.load(Ordering::SeqCst) {
                 return None;
             }
-            if started {
+            if !wrote_go && !gate.poll_ready()? {
+                // stdout R alone is not authority. Wait for actual post-exec UDS.
+            } else if started {
                 if let Some(w) = stdin.as_mut() {
+                    if !wrote_go {
+                        if let Some(_) = child.try_wait().ok()? {
+                            exit_seen = true;
+                            return None;
+                        }
+                        if stdout.is_none() || !gate.verified(child.id(), supervisor_cdhash) {
+                            return None;
+                        }
+                        if let Some(_) = child.try_wait().ok()? {
+                            exit_seen = true;
+                            return None;
+                        }
+                        if cancelled.load(Ordering::SeqCst)
+                            || !still_current()
+                            || Instant::now() >= deadline
+                        {
+                            return None;
+                        }
+                    }
+                    if cancelled.load(Ordering::SeqCst)
+                        || !still_current()
+                        || Instant::now() >= deadline
+                    {
+                        return None;
+                    }
                     let data = if wrote_go { &input[sent..] } else { b"G" };
                     if data.is_empty() {
                         stdin = None;
@@ -314,6 +550,8 @@ fn parse(
                             }
                             Ok(1) if !wrote_go => {
                                 wrote_go = true;
+                                // The authenticated peer is retained up to the exact G write.
+                                gate.close();
                                 progressed = true;
                             }
                             Ok(_) => {}
@@ -335,7 +573,7 @@ fn parse(
             if let Some(status) = child.try_wait().ok()? {
                 exit_seen = true;
                 if !status.success() {
-                    if started && status.code().is_none_or(|c| c == 74) {
+                    if wrote_go && status.code().is_none_or(|c| c == 74) {
                         QUARANTINED.store(true, Ordering::SeqCst);
                     }
                     return None;
@@ -359,12 +597,25 @@ fn parse(
                         revents: 0,
                     },
                     libc::pollfd {
-                        fd: if started {
+                        fd: if wrote_go {
                             stdin.as_ref().map_or(-1, AsRawFd::as_raw_fd)
                         } else {
                             -1
                         },
                         events: libc::POLLOUT,
+                        revents: 0,
+                    },
+                    libc::pollfd {
+                        fd: if wrote_go || gate.ready {
+                            -1
+                        } else {
+                            gate.peer
+                                .as_ref()
+                                .map(AsRawFd::as_raw_fd)
+                                .or_else(|| gate.listener.as_ref().map(AsRawFd::as_raw_fd))
+                                .unwrap_or(-1)
+                        },
+                        events: libc::POLLIN,
                         revents: 0,
                     },
                 ];
@@ -390,11 +641,14 @@ fn parse(
         }
         match child.wait() {
             Ok(status) if status.code().is_some_and(|c| c != 74) => {}
+            Ok(_) if !wrote_go => {}
             _ => QUARANTINED.store(true, Ordering::SeqCst),
         }
     }
     out.fill(0);
-    result.filter(|_| !cancelled.load(Ordering::SeqCst) && Instant::now() < deadline)
+    result.filter(|_| {
+        !cancelled.load(Ordering::SeqCst) && still_current() && Instant::now() < deadline
+    })
 }
 
 /// The native-only scope contains the already registered target and witness, never renderer values.
@@ -592,6 +846,7 @@ fn open_approved(
         helpers,
         cancelled,
         Instant::now() + WORK,
+        || true,
         authorize_open,
         confirm_return,
     )
@@ -602,6 +857,7 @@ fn open_approved_until(
     helpers: &Helpers,
     cancelled: &AtomicBool,
     deadline: Instant,
+    still_current: impl Fn() -> bool,
     mut authorize_open: impl FnMut(&fs::Witness) -> bool,
     mut confirm_return: impl FnMut(&fs::Witness) -> bool,
 ) -> Option<(Content, Lease)> {
@@ -617,7 +873,14 @@ fn open_approved_until(
         target.format.input(),
         deadline,
     )?;
-    let parsed = parse(helpers, target.format, &bytes, deadline, cancelled);
+    let parsed = parse(
+        helpers,
+        target.format,
+        &bytes,
+        deadline,
+        cancelled,
+        &still_current,
+    );
     bytes.fill(0);
     let parsed = parsed?;
     let after = target.observe(deadline)?;
@@ -708,6 +971,134 @@ mod tests {
         assert!(Instant::now() >= cleared + Duration::from_millis(100));
     }
     #[test]
+    fn actual_parent_stdout_and_token_gate_no_go_on_mismatch() {
+        let root = PathBuf::from(
+            std::env::var_os("HARA_PREVIEW_TEST_ROOT").expect("one-use fixture root"),
+        )
+        .canonicalize()
+        .unwrap();
+        assert!(root
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("hara-preview-desk-a-"));
+        let dir = root.join("peer-negative");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let _slot = Slot::take().expect("isolated test slot");
+        let helpers = Helpers::stage(&dir).expect("signed bytes");
+        // The synthetic fixture is deliberately only a readiness protocol
+        // participant, not a parser. It records a byte only if parent sends it.
+        let source = dir.join("fixture.c");
+        std::fs::write(
+            &source,
+            r#"
+#include <unistd.h>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+int main(int argc,char **argv) {
+ if(argc!=5)return 1;
+ int s=-1;
+#ifdef CONNECT
+ struct sockaddr_un a={0};a.sun_family=AF_UNIX;size_t n=strlen(argv[3]);
+ if(n>=sizeof(a.sun_path))return 1;
+ a.sun_len=(unsigned char)(offsetof(struct sockaddr_un,sun_path)+n+1);
+ memcpy(a.sun_path,argv[3],n+1);
+ s=socket(AF_UNIX,SOCK_STREAM,0);
+ if(s<0||connect(s,(struct sockaddr*)&a,a.sun_len)||write(s,"R",1)!=1)return 1;
+#endif
+ int ready=open("fixture-ready",O_WRONLY|O_CREAT|O_EXCL,0600);if(ready<0)return 1;close(ready);
+ if(write(1,"R",1)!=1)return 1;
+ char c;
+ if(read(0,&c,1)==1) {
+   int fd=open("fixture-got-byte",O_WRONLY|O_CREAT|O_EXCL,0600);
+   if(fd>=0){write(fd,&c,1);close(fd);}
+ }
+ if(s>=0)close(s);
+ return 1;
+}
+"#,
+        )
+        .unwrap();
+        let cancel = AtomicBool::new(false);
+        for connect in [false, true] {
+            std::fs::remove_file(&helpers.supervisor).unwrap();
+            let mut clang = Command::new("/usr/bin/clang");
+            if connect {
+                clang.arg("-DCONNECT");
+            }
+            assert!(clang
+                .arg(&source)
+                .arg("-o")
+                .arg(&helpers.supervisor)
+                .status()
+                .unwrap()
+                .success());
+            assert!(Command::new("/usr/bin/codesign")
+                .args(["--force", "--sign", "-", "--options", "runtime"])
+                .arg(&helpers.supervisor)
+                .status()
+                .unwrap()
+                .success());
+            std::fs::set_permissions(&helpers.supervisor, std::fs::Permissions::from_mode(0o555))
+                .unwrap();
+            let pin = Command::new(concat!(env!("OUT_DIR"), "/preview-pin-tool"))
+                .arg(&helpers.supervisor)
+                .output()
+                .unwrap();
+            assert!(pin.status.success());
+            let own = String::from_utf8(pin.stdout).unwrap();
+            let expected = if connect {
+                SUPERVISOR_CDHASH
+            } else {
+                own.trim()
+            };
+            assert!(run_supervisor(
+                &helpers,
+                Format::Md,
+                b"synthetic",
+                Instant::now() + Duration::from_millis(1500),
+                &cancel,
+                || true,
+                expected
+            )
+            .is_none());
+            assert!(
+                helpers.dir.join("fixture-ready").exists(),
+                "fixture reached stdout R"
+            );
+            assert!(
+                !helpers.dir.join("fixture-got-byte").exists(),
+                "zero G/content"
+            );
+            std::fs::remove_file(helpers.dir.join("fixture-ready")).unwrap();
+        }
+        // Genuine signed peer has the correct token/hash, but a read-only
+        // operation fence retracts authority as soon as the C fixture is ready.
+        let pin = Command::new(concat!(env!("OUT_DIR"), "/preview-pin-tool"))
+            .arg(&helpers.supervisor)
+            .output()
+            .unwrap();
+        let own = String::from_utf8(pin.stdout).unwrap();
+        assert!(run_supervisor(
+            &helpers,
+            Format::Md,
+            b"synthetic",
+            Instant::now() + Duration::from_secs(2),
+            &cancel,
+            || !helpers.dir.join("fixture-ready").exists(),
+            own.trim()
+        )
+        .is_none());
+        assert!(helpers.dir.join("fixture-ready").exists());
+        assert!(!helpers.dir.join("fixture-got-byte").exists());
+        std::fs::remove_file(helpers.dir.join("fixture-ready")).unwrap();
+    }
+    #[test]
     fn signed_helper_near_md_limit_drains_escaped_output_within_budget() {
         if !Format::Md.enabled() {
             return;
@@ -736,6 +1127,7 @@ mod tests {
             original.as_bytes(),
             start + WORK,
             &AtomicBool::new(false),
+            || true,
         )
         .expect("near-cap escaped MD");
         let elapsed = start.elapsed();
