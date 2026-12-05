@@ -44,7 +44,11 @@ test("legacy colleague cards retain draft validation and disabled approvals cann
 });
 function modelFixture(card){
  const calls=[];let approvals=[card];
- const snapshot=id=>({workspaceId:id,resourceGeneration:`generation-${id}`,label:id,syntheticOnly:false,executionMode:"workspace",selectedAgentId:"main",agents:[{agentId:"main",agentEpoch:1,state:"active",kind:"main"}],approvals,connections:{revision:0,defaultConnectionId:null,connections:[]},conversation:{history:[],state:"idle"}});
+ const snapshot=id=>({workspaceId:id,resourceGeneration:`generation-${id}`,label:id,syntheticOnly:false,executionMode:"workspace",selectedAgentId:"main",
+  agents:[{agentId:"main",agentEpoch:1,state:"active",kind:"main",identity:{displayName:"Main"},runtime:{id:"pi",label:"Pi",available:true},permissionTier:"controlled"}],
+  approvals,connections:{revision:0,defaultConnectionId:null,connections:[]},
+  conversation:{revision:1,sessionId:"00000000-0000-4000-8000-000000000001",taskId:null,runId:null,taskState:null,objective:"",history:[],state:"idle",pastTaskCount:0,
+   usage:{modelCalls:0,inputTokens:0,outputTokens:0},runUsage:{modelCalls:0,inputTokens:0,outputTokens:0},completion:null,permissionTier:"controlled"}});
  const model=new WorkspaceDevModel({supportsCapability:()=>true,async request(method,params){calls.push({method,params});if(method==="workspace.list")return{revision:1,syntheticOnly:false,executionMode:"workspace",workspaces:[{workspaceId:"A",active:true}]};if(method==="workspace.approval.respond"){approvals=[];return{approved:true};}return snapshot(params.workspaceId);}},()=>"request",false,"workspace");
  return{model,calls};
 }
