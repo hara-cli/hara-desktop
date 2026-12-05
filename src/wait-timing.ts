@@ -241,10 +241,10 @@ export function timingSummary(report: RuntimeStageReport, timing?: MessageTiming
     firstTokenMs: diff("T4", "T5"), generationMs: diff("T5", "T8"),
     toolMs: measuredTools.length ? measuredTools.reduce((n, row) => n + row.durationMs!, 0) : null, toolCalls: tools.length, finalizeMs: diff("T8", "T9") };
 }
-/** The status shortcut is available only for native permission-refusal context, not arbitrary failures. */
+/** Schedule navigation is specific to the two acknowledged reasons, never a generic permission failure. */
 export function scheduleStatusAction(main: boolean, report: RuntimeStageReport | undefined, reason: unknown, failureKind: RuntimeStageFailure | null): TimingAction | null {
   return main && report?.runtime.id === "agy" && failureKind === "runtime_permission_denied"
-    && (isAgyToolRefusal(reason) || reason === undefined && report.events.some(event => event.kind === "spawn" && event.phase === "end" && event.outcome === "completed"))
+    && (reason === "agy_controlled_permission_cancelled" || reason === "agy_native_scheduler_forbidden")
     ? "schedule-status" : null;
 }
 export function failureActions(kind: RuntimeStageFailure | null, options: { unknown?: boolean; canRetry?: boolean; canNewSession?: boolean; contextFull?: boolean } = {}): TimingAction[] {

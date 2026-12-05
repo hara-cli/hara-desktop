@@ -35,7 +35,7 @@ test("rows show who and when; cron, source, anchor and history move under the pa
   assert.doesNotMatch(panels, /<code>\{row\.schedule\.expr \?\? row\.schedule\.display\}<\/code>/, "the raw expression is not on the row");
   const fold = panels.slice(panels.indexOf('<SettingsAdvanced page="schedules"'));
   for (const pattern of [/row\.schedule\.expr \?\? row\.schedule\.display/, /sourceText\(row\.source\)/, /ws\.schedules\.anchor/, /status\.lastRun\.occurredAt/, /ws\.schedules\.colleagueNote/]) assert.match(fold.slice(0, 2000), pattern);
-  assert.match(panels, /<small className=\{status\?\.lastRun\?\.state === "failed" \? "wsd-schedule-failed" : undefined\}>/, "a failed last run is shown in red on the row");
+  assert.match(panels, /<small className=\{status\?\.lastRun\?\.state === "blocked" \? "wsd-schedule-failed" : undefined\}>/, "a failed last run is shown in red on the row");
   assert.match(panels, /<p className="wsd-schedule-hint">\{t\("ws\.schedules\.chatHint"\)\}<\/p>/);
 });
 

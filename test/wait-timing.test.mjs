@@ -556,7 +556,10 @@ test("main agy permission failure offers only a schedule-status navigation short
     events:[event({kind:"spawn",phase:"end",outcome:"completed",call:null})]});
   assert.equal(scheduleStatusAction(true,stage,"agy_controlled_permission_cancelled","runtime_permission_denied"),"schedule-status");
   assert.equal(scheduleStatusAction(true,stage,"agy_native_scheduler_forbidden","runtime_permission_denied"),"schedule-status");
-  assert.equal(scheduleStatusAction(true,stage,undefined,"runtime_permission_denied"),"schedule-status");
+  // No generic or unrelated native permission denial suggests scheduling.
+  for (const reason of [undefined, "agy_resource_out_of_scope", "agy_permission_cancelled", "agy_native_tool_forbidden", "future_reason"]) {
+    assert.equal(scheduleStatusAction(true,stage,reason,"runtime_permission_denied"),null);
+  }
   assert.equal(scheduleStatusAction(false,stage,"agy_controlled_permission_cancelled","runtime_permission_denied"),null);
   assert.equal(scheduleStatusAction(true,stage,"prompt_reference_refused","runtime_permission_denied"),null);
   assert.equal(scheduleStatusAction(true,stage,undefined,"runtime_network"),null);
