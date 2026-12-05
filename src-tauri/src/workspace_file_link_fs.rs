@@ -43,7 +43,7 @@ struct Located {
     witness: Witness,
 }
 
-fn component(value: &str) -> bool {
+pub(super) fn component(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 255
         && !value.starts_with('.')
@@ -157,7 +157,13 @@ fn ordinary_directory(fd: &OwnedFd, path: &str, deadline: Instant) -> Option<lib
     Some(state)
 }
 
-fn locate(root: &str, components: &[String], deadline: Instant) -> Option<Located> {
+fn locate_with_policy(
+    root: &str,
+    components: &[String],
+    deadline: Instant,
+    cap: u64,
+    exact: impl Fn(&OwnedFd, &str) -> bool,
+) -> Option<Located> {
     let (leaf, parents) = components.split_last()?;
     if root.len() > 4096
         || root == "/"
@@ -180,6 +186,9 @@ fn locate(root: &str, components: &[String], deadline: Instant) -> Option<Locate
         path.push('/');
         path.push_str(segment);
         ordinary_directory(&dir, &path, deadline)?;
+        if !exact(&dir, segment) {
+            return None;
+        }
     }
     let root_state = stat(&dir)?;
     let volume_id = volume(&dir)?;
@@ -194,7 +203,7 @@ fn locate(root: &str, components: &[String], deadline: Instant) -> Option<Locate
         path.push('/');
         path.push_str(segment);
         let state = ordinary_directory(&dir, &path, deadline)?;
-        if state.st_dev != root_state.st_dev {
+        if state.st_dev != root_state.st_dev || !exact(&dir, segment) {
             return None;
         }
         chain.update(format!("{}:{}\n", state.st_dev, state.st_ino));
@@ -208,7 +217,7 @@ fn locate(root: &str, components: &[String], deadline: Instant) -> Option<Locate
         || !ordinary(&observed, libc::S_IFREG)
         || observed.st_nlink != 1
         || observed.st_dev != root_state.st_dev
-        || size > MAX_FILE
+        || size > cap
     {
         return None;
     }
@@ -230,6 +239,108 @@ fn locate(root: &str, components: &[String], deadline: Instant) -> Option<Locate
         witness,
     })
 }
+// Old P2 policy remains unchanged; the preview path below independently adds exact fd names.
+fn locate(root: &str, components: &[String], deadline: Instant) -> Option<Located> {
+    locate_with_policy(root, components, deadline, MAX_FILE, |_, _| true)
+}
+
+#[cfg(any(feature = "workspace-preview-md", feature = "workspace-preview-csv"))]
+fn exact_preview_name(fd: &OwnedFd, name: &str) -> bool {
+    unsafe extern "C" {
+        fn workspace_preview_exact_fd_name(
+            fd: libc::c_int,
+            expected: *const libc::c_char,
+            size: usize,
+        ) -> libc::c_int;
+    }
+    // The approved spelling is UTF-8 bytes; no case folding or normalization.
+    unsafe {
+        workspace_preview_exact_fd_name(fd.as_raw_fd(), name.as_ptr().cast(), name.len()) == 1
+    }
+}
+#[cfg(all(
+    test,
+    any(feature = "workspace-preview-md", feature = "workspace-preview-csv")
+))]
+mod preview_name_tests {
+    use super::*;
+
+    #[test]
+    fn exact_name_mismatch_on_same_open_fd_is_rejected() {
+        // No alternate-path lookup, F_GETPATH, or witness comparison participates in this test.
+        // Use a fresh synthetic fd and change only the expected name bytes.
+        let root = std::path::PathBuf::from(
+            std::env::var_os("HARA_PREVIEW_TEST_ROOT").expect("one-use fixture root"),
+        );
+        assert!(root
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("hara-preview-desk-a-"));
+        let directory = root.join("ExactDirectory");
+        std::fs::create_dir(&directory).unwrap();
+        let file = directory.join("ExactName.md");
+        std::fs::write(&file, b"synthetic name-only fixture").unwrap();
+        let directory_fd = OwnedFd::from(File::open(&directory).unwrap());
+        let file_fd = OwnedFd::from(File::open(&file).unwrap());
+        assert!(exact_preview_name(&directory_fd, "ExactDirectory"));
+        assert!(exact_preview_name(&file_fd, "ExactName.md"));
+        assert!(!exact_preview_name(&file_fd, "exactname.md"));
+        assert!(!exact_preview_name(&file_fd, "OtherName.md"));
+        assert!(!exact_preview_name(&directory_fd, "exactdirectory"));
+    }
+}
+
+#[cfg(any(feature = "workspace-preview-md", feature = "workspace-preview-csv"))]
+pub(super) fn preview_inspect(
+    root: &str,
+    components: &[String],
+    cap: u64,
+    deadline: Instant,
+) -> Option<Witness> {
+    let found = locate_with_policy(root, components, deadline, cap, exact_preview_name)?;
+    let fd = leaf_fd(&found, libc::O_EVTONLY)?;
+    (exact_preview_name(&fd, components.last()?) && Instant::now() < deadline)
+        .then_some(found.witness)
+}
+#[cfg(any(feature = "workspace-preview-md", feature = "workspace-preview-csv"))]
+pub(super) fn preview_read(
+    root: &str,
+    components: &[String],
+    expected: &Witness,
+    cap: u64,
+    deadline: Instant,
+) -> Option<Vec<u8>> {
+    let found = locate_with_policy(root, components, deadline, cap, exact_preview_name)?;
+    if found.witness != *expected || Instant::now() >= deadline {
+        return None;
+    }
+    let fd = leaf_fd(&found, libc::O_RDONLY)?;
+    if !exact_preview_name(&fd, components.last()?) {
+        return None;
+    }
+    let mut file = File::from(fd);
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(cap.checked_add(1)?)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let fd = OwnedFd::from(file);
+    if Instant::now() >= deadline
+        || bytes.len() as u64 != expected.size
+        || bytes.len() as u64 > cap
+        || !matches_file(&stat(&fd)?, expected)
+        || !matches_file(&stat_at(&found.parent, &found.leaf)?, expected)
+        || path_at(&fd)? != expected.actual_path
+        || volume(&fd)? != expected.volume_id
+        || !exact_preview_name(&fd, components.last()?)
+        || preview_inspect(root, components, cap, deadline)? != *expected
+    {
+        return None;
+    }
+    Some(bytes)
+}
+
 fn nanos(seconds: i64, fraction: i64) -> Option<String> {
     if seconds < 0 || !(0..1_000_000_000).contains(&fraction) {
         return None;
@@ -262,6 +373,10 @@ fn leaf_fd(location: &Located, flags: libc::c_int) -> Option<OwnedFd> {
 }
 
 impl Witness {
+    #[cfg(any(feature = "workspace-preview-md", feature = "workspace-preview-csv"))]
+    pub(super) fn size(&self) -> u64 {
+        self.size
+    }
     pub(super) fn matches_root(&self, volume: &str, device: &str, inode: &str) -> bool {
         self.volume_id == volume && self.root_device == device && self.root_inode == inode
     }

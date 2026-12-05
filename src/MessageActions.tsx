@@ -3,12 +3,13 @@ import { ArrowUturnLeftIcon, EllipsisHorizontalIcon } from "@heroicons/react/24/
 import { MessageCopyButton } from "./MessageCopyButton";
 import { redesignText } from "./desktop-redesign-copy";
 import "./MessageActions.css";
+import { messageRangeAllowed } from "./workspace-file-preview";
 
 /** Copy content rather than renderer controls such as the code-copy button. */
 function plainMessageText(node: HTMLElement | null, fallback: string): string {
   if (!node) return fallback;
   const clone = node.cloneNode(true) as HTMLElement;
-  clone.querySelectorAll("button, summary, details:not([open]), .md-rich-code-header, .md-rich-code-note").forEach(element => element.remove());
+  clone.querySelectorAll("button, summary, details:not([open]), .md-rich-code-header, .md-rich-code-note, [data-hara-file-preview]").forEach(element => element.remove());
   return clone.textContent?.trim() || fallback;
 }
 
@@ -30,6 +31,7 @@ export function MessageActions({ text, body, locale, copyLabel, copiedLabel, fai
     if (!body.current) return;
     details.current?.querySelector("summary")?.focus({ preventScroll: true });
     const range = document.createRange(); range.selectNodeContents(body.current);
+    if (!messageRangeAllowed(body.current, range)) return;
     const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range);
     if (details.current) details.current.open = false;
   };

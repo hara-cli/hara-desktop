@@ -20,6 +20,8 @@ CODESIGN_KEYCHAIN_UNLOCKED=0
 CODESIGN_PROBE_DIR=""
 SIGNED_BUILD_COMPLETED=0
 TAURI_BUILD_LOG=""
+PREVIEW_BUILD_DIR=""
+PREVIEW_CONTEXT_SHA=""
 clear_signing_environment() {
   unset APPLE_SIGNING_IDENTITY APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH
   unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
@@ -255,9 +257,33 @@ clean_tauri_bundle_attempt() {
   rm -rf "$RELEASE_BASE/bundle"
 }
 
+# Closed, explicitly selected G3 candidate only. Normal release remains byte-for-byte
+# on its existing path. The build-id and unsigned digests are frozen before Tauri.
+case "${HARA_PREVIEW_DISTRIBUTION_BUILD:-0}" in
+  0) ;;
+  1)
+    mkdir -p "$PROVENANCE_DIR"
+    PREVIEW_BUILD_DIR="$(mktemp -d "$PROVENANCE_DIR/preview-g3-$TARGET.XXXXXX")"
+    chmod 700 "$PREVIEW_BUILD_DIR"
+    PREVIEW_CONTEXT_SHA="$(node scripts/preview-distribution-build.mjs prepare "$PREVIEW_BUILD_DIR" "$TARGET" "$DESKTOP_COMMIT" "$CLI_COMMIT" "$RELEASE_BASE")"
+    ;;
+  *) echo "error: invalid preview distribution selection" >&2; exit 1 ;;
+esac
 export APPLE_SIGNING_IDENTITY="$IDENTITY"
 export APPLE_API_KEY="$KEY_ID" APPLE_API_ISSUER="$ISSUER" APPLE_API_KEY_PATH="$P8"
 run_tauri_bundle_attempt() {
+  if [ -n "$PREVIEW_BUILD_DIR" ]; then
+    if [ "$TARGET" = "x86_64-apple-darwin" ]; then
+      PATH="$PWD/scripts/codesign-bin:$PATH" HARA_CODESIGN_KEYCHAIN="$CODESIGN_KEYCHAIN" \
+        node scripts/preview-distribution-build.mjs run "$PREVIEW_BUILD_DIR" "$PREVIEW_CONTEXT_SHA" -- \
+        node scripts/with-updater-file.mjs node scripts/macos-dmg-detach.mjs run npm run tauri build -- --target "$TARGET"
+    else
+      PATH="$PWD/scripts/codesign-bin:$PATH" HARA_CODESIGN_KEYCHAIN="$CODESIGN_KEYCHAIN" \
+        node scripts/preview-distribution-build.mjs run "$PREVIEW_BUILD_DIR" "$PREVIEW_CONTEXT_SHA" -- \
+        node scripts/with-updater-file.mjs node scripts/macos-dmg-detach.mjs run npm run tauri build --
+    fi
+    return
+  fi
   if [ "$TARGET" = "x86_64-apple-darwin" ]; then
     PATH="$PWD/scripts/codesign-bin:$PATH" HARA_CODESIGN_KEYCHAIN="$CODESIGN_KEYCHAIN" \
       node scripts/with-updater-file.mjs node scripts/macos-dmg-detach.mjs run npm run tauri build -- --target "$TARGET"
@@ -268,6 +294,7 @@ run_tauri_bundle_attempt() {
 }
 
 TAURI_BUILD_ATTEMPTS=3
+if [ -n "$PREVIEW_BUILD_DIR" ]; then TAURI_BUILD_ATTEMPTS=1; fi
 attempt=1
 while [ "$attempt" -le "$TAURI_BUILD_ATTEMPTS" ]; do
   clean_tauri_bundle_attempt
@@ -282,6 +309,10 @@ while [ "$attempt" -le "$TAURI_BUILD_ATTEMPTS" ]; do
     build_status=$?
   fi
   cat "$TAURI_BUILD_LOG" >&2
+  if [ -n "$PREVIEW_BUILD_DIR" ]; then
+    echo "error: closed preview signing attempt HOLD; no retry" >&2
+    exit "$build_status"
+  fi
   if ! node scripts/codesign-timestamp-retry.mjs "$TAURI_BUILD_LOG"; then
     rm -f "$TAURI_BUILD_LOG"
     TAURI_BUILD_LOG=""
@@ -332,6 +363,9 @@ grep -Eq '^Timestamp=' <<<"$PACKAGED_HERDR_SIGNATURE" || {
   exit 1
 }
 node scripts/check-runtime-distribution.mjs "$APP"
+if [ -n "$PREVIEW_BUILD_DIR" ]; then
+  node scripts/preview-distribution-build.mjs verify-app "$PREVIEW_BUILD_DIR" "$PREVIEW_CONTEXT_SHA"
+fi
 
 DMG="$RELEASE_BASE/bundle/dmg/Hara_${DESKTOP_VERSION}_${DMG_ARCH}.dmg"
 [ -f "$DMG" ] || { echo "expected $DMG_ARCH dmg missing: $DMG" >&2; exit 1; }
@@ -341,7 +375,14 @@ node scripts/notarize-artifact.mjs \
 /usr/bin/xcrun stapler staple "$DMG"
 /usr/sbin/spctl -a -t open --context context:primary-signature -v "$DMG"
 /usr/sbin/spctl -a -vv "$APP"
-node scripts/mac-dmg-smoke.mjs "$DMG" "$TARGET" --require-signatures
+if [ -n "$PREVIEW_BUILD_DIR" ]; then
+  node scripts/preview-distribution-build.mjs exec "$PREVIEW_BUILD_DIR" "$PREVIEW_CONTEXT_SHA" -- \
+    node scripts/mac-dmg-smoke.mjs "$DMG" "$TARGET" --require-signatures
+  node scripts/preview-distribution-build.mjs exec "$PREVIEW_BUILD_DIR" "$PREVIEW_CONTEXT_SHA" -- \
+    node scripts/mac-updater-smoke.mjs "$RELEASE_BASE/bundle/macos/Hara.app.tar.gz" "$TARGET" --require-signatures
+else
+  node scripts/mac-dmg-smoke.mjs "$DMG" "$TARGET" --require-signatures
+fi
 [ -z "$(git status --porcelain)" ] && [ "$(git rev-parse HEAD)" = "$DESKTOP_COMMIT" ] || {
   echo "error: hara-desktop source changed during the signed release build" >&2
   # Name the evidence before the run-scoped checkout is removed (v1.2.0 failed here silently).

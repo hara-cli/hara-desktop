@@ -29,7 +29,7 @@ import type { ContextCompactionView } from "./context-compaction";
 import { WorkspaceOptimisticMessage, WorkspaceWaiting, compactFailureHandled } from "./WorkspaceWaitTiming";
 import { currentClaudeOutcome } from "./claude-outcome";
 import { currentProviderFailure, currentRuntimeAdmission, currentWaitReport, timingForRun, waitFailureKind, waitSnapshotPending, type WaitConversation } from "./wait-timing";
-import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { GlobeAltIcon,
   ViewColumnsIcon, MagnifyingGlassIcon, UserPlusIcon, UsersIcon, XMarkIcon, EllipsisHorizontalIcon, PencilSquareIcon, CalendarDaysIcon, ShieldCheckIcon, ChevronUpIcon, ChevronDownIcon } from "@heroicons/react/24/outline";
@@ -46,10 +46,12 @@ import { WorkspacePausedCloseout } from "./WorkspacePausedCloseout";
 import { pausedActionAvailable, readPausedCloseout, type PausedAction } from "./workspace-paused-closeout";
 import { WorkspaceTaskRecovery } from "./WorkspaceTaskRecovery";
 import { WorkspaceCurrentPlan, WorkspaceReasoningSummary, WorkspaceTraceResult } from "./WorkspaceLiveTrace";
+import { WorkspacePreviewModalContext } from "./WorkspaceFilePreview";
 import { WorkspaceSavedFileLinks } from "./WorkspaceSavedFileLinks";
 import { WorkspaceDiagramPending, useDrawWorkspaceDiagrams } from "./WorkspaceDiagram";
 import { workspacePendingDiagram } from "./workspace-diagram-markdown";
 import { PI_REPLY_PREVIEW_ITEM } from "./assistant-preview";
+import { previewFormats } from "./workspace-file-preview";
 import { fileLinkSource, opaqueFileLinkId } from "./workspace-file-links";
 import { WorkspaceConversationLog } from "./WorkspaceConversationLog";
 import { runtimeStageIdentity, runtimeStagesBefore, type RuntimeStageReport } from "./runtime-stage-events";
@@ -304,18 +306,21 @@ export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en
       }
     }
 
-    return <Fragment key={`${message.role}-${index}`}>
-      {separator ? <div className="hd-time-separator"><time dateTime={message.createdAt}>{messageTimeLabel(message.createdAt!, locale)}</time></div> : null}
+    const renderMessage = (body: ReactNode, documentCards?: ReactNode) =>
       <WorkspaceMessage text={text} user={message.role === "user"} continuation={continuation} showAuthor={showAuthor} agent={agent} locale={locale} t={t} collapseLong={!preserveLatestReply || index !== latestReply} onViewLog={report && onViewLog ? () => onViewLog(report) : undefined}
-        work={report && !showAuthor ? { report, historyIndex: index + historyOffset, model: chatWorkModel } : undefined}
+        work={report && !showAuthor ? { report, historyIndex: index + historyOffset, model: chatWorkModel } : undefined} documentCards={documentCards}
         replyReference={quote} replyEarlier={earlier} replyNotLoaded={notLoaded} replyMessageId={durableId} replyHighlight={!!durableId && highlightedReplyId===durableId}
         quoteAction={quoteAction} onReply={quoteAction==="ready" && durableId && replyModel?()=>{
           if(replyModel.replyViewKey()===replyKey) void replyModel.chooseReply(durableId).then(ok=>{if(ok && replyModel.replyViewKey()===replyKey) onReplyFocus?.();});
         }:undefined} onReplyJump={jumpId?()=>{if(replyModel?.replyViewKey()===replyKey)onReplyJump?.(jumpId!);}:undefined}>
-        {message.role === "user" ? text : fileLinksModel && linkSource ? <WorkspaceSavedFileLinks model={fileLinksModel} source={linkSource} text={text} media={media} locale={locale} t={t} />
-          : <Md rich text={text} media={media} locale={locale} mediaUnavailableLabel={t("ws.media.unavailable")} revealMediaLabel={t("ws.media.reveal")}
-          copyCodeLabel={t("copyCode")} copiedLabel={t("taskCopied")} copyFailedLabel={t("copyFailed")} />}
-      </WorkspaceMessage>
+        {body}
+      </WorkspaceMessage>;
+    return <Fragment key={`${message.role}-${index}`}>
+      {separator ? <div className="hd-time-separator"><time dateTime={message.createdAt}>{messageTimeLabel(message.createdAt!, locale)}</time></div> : null}
+      {message.role === "user" ? renderMessage(text) : fileLinksModel && linkSource
+        ? <WorkspaceSavedFileLinks model={fileLinksModel} source={linkSource} text={text} media={media} locale={locale} t={t} allowDocumentPreview={!showAuthor} render={renderMessage} />
+        : renderMessage(<Md rich text={text} media={media} locale={locale} mediaUnavailableLabel={t("ws.media.unavailable")} revealMediaLabel={t("ws.media.reveal")}
+          copyCodeLabel={t("copyCode")} copiedLabel={t("taskCopied")} copyFailedLabel={t("copyFailed")} />)}
     </Fragment>;
   };
   return <>{transcript.map(item => <Fragment key={`${item.kind}-${item.index}`}>
@@ -776,7 +781,13 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   };
   const closeSettings = () => { setSettings(false); };
   const openSettingsPage = (page: SettingsPage) => { setSettingsPage(page); setSettings(true); };
-  const modalOpen = Boolean(logReport) || Boolean(recoveryTarget) || settings || onboarding.surface === "sheet" || creating || !!workspaceRename || !!channelDialog || !!rosterMove || approvalDialog?.scope === scope || archiveConfirm?.scope === scope;
+  const [documentPreviewOwner,setDocumentPreviewOwner]=useState<string|null>(null);
+  const ordinaryModalOpen = Boolean(logReport) || Boolean(recoveryTarget) || settings || onboarding.surface === "sheet" || creating || !!workspaceRename || !!channelDialog || !!rosterMove || approvalDialog?.scope === scope || archiveConfirm?.scope === scope;
+  const setDocumentPreviewVisible=useCallback((owner:string,visible:boolean)=>{
+    setDocumentPreviewOwner(current=>visible?owner:current===owner?null:current);
+  },[]);
+  const documentPreviewModal=useMemo(()=>({blocked:ordinaryModalOpen,owner:documentPreviewOwner,setVisible:setDocumentPreviewVisible}),[ordinaryModalOpen,documentPreviewOwner,setDocumentPreviewVisible]);
+  const modalOpen=ordinaryModalOpen||documentPreviewOwner!==null;
   useEffect(() => { if (mentionOpen) mentionMenu.current?.querySelector<HTMLButtonElement>("button")?.focus(); }, [mentionOpen]);
   const attachReference = async () => {
     if (attaching || disconnected) return; setAttaching(true); const selectedScope = model.mediaScope;
@@ -966,7 +977,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
     label: r("manage"), expanded: inspector && !browser, disabled: !workspace,
     onOpen: () => { setBrowser(false); setInspector(true); },
   };
-  return <WorkspaceAgentAppearance.Provider value={appearanceSupported}><div className="hs wsd-app vg-app hd-redesign" lang={locale} data-platform={workspacePlatform()} data-workspace-mode={mode}><div className="hs-frame"><div style={conversationStyle} className={`hs-win${browser ? " has-browser" : showColleagueInspector || showGroupInspector || showContextInspector ? " has-inspector" : ""}`}>
+  return <WorkspacePreviewModalContext.Provider value={documentPreviewModal}><WorkspaceAgentAppearance.Provider value={appearanceSupported}><div className="hs wsd-app vg-app hd-redesign" lang={locale} data-platform={workspacePlatform()} data-workspace-mode={mode}><div className="hs-frame"><div style={conversationStyle} className={`hs-win${browser ? " has-browser" : showColleagueInspector || showGroupInspector || showContextInspector ? " has-inspector" : ""}`}>
     <WorkspaceSidebarC locale={locale} workspaceId={view.workspaceId} workspaceName={workspace?.label ?? t("vg.workspace")} directory={view.directory} main={mainAgent} mainPreview={mainActivity.preview} mainEntry={mainEntry}
       mainActive={route.section === "chat" && view.agentId === mainAgent?.agentId} selectedId={inChannel ? `channel:${channelView.channelId}` : route.section === "chat" ? view.agentId : null}
       rename={inlineRename ? { ...inlineRename, duplicate: agents.some(row => row.state === "active" && row.agentId !== inlineRename.id && row.identity.displayName.trim().toLocaleLowerCase() === inlineRename.name.trim().toLocaleLowerCase()) } : null}
@@ -1185,15 +1196,15 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
         reports: stageReports.filter(report => report.state !== "running").reverse(),
         open: report => { closeSettings(); openLog(report); },
       } : undefined} onClose={closeSettings} onCreateSkill={id => void draftSkill(id)} /> : null}
-  </div></div></div></WorkspaceAgentAppearance.Provider>;
+  </div></div></div></WorkspaceAgentAppearance.Provider></WorkspacePreviewModalContext.Provider>;
 }
 export default function WorkspaceLocalDev({ mode = "workspace" }: { mode?: "workspace" | "lab" }) {
   const { locale, t } = useWorkspaceLocale();
   const startup = useMemo(() => new WorkspaceStartupModel(
     () => invoke<WorkspaceDevConnection>(mode === "lab" ? "workspace_dev_connection" : "workspace_connection", mode === "lab" ? {} : { clientLocale: currentClientLocale().tag }),
     mode === "workspace" ? { fileLinkBinding: async () => {
-      const binding = await invoke<{ bindingId?: unknown } | null>("workspace_file_link", { request: { action: "bind" } });
-      return opaqueFileLinkId(binding?.bindingId) ? binding.bindingId : undefined;
+      const binding = await invoke<{ bindingId?: unknown; previewFormats?:unknown } | null>("workspace_file_link", { request: { action: "bind" } });
+      return opaqueFileLinkId(binding?.bindingId) ? {bindingId:binding.bindingId,previewFormats:previewFormats(binding.previewFormats)} : undefined;
     } } : {},
   ), [mode]);
   const view = useSyncExternalStore(startup.subscribe, startup.getSnapshot, startup.getSnapshot);

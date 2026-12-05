@@ -1,5 +1,6 @@
 import { REPLY_TO_CAPABILITY, isReplyBody, readReplyIndex, readReplyReference, replyHistoryBoundary, withoutReplyProjection, replyId,
   replyRowAction, replyRuntimeAllowed, replyScope, visibleReplyRow, type ReplySelection, type ReplyScope } from "./workspace-reply-to.ts";
+import { FILE_PREVIEW_CAPABILITY, previewFormats, splitPreviewWork, type PreviewAuthority, type PreviewCandidate, type PreviewFormat } from "./workspace-file-preview.ts";
 import { PAUSED_CLOSEOUT_CAPABILITY } from "./workspace-paused-closeout.ts";
 import { RATE_LIMIT_WAIT_CAPABILITY, readRateLimit } from "./workspace-rate-limit.ts";
 import { approvalExpired, closedInteractions, INTERACTION_LIFECYCLE, QUESTION_WITHDRAWAL_CAPABILITY } from "./workspace-interaction-lifecycle.ts";
@@ -24,7 +25,7 @@ import { loadAppearance } from "./violet-appearance.ts";
 import type { MessageTimingInput } from "./message-timing.ts";
 import { CHAT_WORK_CAPABILITY, CHAT_WORK_COMMANDS_CAPABILITY, chatWorkReferenceId, parseConversationWork, type ConversationWork } from "./workspace-chat-work.ts";
 import { CHAT_WORK_WEB_SEARCH_CAPABILITY, LIVE_WEB_SEARCH_CAPABILITY } from "./workspace-web-search.ts";
-import { FILE_LINKS_CAPABILITY, fileLinkSource, type SavedFileLinkSource } from "./workspace-file-links.ts";
+import { FILE_LINKS_CAPABILITY, fileLinkSource, opaqueFileLinkId, type SavedFileLinkSource } from "./workspace-file-links.ts";
 import { parseMessageTimingReport, type MessageTimingReport } from "./message-timing.ts";
 import { mcpReviewList, mcpReviewDetail, type McpReviewList, type McpReviewDetail } from "./workspace-mcp-review.ts";
 import { extensionView, type ExtensionChange, type ExtensionProposal, type WorkspaceExtensionsView } from "./workspace-extensions.ts";
@@ -40,7 +41,7 @@ import { connectionRecoveryRun, connectionRecoveryReason, nativeSessionOriginAtt
 import type { UpdatePreferences } from "./workspace-updater-state";
 import type { AgentRuntimeId, AgentRuntimeOption } from "./client";
 import { agentAccent, agentAvatarStyle, type AgentAccent, type AgentAvatarStyle } from "./agent-visual.ts";
-export interface WorkspaceDevRpc { request<T>(method: string, params: Record<string, unknown>): Promise<T>; supportsCapability?(capability: string): boolean; setAssistantPreviewListener?(listener: (value: WorkspaceAssistantPreview | null) => void): void; setLiveTraceListener?(listener: (value: unknown) => void): void; timingNow?(): MessageTimingInput | null; runtimePlatform?(): WorkspaceRuntimePlatform }
+export interface WorkspaceDevRpc { request<T>(method: string, params: Record<string, unknown>): Promise<T>; supportsCapability?(capability: string): boolean; filePreviewBinding?(): {bindingId:string;formats:PreviewFormat[]}|null; setAssistantPreviewListener?(listener: (value: WorkspaceAssistantPreview | null) => void): void; setLiveTraceListener?(listener: (value: unknown) => void): void; timingNow?(): MessageTimingInput | null; runtimePlatform?(): WorkspaceRuntimePlatform }
 export interface WorkspaceTaskRecord { taskId: string; objective: string; status: string; colleague: string }
 export interface WorkspaceInheritanceView { state: "not_needed" | "pending" | "verified" | "rolled_back"; handoff: boolean }
 export interface WorkspaceDevDirectory { revision: number; activeWorkspaceId: string | null;
@@ -210,6 +211,20 @@ export class WorkspaceDevModel {
   private summaryPreferenceEpoch = 0;
   private summarySuppressedRun: string | null = null;
 
+  filePreviewAuthority(): PreviewAuthority | null {
+    const scope=this.fileLinkScope();
+    const binding=this.rpc.filePreviewBinding?.();
+    const formats=previewFormats(binding?.formats);
+    if(!scope || this.syntheticOnly || this.executionMode!=="workspace" || this.settingsOnly
+      || !this.rpc.supportsCapability?.(FILE_PREVIEW_CAPABILITY) || !opaqueFileLinkId(binding?.bindingId) || !formats.length) return null;
+    return {scope:JSON.stringify([scope,binding.bindingId,formats]),bindingId:binding.bindingId,formats};
+  }
+  filePreviewNegotiated(): boolean { return this.filePreviewAuthority()!==null; }
+  savedFilePreviewCurrent(scope:string,source:SavedFileLinkSource,text:string):boolean {
+    const row=this.view.workspace?.conversation.history[source.historyIndex];
+    return this.filePreviewAuthority()?.scope===scope && row?.role==="assistant" && !row.tools.length
+      && row.text===text && fileLinkSource(row.fileLinkSource,source.historyIndex)?.digest===source.digest;
+  }
   fileLinkScope(): string {
     const workspace = this.view.workspace;
     return workspace && !this.view.loading && !this.settingsOnly && this.rpc.supportsCapability?.(FILE_LINKS_CAPABILITY)
@@ -248,17 +263,29 @@ export class WorkspaceDevModel {
     return this.runtimeStageReports().find(row => row.state === "completed" && sameRuntimeStageIdentity(row, report));
   }
   async readChatWork(scope: string, report: RuntimeStageReport, historyIndex: number, text: string): Promise<ConversationWork | null> {
+    return (await this.readChatWorkProjection(scope,report,historyIndex,text))?.work??null;
+  }
+  chatWorkPreviewCurrent(previewScope:string,scope:string,report:RuntimeStageReport,historyIndex:number,text:string):boolean {
+    return this.filePreviewAuthority()?.scope===previewScope && !!this.chatWorkReply(scope,report,historyIndex,text);
+  }
+  async readChatWorkProjection(scope: string, report: RuntimeStageReport, historyIndex: number, text: string): Promise<{work:ConversationWork;candidates:{endSeq:number;candidate:PreviewCandidate}[]}|null> {
     if (!this.chatWorkReply(scope, report, historyIndex, text)) return null;
     const linkScope = this.fileLinkScope();
+    const preview=this.filePreviewAuthority();
     const commands = this.rpc.supportsCapability?.(CHAT_WORK_COMMANDS_CAPABILITY) === true;
     const webSearch = this.rpc.supportsCapability?.(CHAT_WORK_WEB_SEARCH_CAPABILITY) === true;
     const value = await this.rpc.request("workspace.chat-work.read", { workspaceId: report.workspaceId,
       expectedGeneration: report.resourceGeneration, agentId: report.agentId, sessionId: report.sessionId,
       runId: report.runId, attemptId: report.attemptId, historyIndex }).catch(() => null);
     const current = this.chatWorkReply(scope, report, historyIndex, text);
-    return current && linkScope === this.fileLinkScope() && commands === (this.rpc.supportsCapability?.(CHAT_WORK_COMMANDS_CAPABILITY) === true)
-      && webSearch === (this.rpc.supportsCapability?.(CHAT_WORK_WEB_SEARCH_CAPABILITY) === true)
-      ? parseConversationWork(value, current, Boolean(linkScope), commands, webSearch, text) : null;
+    if(!current || linkScope !== this.fileLinkScope() || preview?.scope!==this.filePreviewAuthority()?.scope
+      || commands !== (this.rpc.supportsCapability?.(CHAT_WORK_COMMANDS_CAPABILITY) === true)
+      || webSearch !== (this.rpc.supportsCapability?.(CHAT_WORK_WEB_SEARCH_CAPABILITY) === true)) return null;
+    const separated=splitPreviewWork(value,!!preview);
+    const work=parseConversationWork(separated.work,current,Boolean(linkScope),commands,webSearch,text);
+    if(!work)return null;
+    return {work,candidates:separated.candidates.filter(row=>preview?.formats.includes(row.candidate.format)
+      && work.tools.some(tool=>tool.endSeq===row.endSeq&&tool.ref))};
   }
   async chatWorkFileReference(scope: string, report: RuntimeStageReport, historyIndex: number, text: string,
     work: ConversationWork, endSeq: number): Promise<string | null> {

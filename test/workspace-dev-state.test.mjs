@@ -24,8 +24,38 @@ function fixture(production = false, capabilities = []) {
     }
     return {}; } };
   const model = new WorkspaceDevModel(rpc, () => `nonce-${++serial}`, !production, production ? "workspace" : "synthetic");
-  return { model, calls, handlers, ready: () => model.selectWorkspace("A") };
+  return { model, rpc, calls, handlers, ready: () => model.selectWorkspace("A") };
 }
+
+test("document authority is exact current local connection and saved assistant source, not capability alone", async () => {
+  const capabilities=["workspace.file-links.v1","workspace.file-preview.v1"];
+  const f=fixture(true,capabilities);
+  const bindingId="a86409c3-bb67-4a54-bd6d-f6c3480bb7c4";
+  let binding={bindingId,formats:["md","csv"]};
+  f.rpc.filePreviewBinding=()=>binding;
+  const source={historyIndex:0,digest:"a".repeat(64)},text="/fixture/readme.md:1";
+  let row={role:"assistant",text,tools:[],fileLinkSource:source};
+  f.handlers["workspace.snapshot"]=()=>{
+    const value=snapshot();
+    return {...value,syntheticOnly:false,executionMode:"workspace",conversation:{...value.conversation,history:[row]}};
+  };
+  await f.ready(); await f.model.refresh();
+  const authority=f.model.filePreviewAuthority();
+  assert.ok(authority);
+  assert.deepEqual(authority.formats,["md","csv"]);
+  assert.equal(f.model.savedFilePreviewCurrent(authority.scope,source,text),true);
+  assert.equal(f.model.savedFilePreviewCurrent(authority.scope,source,text+"x"),false);
+  row={...row,fileLinkSource:{...source,digest:"b".repeat(64)}};
+  await f.model.refresh();
+  assert.equal(f.model.savedFilePreviewCurrent(authority.scope,source,text),false);
+  binding={...binding,bindingId:"b86409c3-bb67-4a54-bd6d-f6c3480bb7c4"};
+  assert.notEqual(f.model.filePreviewAuthority()?.scope,authority.scope);
+  binding={...binding,formats:[]}; assert.equal(f.model.filePreviewAuthority(),null);
+  binding=null; assert.equal(f.model.filePreviewAuthority(),null);
+  const synthetic=fixture(false,capabilities);
+  synthetic.rpc.filePreviewBinding=()=>({bindingId,formats:["md"]});
+  await synthetic.ready(); assert.equal(synthetic.model.filePreviewAuthority(),null);
+});
 
 for (const agentId of ["main", "coder"]) test(agentId + " inventory failure softly blocks start/resume, preserves drafts and recovers after a successful retry", async () => {
   const f = fixture(); await f.ready();

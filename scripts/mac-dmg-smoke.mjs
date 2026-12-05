@@ -3,7 +3,7 @@
 // container. Protected foreign-architecture signing statically inspects bytes already executed by the
 // native Intel runner. Checking only bundle/macos/Hara.app can miss a stale or malformed DMG beside it.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -11,6 +11,7 @@ import { smokeSidecar } from "./sidecar-smoke.mjs";
 import { validateStapledArtifact } from "./stapler-validate.mjs";
 import { smokeUpdaterEndpoints } from "./updater-endpoint-smoke.mjs";
 import { inspectForeignMacExecutable, useForeignMacStaticValidation } from "./foreign-mac-validation.mjs";
+import { previewContext, verifyPackagedHelpers } from "./preview-signing-state.mjs";
 import { assertNoOptionalRuntimeFiles } from "./check-runtime-distribution.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -71,6 +72,11 @@ export function smokeMacDmg({ dmg, expectedTarget, requireSignatures = false }) 
     requireExecutable(shell, "DMG desktop shell");
     requireExecutable(sidecar, "DMG sidecar");
     assertNoOptionalRuntimeFiles(app);
+    const preview = previewContext(process.env);
+    if (preview) {
+      if (!requireSignatures) throw new Error("preview artifact verification requires signatures");
+      verifyPackagedHelpers(preview,realpathSync(app));
+    }
 
     const shellArchs = run("/usr/bin/lipo", ["-archs", shell], "DMG shell architecture").trim().split(/\s+/);
     if (!shellArchs.includes(expectedArch)) {

@@ -343,7 +343,14 @@ pub(crate) fn forget(identity: &Identity) {
             .as_ref()
             .is_some_and(|binding| Arc::ptr_eq(&binding.native, &retired))
         {
-            *view = None;
+            let retired_view = view.take();
+            drop(view);
+            #[cfg(any(feature = "workspace-preview-md", feature = "workspace-preview-csv"))]
+            if let Some(retired_view) = retired_view {
+                retired_view.preview.retire();
+            }
+            #[cfg(not(any(feature = "workspace-preview-md", feature = "workspace-preview-csv")))]
+            drop(retired_view);
         }
     }
 }
@@ -639,6 +646,67 @@ impl Binding {
     }
 }
 
+#[cfg(any(feature = "workspace-preview-md", feature = "workspace-preview-csv"))]
+impl Binding {
+    pub(super) async fn preview_post<T: serde::de::DeserializeOwned>(
+        &self,
+        action: &'static str,
+        body: serde_json::Value,
+        deadline: Instant,
+    ) -> Option<T> {
+        use reqwest::header::{HeaderValue, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
+        let remaining = deadline.checked_duration_since(Instant::now())?;
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .http1_only()
+            .timeout(remaining)
+            .build()
+            .ok()?;
+        let payload = serde_json::to_vec(&body).ok()?;
+        if payload.len() > MAX_NATIVE_BODY {
+            return None;
+        }
+        let mut credential =
+            HeaderValue::from_str(&format!("HaraFileLink {}", self.credential)).ok()?;
+        credential.set_sensitive(true);
+        let mut response = client
+            .post(format!(
+                "http://127.0.0.1:{}/workspace-file-preview/native-v1/{action}",
+                self.identity.port
+            ))
+            .header(AUTHORIZATION, credential)
+            .header("X-Hara-File-Link-Instance", &self.identity.instance_id)
+            .header(CONTENT_TYPE, "application/json")
+            .body(payload)
+            .send()
+            .await
+            .ok()?;
+        let mut cache = response.headers().get_all(CACHE_CONTROL).iter();
+        if response.status() != reqwest::StatusCode::OK
+            || cache.next().and_then(|v| v.to_str().ok()) != Some("no-store")
+            || cache.next().is_some()
+            || response
+                .content_length()
+                .is_some_and(|n| n > MAX_NATIVE_BODY as u64)
+        {
+            return None;
+        }
+        let mut data = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if data.len() + chunk.len() > MAX_NATIVE_BODY || Instant::now() >= deadline {
+                return None;
+            }
+            data.extend_from_slice(&chunk);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        // Typed structs reject duplicate and unknown fields, including nested plans.
+        serde_json::from_slice(&data).ok()
+    }
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct BindReply {
@@ -690,12 +758,14 @@ struct Link {
     observed: file::Witness,
     expires: Instant,
 }
-struct ViewBinding {
-    native: Arc<Binding>,
-    id: String,
+pub(super) struct ViewBinding {
+    pub(super) native: Arc<Binding>,
+    pub(super) id: String,
     links: Mutex<Vec<Link>>,
+    #[cfg(any(feature = "workspace-preview-md", feature = "workspace-preview-csv"))]
+    pub(super) preview: super::workspace_file_preview::g2::State,
 }
-static MAIN_VIEW: Mutex<Option<Arc<ViewBinding>>> = Mutex::new(None);
+pub(super) static MAIN_VIEW: Mutex<Option<Arc<ViewBinding>>> = Mutex::new(None);
 static BINDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static BLOCKING_FILE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static DIALOG: Mutex<(bool, Option<Instant>)> = Mutex::new((false, None));
@@ -715,9 +785,9 @@ impl Drop for Flag {
     }
 }
 
-struct ConfirmationSlot;
+pub(super) struct ConfirmationSlot;
 impl ConfirmationSlot {
-    fn enter() -> Option<Self> {
+    pub(super) fn enter() -> Option<Self> {
         let mut state = DIALOG.lock().ok()?;
         let now = Instant::now();
         if state.0
@@ -746,18 +816,24 @@ fn current_native(native: &Arc<Binding>) -> bool {
                 .is_some_and(|active| Arc::ptr_eq(active, native))
         })
 }
-fn current_view(view: &Arc<ViewBinding>) -> bool {
+pub(super) fn current_view(view: &Arc<ViewBinding>) -> bool {
     current_native(&view.native)
         && MAIN_VIEW.lock().is_ok_and(|slot| {
             slot.as_ref()
                 .is_some_and(|active| Arc::ptr_eq(active, view))
         })
 }
-async fn activate_view() -> Option<String> {
+pub(super) async fn activate_view() -> Option<String> {
     let _gate = Flag::take(&BINDING)?;
     let native = ACTIVE.lock().ok()?.as_ref()?.clone();
     // During a reconnect the old view must immediately stop being eligible for any new operation.
-    *MAIN_VIEW.lock().ok()? = None;
+    let retired_view = MAIN_VIEW.lock().ok()?.take();
+    #[cfg(any(feature = "workspace-preview-md", feature = "workspace-preview-csv"))]
+    if let Some(retired_view) = retired_view {
+        retired_view.preview.retire();
+    }
+    #[cfg(not(any(feature = "workspace-preview-md", feature = "workspace-preview-csv")))]
+    drop(retired_view);
     if !current_native(&native) || !native.confirms_status().await {
         return None;
     }
@@ -766,15 +842,22 @@ async fn activate_view() -> Option<String> {
         return None;
     }
     let id = reply.binding_id;
+    #[cfg(any(feature = "workspace-preview-md", feature = "workspace-preview-csv"))]
+    let preview = super::workspace_file_preview::g2::State::hello(&native, &id).await;
+    if !current_native(&native) {
+        return None;
+    }
     *MAIN_VIEW.lock().ok()? = Some(Arc::new(ViewBinding {
         native,
         id: id.clone(),
         links: Mutex::new(Vec::new()),
+        #[cfg(any(feature = "workspace-preview-md", feature = "workspace-preview-csv"))]
+        preview,
     }));
     Some(id)
 }
 
-async fn disk<T: Send + 'static>(
+pub(super) async fn disk<T: Send + 'static>(
     op: impl FnOnce(Instant) -> Option<T> + Send + 'static,
 ) -> Option<T> {
     let guard = Flag::take(&BLOCKING_FILE)?;
@@ -1004,6 +1087,9 @@ pub(crate) enum Reply {
     Binding {
         #[serde(rename = "bindingId")]
         binding_id: String,
+        #[cfg(any(feature = "workspace-preview-md", feature = "workspace-preview-csv"))]
+        #[serde(rename = "previewFormats", skip_serializing_if = "Vec::is_empty")]
+        preview_formats: Vec<String>,
     },
     Link {
         #[serde(rename = "linkId")]
@@ -1021,9 +1107,19 @@ pub(crate) async fn workspace_file_link(
         return Ok(None);
     }
     if let Request::Bind = request {
-        return Ok(activate_view()
-            .await
-            .map(|binding_id| Reply::Binding { binding_id }));
+        return Ok(activate_view().await.map(|binding_id| Reply::Binding {
+            #[cfg(any(feature = "workspace-preview-md", feature = "workspace-preview-csv"))]
+            preview_formats: MAIN_VIEW
+                .lock()
+                .ok()
+                .and_then(|slot| {
+                    slot.as_ref()
+                        .filter(|v| v.id == binding_id)
+                        .map(|v| v.preview.formats())
+                })
+                .unwrap_or_default(),
+            binding_id,
+        }));
     }
     let view = MAIN_VIEW
         .lock()

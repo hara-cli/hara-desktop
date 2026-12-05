@@ -5,6 +5,7 @@ import { WorkspaceReplyBar } from "./WorkspaceReplyBar";
 import type { ReplyReference } from "./workspace-reply-to";
 import { MessageActions } from "./MessageActions";
 import { WebCitationContext, WorkspaceWebSources, type SourceFocus } from "./WorkspaceWebSources";
+import { WorkspaceFilePreview } from "./WorkspaceFilePreview";
 import { WorkspaceCheckedWork } from "./WorkspaceCheckedWork";
 import { WorkspaceCommandCard } from "./WorkspaceCommandCard";
 import { WorkspaceChangeCard } from "./WorkspaceChangeCard";
@@ -15,8 +16,8 @@ import type { WorkspaceDevAgent } from "./workspace-dev-state";
 import type { makeT } from "./i18n";
 import "./workspace-rich-markdown.css";
 
-export function WorkspaceMessage({ text, user = false, continuation = false, showAuthor = false, agent, locale, children, work, t, onReply, onViewLog, collapseLong = false, replyReference, replyEarlier, replyNotLoaded, onReplyJump, replyMessageId, replyHighlight, quoteAction }: {
-  text: string; user?: boolean; continuation?: boolean; showAuthor?: boolean; agent?: WorkspaceDevAgent; locale: string; children: ReactNode; work?: WorkspaceWorkReply;
+export function WorkspaceMessage({ text, user = false, continuation = false, showAuthor = false, agent, locale, children, documentCards, work, t, onReply, onViewLog, collapseLong = false, replyReference, replyEarlier, replyNotLoaded, onReplyJump, replyMessageId, replyHighlight, quoteAction }: {
+  text: string; user?: boolean; continuation?: boolean; showAuthor?: boolean; agent?: WorkspaceDevAgent; locale: string; children: ReactNode; documentCards?: ReactNode; work?: WorkspaceWorkReply;
   t: ReturnType<typeof makeT>; onReply?: () => void; onViewLog?: () => void; collapseLong?: boolean;
   replyReference?: ReplyReference; replyEarlier?:boolean; replyNotLoaded?:boolean; onReplyJump?:()=>void; replyMessageId?:string; replyHighlight?:boolean; quoteAction?:"ready"|"too_long";
 }) {
@@ -49,7 +50,8 @@ export function WorkspaceMessage({ text, user = false, continuation = false, sho
       <div className="hd-message-body">
         {replyReference?<WorkspaceReplyBar reference={replyReference} colleague={agent?.identity.displayName??"Hara"} locale={locale} earlier={replyEarlier} notLoaded={replyNotLoaded} onJump={onReplyJump}/>:null}
         {work ? <WorkspaceCheckedWork key={work.report.attemptId} report={work.report} t={t} details={workView.value?.tools} commands={workView.value?.commands} webSearches={workView.value?.webSearches} currentWeb={currentSources}
-          openFile={workView.open} opening={workView.opening} /> : null}
+          openFile={workView.open} opening={workView.opening} documentPreviews={workView.documents}
+          renderDocument={source=><WorkspaceFilePreview key={JSON.stringify([source.authority.scope,source.candidate.referenceId])} source={source} locale={locale}/>} /> : null}
         {workView.failed ? <p role="status">{t("ws.media.unavailable")}</p> : null}
         {workView.preview ? <WorkspaceFileLinkPreview label={workView.preview.label} value={workView.preview.value} t={t} onClose={workView.close} /> : null}
         <div ref={viewport} id={id} className={"md-message-viewport" + (folded ? " md-message-folded" : "")} onFocusCapture={event => {
@@ -58,6 +60,7 @@ export function WorkspaceMessage({ text, user = false, continuation = false, sho
         }}><div ref={body} className="hs-bub wsd-bubble"><WebCitationContext.Provider value={citations?.length && currentSources() ? {text,markers:citations,focus:focusSource} : null}>{children}</WebCitationContext.Provider></div></div>
         {foldable ? <button type="button" className="md-rich-toggle md-message-toggle" aria-controls={id} aria-expanded={expanded}
           onClick={() => setExpanded(value => !value)}>{t(expanded ? "ws.rich.collapse" : "ws.rich.expandMessage")}</button> : null}
+        {documentCards}
         {workView.value?.webSearches && currentSources() ? <WorkspaceWebSources key={scope+workView.value.attemptId}
           searches={workView.value.webSearches} t={t} current={currentSources} numbered={Boolean(citations?.length)}
           request={sourceFocus?.scope===scope && sourceFocus.attempt===workView.value.attemptId ? sourceFocus.request : null} /> : null}
