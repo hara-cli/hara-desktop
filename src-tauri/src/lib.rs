@@ -17,6 +17,8 @@ mod workspace_media;
 mod workspace_file_link_fs;
 #[cfg(target_os = "macos")]
 mod workspace_file_links;
+#[cfg(all(target_os = "macos", any(feature = "workspace-preview-md", feature = "workspace-preview-csv")))]
+mod workspace_file_preview;
 mod update_channel;
 mod dev_updater;
 // Tauri's mock app links Windows Common Controls v6 imports, but the

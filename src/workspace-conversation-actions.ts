@@ -21,7 +21,7 @@ export function findTranscriptMatch(root: HTMLElement, query: string, index: num
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), parts: Array<{ node: Text; start: number; end: number }> = [];
   let text = "", node: Node | null, previousBubble: Element | null = null;
   while ((node = walker.nextNode())) {
-    const parent = node.parentElement; if (!parent?.closest(".hs-bub") || parent.closest("button, .hd-media-card, [aria-hidden='true'], [hidden]")) continue;
+    const parent = node.parentElement; if (!parent?.closest(".hs-bub") || parent.closest("button, .hd-media-card, [data-hara-file-preview], [aria-hidden='true'], [hidden]")) continue;
     const bubble = parent.closest(".hs-bub"); if (previousBubble && previousBubble !== bubble) text += "\0"; previousBubble = bubble;
     const content = node.textContent ?? ""; parts.push({ node: node as Text, start: text.length, end: text.length + content.length }); text += content;
   }

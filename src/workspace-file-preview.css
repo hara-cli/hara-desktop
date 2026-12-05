@@ -1,0 +1,8 @@
+.wsd-document-preview-modal { max-width: 820px; max-height: 600px; overflow: auto; }
+.wsd-document-preview-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto; }
+.wsd-document-preview-grid { max-height: 420px; overflow: auto; }
+.wsd-document-preview-grid table { border-collapse: collapse; }
+.wsd-document-preview-grid td { padding: 6px 8px; border: 1px solid var(--hara-border-subtle); white-space: pre-wrap; overflow-wrap: anywhere; min-width: 40px; max-width: 280px; }
+.wsd-document-preview-card button { margin-inline-start: 8px; }
+
+.wsd-document-preview-grid { user-select: none; }

@@ -16,6 +16,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
 workspace-file-links-p2 = []
+# Closed A-slice native fixtures; no capability/command is registered.
+workspace-preview-md = []
+workspace-preview-csv = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

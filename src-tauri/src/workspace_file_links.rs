@@ -715,9 +715,9 @@ impl Drop for Flag {
     }
 }
 
-struct ConfirmationSlot;
+pub(super) struct ConfirmationSlot;
 impl ConfirmationSlot {
-    fn enter() -> Option<Self> {
+    pub(super) fn enter() -> Option<Self> {
         let mut state = DIALOG.lock().ok()?;
         let now = Instant::now();
         if state.0
