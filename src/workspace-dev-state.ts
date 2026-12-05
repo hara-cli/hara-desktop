@@ -162,7 +162,7 @@ export interface WorkspaceRuntimeFormInput { runtimeId: AgentRuntimeId; confirm?
 export interface WorkspaceRuntimeFormResult { applied: ("confirm" | "runtime" | "model")[]; failed?: { step: string; message: string; data?: { code: string; params: Record<string, string | number>; technicalDetail: string } } }
 const RUNTIME_USES = ["ready", "confirm_first_use", "confirm_update", "unavailable", "detecting"];
 export interface WorkspaceDevView { directory: WorkspaceDevDirectory | null; workspaceId: string | null; agentId: string | null;
-  localHistoryStart: number; replyProjectionReady?: boolean; replySelection?: ReplySelection | null; replyChoosing?: boolean; replyNotice?: "stale" | "changed" | "unavailable" | null; freshTask: boolean; runtimeChanging: boolean; runtimeBlocked: boolean;
+  localHistoryStart: number; replyProjectionReady?: boolean; replySelection?: ReplySelection | null; replyChoosing?: boolean; replyNotice?: "stale" | "changed" | "unavailable" | null; replyFocusSerial?: number; freshTask: boolean; runtimeChanging: boolean; runtimeBlocked: boolean;
   roster: WorkspaceDevAgent[];
   workspace: WorkspaceDevSnapshot | null; draft: string; loading: boolean; sending: boolean; pendingUnknown: boolean; error: string; errorTechnicalDetail?: string; syncNotice: string; dismissedRecoveryIdentity: string | null }
 export interface RuntimeApprovalCard { id: string; runtimeId: string; label: string; version: string; origin: string; sha256: string;
@@ -436,6 +436,7 @@ export class WorkspaceDevModel {
   private replyStamp = 0;
   private replyChooseSerial = 0;
   private replyJumpSerial = 0;
+  private replyFocusSerial = 0;
   private replyPrepareKey = "";
   // A background refresh retains intent, not the old excerpt. It may only be restored
   // after the exact scope/epoch and a fresh authoritative preview are confirmed.
@@ -508,7 +509,7 @@ export class WorkspaceDevModel {
         && visibleReplyRow(current.conversation.history,this.view.localHistoryStart,intent.messageId)?.role===intent.sourceRole
         && this.replyAction(intent.messageId)==="ready") {
         this.replyRefreshIntent=undefined;
-        this.update({replySelection:{scope:context.key,epoch:intent.epoch,reference:result},replyChoosing:false,replyNotice:null});return;
+        this.update({replySelection:{scope:context.key,epoch:intent.epoch,reference:result},replyChoosing:false,replyNotice:null,replyFocusSerial:++this.replyFocusSerial});return;
       }
     } catch { /* An unconfirmed preview never restores old text. */ }
     if (this.replyRefreshIntent===intent && serial===this.replyChooseSerial) this.failReplyRefresh(stamp);
@@ -549,7 +550,7 @@ export class WorkspaceDevModel {
       const w=this.view.workspace!, row=visibleReplyRow(w.conversation.history,this.view.localHistoryStart,id);
       if (result?.state==="available" && result.messageId===id && row?.role===result.sourceRole && this.replyAction(id)==="ready") {
         this.replyRefreshIntent=undefined;
-        this.update({replySelection:{scope:context.key,epoch:context.epoch,reference:result},replyChoosing:false,replyNotice:null});
+        this.update({replySelection:{scope:context.key,epoch:context.epoch,reference:result},replyChoosing:false,replyNotice:null,replyFocusSerial:++this.replyFocusSerial});
         return true;
       }
     } catch { /* never project a raw error or unconfirmed preview */ }

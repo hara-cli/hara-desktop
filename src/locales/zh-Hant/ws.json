@@ -2266,7 +2266,7 @@
   "ws.web.less": "收起",
   "ws.web.hiddenOne": "1 個來源的連結不安全，沒有列出。",
   "ws.web.hidden": "{n} 個來源的連結不安全，沒有列出。",
-  "ws.web.truncated": "還有更多結果沒有列出",
+  "ws.web.truncated": "還有更多結果沒有列出。",
   "ws.web.searchOne": "上網搜尋 1 次",
   "ws.web.searchMany": "上網搜尋 {n} 次",
   "ws.web.searching": "正在上網搜尋",

@@ -116,6 +116,54 @@ test("an invalid source drops only the unverified web extension and retains othe
  assert.equal(parseConversationWork(malformedBase,done,false,false,true,"[1]"),null);
 });
 
-test("r2 simplified Chinese truncation sentence is punctuated",()=>{
+test("r2 simplified and traditional Chinese truncation sentences are punctuated",()=>{
   assert.equal(makeT("zh-Hans")("ws.web.truncated"),"还有更多结果没有列出。");
+  assert.equal(makeT("zh-Hant")("ws.web.truncated"),"還有更多結果沒有列出。");
+});
+
+test("512 KiB whole-card limit drops web fields first instead of losing the entire work card",()=>{
+  const attemptId="10000000-0000-4000-8000-000000000002";
+  const rootId="10000000-0000-4000-8000-000000000099";
+  const longRel=`${"a".repeat(253)}/${"b".repeat(253)}.txt`;
+  const longQuery="😀".repeat(80);
+  const events=[];
+  const tools=[];
+  for(let i=1;i<=256;i++){
+    events.push({seq:i,kind:"tool_call",phase:"end",source:"host",toolName:"workspace_read",outcome:"completed"});
+    tools.push({endSeq:i,ref:{root:rootId,rel:longRel},query:longQuery});
+  }
+  const webSearches=[];
+  let n=0;
+  for(let s=0;s<16;s++){
+    const seq=300+s*2;
+    events.push({seq,kind:"tool_call",phase:"start",source:"host",toolName:"web_search",outcome:null});
+    events.push({seq:seq+1,kind:"tool_call",phase:"end",source:"host",toolName:"web_search",outcome:"completed"});
+    const sources=[];
+    if(s<4){
+      for(let k=0;k<8;k++){
+        n++;
+        const url=`https://example.com/${"p".repeat(480)}-${String(n).padStart(2,"0")}`;
+        sources.push({n,url,domain:"example.com",title:"😀".repeat(120)});
+      }
+    }
+    webSearches.push({seq,query:"😀".repeat(80),sources});
+  }
+  // Build a valid changeSet right under MAX_CHANGE_BYTES (256 KiB)
+  const hunkLines=Array.from({length:256},()=>["+","x".repeat(1000)]);
+  const changeSet={
+    files:[{root:"b".repeat(64),rel:"big.txt",kind:"add",adds:256,dels:0,hunks:[{oldStart:0,newStart:1,lines:hunkLines}]}],
+    moreFiles:0,copyable:true,
+  };
+  const done={state:"completed",attemptId,events};
+  const base={version:1,attemptId,tools,changeSet};
+  const full={...base,webSearches};
+  const utf8=new TextEncoder();
+  assert.ok(utf8.encode(JSON.stringify(base)).length<=512*1024,"base card fits within 512 KiB");
+  assert.ok(utf8.encode(JSON.stringify(full)).length>512*1024,"full card with web fields exceeds 512 KiB");
+  const parsed=parseConversationWork(full,done,true,false,true,"[1]");
+  assert.ok(parsed,"card survives by dropping web fields first");
+  assert.equal(parsed.webSearches,undefined);
+  assert.equal(parsed.webCitationMarkers,undefined);
+  assert.equal(parsed.tools.length,256);
+  assert.deepEqual(parsed.changeSet,changeSet);
 });

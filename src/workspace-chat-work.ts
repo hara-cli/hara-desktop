@@ -174,7 +174,14 @@ export function parseConversationWork(value: unknown, report: RuntimeStageReport
     ...(searches ? { webSearches: searches } : {}), ...(markers ? { webCitationMarkers: markers } : {}),
     ...(changeSet ? { changeSet } : {}), ...(commands ? { commands } : {}),
     ...(subtaskProjection ? { subtasks: subtaskProjection.subtasks, ...(subtaskProjection.moreSubtasks !== undefined ? { moreSubtasks: subtaskProjection.moreSubtasks } : {}) } : {}) };
-  return utf8.encode(JSON.stringify(result)).length <= MAX_CARD_BYTES ? result : null;
+  if (utf8.encode(JSON.stringify(result)).length <= MAX_CARD_BYTES) return result;
+  if (searches || markers) {
+    const withoutWeb: ConversationWork = { version: 1, attemptId: value.attemptId, tools,
+      ...(changeSet ? { changeSet } : {}), ...(commands ? { commands } : {}),
+      ...(subtaskProjection ? { subtasks: subtaskProjection.subtasks, ...(subtaskProjection.moreSubtasks !== undefined ? { moreSubtasks: subtaskProjection.moreSubtasks } : {}) } : {}) };
+    if (utf8.encode(JSON.stringify(withoutWeb)).length <= MAX_CARD_BYTES) return withoutWeb;
+  }
+  return null;
 }
 
 export function chatWorkReferenceId(value: unknown): string | null {

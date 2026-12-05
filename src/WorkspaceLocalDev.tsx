@@ -804,6 +804,15 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   },[]);
   const documentPreviewModal=useMemo(()=>({blocked:ordinaryModalOpen,owner:documentPreviewOwner,setVisible:setDocumentPreviewVisible}),[ordinaryModalOpen,documentPreviewOwner,setDocumentPreviewVisible]);
   const modalOpen=ordinaryModalOpen||documentPreviewOwner!==null;
+  const lastReplyFocusSerial = useRef(0);
+  useEffect(() => {
+    const serial = view.replyFocusSerial ?? 0;
+    if (!serial || serial === lastReplyFocusSerial.current) return;
+    lastReplyFocusSerial.current = serial;
+    if (replyPrivate && view.replySelection?.scope === replyViewKey && currentReplyView.current === replyViewKey && !modalOpen && !inspector && !browser) {
+      input.current?.focus();
+    }
+  }, [view.replyFocusSerial, view.replySelection, replyPrivate, replyViewKey, modalOpen, inspector, browser]);
   useEffect(() => { if (mentionOpen) mentionMenu.current?.querySelector<HTMLButtonElement>("button")?.focus(); }, [mentionOpen]);
   const attachReference = async () => {
     if (attaching || disconnected) return; setAttaching(true); const selectedScope = model.mediaScope;

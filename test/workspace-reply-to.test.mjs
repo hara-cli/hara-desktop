@@ -306,3 +306,31 @@ test("a refresh read failure does not claim a rejected send or silently downgrad
   delete f.handlers["workspace.snapshot"];await f.model.refresh();
   assert.equal(await f.model.chooseReply(messageId),true);assert.equal(f.model.getSnapshot().replyNotice,null);
 });
+
+test("reply restored via refresh path bumps replyFocusSerial so composer regains focus; failed refresh does not",async()=>{
+  // 1) Initial preview interrupted by background refresh: chooseReply returns false, restoreReplyAfterRefresh restores & bumps focus serial
+  const f=fixture();await f.ready();
+  const old=deferred(), fresh=deferred(), snap=deferred();
+  let count=0;
+  f.handlers["workspace.session.replyPreview"]=()=>++count===1?old.promise:fresh.promise;
+  f.handlers["workspace.snapshot"]=()=>snap.promise;
+  const beforeSerial=f.model.getSnapshot().replyFocusSerial??0;
+  const choosing=f.model.chooseReply(messageId);
+  f.model.workspaceChanged("ws","other");
+  snap.resolve(f.snapshot());await new Promise(r=>setImmediate(r));
+  old.resolve(ref);assert.equal(await choosing,false);
+  assert.equal(f.model.getSnapshot().replyFocusSerial??0,beforeSerial);
+  fresh.resolve({...ref,preview:"restored preview"});await settleChecking(f.model);
+  const afterRestore=f.model.getSnapshot();
+  assert.equal(afterRestore.replySelection?.reference.preview,"restored preview");
+  assert.ok((afterRestore.replyFocusSerial??0)>beforeSerial,"refresh restore increments replyFocusSerial");
+
+  // 2) Failed refresh (revision drift) must NOT increment replyFocusSerial
+  const serialBeforeDrift=afterRestore.replyFocusSerial;
+  delete f.handlers["workspace.snapshot"];
+  f.bump();
+  await f.model.refresh();
+  assert.equal(f.model.getSnapshot().replySelection,null);
+  assert.equal(f.model.getSnapshot().replyNotice,"changed");
+  assert.equal(f.model.getSnapshot().replyFocusSerial,serialBeforeDrift,"failed refresh does not bump focus serial");
+});
