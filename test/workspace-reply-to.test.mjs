@@ -40,7 +40,7 @@ test("8 KiB UTF-8 source bound, ID uniqueness and visible range; canReply only a
   assert.equal(replyRowAction([row],0,messageId),"ready");
   assert.equal(replyRowAction([{...row,text:"界".repeat(2731)}],0,messageId),"too_long");
   assert.equal(replyRowAction([{...row,text:"x".repeat(8192)}],0,messageId),"ready");
-  assert.equal(replyRowAction([{...row,text:"界".repeat(2731),canReply:false}],0,messageId),null);
+  assert.equal(replyRowAction([{...row,text:"界".repeat(2731),canReply:false}],0,messageId),"too_long");
   assert.equal(replyRowAction([{...row,canReply:false}],0,messageId),null);
   assert.equal(visibleReplyRow([row,row],0,messageId),undefined);
   assert.equal(visibleReplyRow([row],1,messageId),undefined);
@@ -183,6 +183,66 @@ test("other colleague notification retains the same selected reply, verifies fre
   assert.equal(selected.draft,"typing");assert.equal(selected.workspace.conversation.revision,4);
   await f.model.send();assert.equal(f.sends().length,1);assert.deepEqual(f.sends()[0].params.replyTo,{sessionId,epoch,messageId});
   assert.equal(f.sends()[0].params.message,"typing");
+});
+
+test("other colleague notification during initial preview keeps checking without flashing an error",async()=>{
+  const f=fixture();await f.ready();f.model.setDraft("typing");
+  const old=deferred(), fresh=deferred(), snap=deferred();
+  let count=0;const notices=[];
+  f.model.subscribe(()=>notices.push(f.model.getSnapshot().replyNotice));
+  f.handlers["workspace.session.replyPreview"]=()=>++count===1?old.promise:fresh.promise;
+  f.handlers["workspace.snapshot"]=()=>snap.promise;
+  const choosing=f.model.chooseReply(messageId);
+  assert.equal(f.model.getSnapshot().replyChoosing,true);
+  f.model.workspaceChanged("ws","other");
+  assert.equal(f.model.getSnapshot().replyChoosing,true);
+  assert.equal(f.model.getSnapshot().replyNotice,null);
+  assert.equal(f.model.getSnapshot().replySelection,null);
+  await f.model.send();assert.equal(f.sends().length,0);
+  snap.resolve(f.snapshot());await new Promise(r=>setImmediate(r));
+  assert.equal(count,2);
+  old.resolve({...ref,preview:"late initial projection"});assert.equal(await choosing,false);
+  assert.equal(f.model.getSnapshot().replySelection,null);
+  assert.equal(f.model.getSnapshot().replyChoosing,true);
+  fresh.resolve({...ref,preview:"fresh after notification"});await settleChecking(f.model);
+  const selected=f.model.getSnapshot();
+  assert.equal(selected.replySelection.reference.preview,"fresh after notification");
+  assert.equal(selected.replySelection.scope,f.model.replyViewKey());
+  assert.equal(selected.replyNotice,null);assert.equal(selected.draft,"typing");
+  assert.ok(notices.every(notice=>notice===null),"no transient error before verified selection");
+  await f.model.send();assert.equal(f.sends().length,1);
+  assert.deepEqual(f.sends()[0].params.replyTo,{sessionId,epoch,messageId});
+});
+
+test("cancel or refusal of the first preview leaves no intent for a later refresh",async()=>{
+  for(const action of ["cancel","refuse"]){
+    const f=fixture();await f.ready();f.model.setDraft("keep");
+    const old=deferred();
+    f.handlers["workspace.session.replyPreview"]=()=>old.promise;
+    const choosing=f.model.chooseReply(messageId);
+    if(action==="cancel")f.model.cancelReply();
+    old.resolve(action==="cancel"?ref:{state:"unavailable",reason:"unavailable"});
+    assert.equal(await choosing,false);
+    let reads=0;f.handlers["workspace.session.replyPreview"]=()=>{reads++;return ref;};
+    await f.model.refresh();
+    assert.equal(reads,0);assert.equal(f.model.getSnapshot().replySelection,null);
+    assert.equal(f.model.getSnapshot().replyChoosing,false);
+    assert.equal(f.model.getSnapshot().replyNotice,action==="cancel"?null:"unavailable");
+    assert.equal(f.model.getSnapshot().draft,"keep");
+  }
+});
+
+test("initial pending preview with actual scope drift cannot restore or silently send",async()=>{
+  const f=fixture();await f.ready();f.model.setDraft("keep");
+  const old=deferred();let count=0;
+  f.handlers["workspace.session.replyPreview"]=()=>{count++;return old.promise;};
+  const choosing=f.model.chooseReply(messageId);
+  f.bump();await f.model.refresh();
+  old.resolve(ref);assert.equal(await choosing,false);
+  assert.equal(count,1);assert.equal(f.model.getSnapshot().replySelection,null);
+  assert.equal(f.model.getSnapshot().replyChoosing,false);
+  assert.equal(f.model.getSnapshot().replyNotice,"changed");
+  await f.model.send();assert.equal(f.sends().length,0);assert.equal(f.model.getSnapshot().draft,"keep");
 });
 
 test("same revision does not retain a quote if epoch, eligibility, or authoritative preview changed",async()=>{

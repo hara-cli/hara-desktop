@@ -501,7 +501,12 @@ export class WorkspaceDevModel {
   async chooseReply(id:string): Promise<boolean> {
     const context=this.replyContext();
     if (!context?.epoch || this.replyAction(id)!=="ready") return false;
-    this.replyRefreshIntent=undefined;
+    const source=visibleReplyRow(this.view.workspace!.conversation.history,this.view.localHistoryStart,id);
+    if (!source || (source.role!=="user" && source.role!=="assistant")) return false;
+    // Also retain the identity while the first preview is pending. A background
+    // refresh can then revalidate it without mistaking the unfinished choice for a failure.
+    this.replyRefreshIntent={viewEpoch:this.epoch,scope:context.scope,epoch:context.epoch,
+      messageId:id,sourceRole:source.role};
     const serial=++this.replyChooseSerial;
     this.update({replySelection:null,replyChoosing:true,replyNotice:null});
     try {
@@ -509,11 +514,15 @@ export class WorkspaceDevModel {
       if (serial!==this.replyChooseSerial || this.replyContext()?.key!==context.key) return false;
       const w=this.view.workspace!, row=visibleReplyRow(w.conversation.history,this.view.localHistoryStart,id);
       if (result?.state==="available" && result.messageId===id && row?.role===result.sourceRole && this.replyAction(id)==="ready") {
+        this.replyRefreshIntent=undefined;
         this.update({replySelection:{scope:context.key,epoch:context.epoch,reference:result},replyChoosing:false,replyNotice:null});
         return true;
       }
     } catch { /* never project a raw error or unconfirmed preview */ }
-    if (serial===this.replyChooseSerial && this.replyContext()?.key===context.key) this.update({replySelection:null,replyChoosing:false,replyNotice:"unavailable"});
+    if (serial===this.replyChooseSerial && this.replyContext()?.key===context.key) {
+      this.replyRefreshIntent=undefined;
+      this.update({replySelection:null,replyChoosing:false,replyNotice:"unavailable"});
+    }
     return false;
   }
   async verifyReplyJump(id:string): Promise<boolean> {

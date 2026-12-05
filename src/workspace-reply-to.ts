@@ -71,10 +71,10 @@ export function replyRowAction(history: readonly WorkspaceDevMessage[], historyS
   return row ? replyActionForRow(row) : null;
 }
 export function replyActionForRow(row:WorkspaceDevMessage): "ready"|"too_long"|null {
-  if (!replyId(row.messageId) || row.canReply!==true || row.role==="tool" || !isReplyTranscriptRow(row)) return null;
+  if (!replyId(row.messageId) || row.role==="tool" || !isReplyTranscriptRow(row)) return null;
   const text=row.role==="user"?row.content:row.text;
   if (encoder.encode(text).length>REPLY_SOURCE_BYTES) return "too_long";
-  return "ready";
+  return row.canReply===true?"ready":null;
 }
 /** A verified projection can describe a message not in the loaded window; only an
  * actual unique, visible row of the matching role is a jump target. */
