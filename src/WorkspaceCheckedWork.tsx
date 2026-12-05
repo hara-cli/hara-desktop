@@ -4,6 +4,7 @@ import {
   GlobeAltIcon, MagnifyingGlassIcon, NoSymbolIcon, XCircleIcon,
 } from "@heroicons/react/24/outline";
 import { CHAT_WORK_HIDDEN, type WorkCommandRun, type WorkToolDetail } from "./workspace-chat-work";
+import { WorkspaceWebStepSources } from "./WorkspaceWebSources";
 import type { WebSearchStep } from "./workspace-web-search";
 import type { makeT } from "./i18n";
 import type { RuntimeStageReport } from "./runtime-stage-events";
@@ -16,13 +17,14 @@ const ICONS = {
   command: CommandLineIcon, generic: EllipsisHorizontalIcon,
 };
 
-export function WorkspaceCheckedWork({ report, t, details, commands, webSearches, openFile, opening }: {
+export function WorkspaceCheckedWork({ report, t, details, commands, webSearches, currentWeb, openFile, opening }: {
   report: RuntimeStageReport; t: ReturnType<typeof makeT>; details?: readonly WorkToolDetail[]; commands?: readonly WorkCommandRun[]; webSearches?: readonly WebSearchStep[];
+  currentWeb?(): boolean;
   openFile?(endSeq: number, label: string): void; opening?: boolean;
 }) {
   const [open, setOpen] = useState(false), [all, setAll] = useState(false);
   const id = useId();
-  const { rows, counts, failures } = checkedWork(report, details, commands, webSearches);
+  const { rows, counts, failures } = checkedWork(report, details, commands, currentWeb?.() ? webSearches : undefined);
   if (!rows.length) return null;
   const webCount = rows.filter(row => row.webQuery).reduce((sum, row) => sum + row.count, 0);
   const displayCounts = { ...counts, search: counts.search - webCount };
@@ -47,11 +49,13 @@ export function WorkspaceCheckedWork({ report, t, details, commands, webSearches
             <span>{t(`ws.checkedWork.action.${row.web ? "web" : row.action}`)}</span>
             {label && file && openFile ? <button type="button" className="md-file-link wsd-checked-work-file" disabled={opening}
               onClick={() => openFile(row.seq, label)}>{label}</button> : row.target ? <code>{row.target}</code> : null}
-            {query === CHAT_WORK_HIDDEN ? <span className="wsd-checked-work-masked">{t("ws.changeCard.hidden")}</span>
+            {query === CHAT_WORK_HIDDEN ? <span className="wsd-checked-work-masked">{t(row.webSearch ? "ws.web.queryHidden" : "ws.changeCard.hidden")}</span>
               : query ? <q>{query}</q> : null}
+            {row.webSearch ? <span>{t(row.webSearch.sources.length===1?"ws.web.sourceOne":"ws.web.sourceCount",{n:row.webSearch.sources.length})}</span> : null}
             {row.count > 1 ? <span>×{row.count}</span> : null}
             {row.outcome === "error" ? <span className="wsd-checked-work-failed"><XCircleIcon aria-hidden="true" />{t("ws.checkedWork.failed")}</span>
               : row.outcome === "cancelled" ? <span className="wsd-checked-work-stopped"><NoSymbolIcon aria-hidden="true" />{t("ws.checkedWork.stopped")}</span> : null}
+            {row.webSearch && currentWeb ? <WorkspaceWebStepSources step={row.webSearch} t={t} current={currentWeb} /> : null}
           </li>;
         }) : null}
       </ol>

@@ -65,7 +65,7 @@ function statusLabel(trace: WorkspaceLiveTrace, t: T): string {
   if (span) {
     const action = traceToolAction(span.toolName), tool = t(`ws.trace.action.${action}`);
     const webSearch = span.toolName === "web_search" ? trace.webSearches?.find(step => step.seq === span.seq) : undefined;
-    const name = webSearch ? (webSearch.query === WEB_HIDDEN ? t("ws.web.searching") : t("ws.web.searchingQuery", { query: webSearch.query })) : span.kind === "model_roundtrip" ? t("ws.trace.thinking")
+    const name = webSearch ? (webSearch.query === WEB_HIDDEN ? t("ws.web.searchingHidden") : t("ws.web.searchingQuery", { query: webSearch.query })) : span.kind === "model_roundtrip" ? t("ws.trace.thinking")
       : action !== "generic" && (span.targetLabel || span.quiet) ? t(`ws.trace.namedAction.${action}`) + (span.targetLabel ? ` · ${span.targetLabel}` : "") : tool;
     if (span.quiet) {
       const label = t(span.kind === "model_roundtrip" ? "ws.trace.noProgress" : "ws.trace.quiet",

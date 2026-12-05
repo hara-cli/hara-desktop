@@ -5,5 +5,11 @@
 .wsd-web-source-text > * { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .wsd-web-source-text > span { color:var(--hara-text-secondary); }
 .wsd-web-source svg { inline-size:16px; block-size:16px; flex:none; }
-.wsd-web-source:focus-visible,.wsd-web-citation:focus-visible { outline:2px solid var(--hara-focus-ring); outline-offset:2px; }
+.wsd-web-step-source:focus-visible,.wsd-web-source:focus-visible,.wsd-web-citation:focus-visible { outline:2px solid var(--hara-focus-ring); outline-offset:2px; }
 .wsd-web-citation { font:inherit; font-size:.8em; cursor:pointer; color:var(--hara-text-link); border:0; background:transparent; padding:0 var(--hara-space-1); vertical-align:super; }
+
+.wsd-web-step-sources { display:flex; flex-direction:column; align-items:flex-start; gap:var(--hara-space-1); flex:1 0 100%; min-inline-size:0; padding-inline-start:var(--hara-space-4); box-sizing:border-box; }
+.wsd-web-step-source { display:inline-flex; align-items:center; max-inline-size:100%; min-inline-size:0; gap:var(--hara-space-2); padding:var(--hara-space-1); background:transparent; border:0; border-radius:var(--hara-radius-sm); color:var(--hara-text-primary); cursor:pointer; font:inherit; text-align:start; }
+.wsd-web-step-source:hover { background:var(--hara-bg-hover); }
+.wsd-web-step-source .wsd-web-source-text { display:flex; flex-direction:row; flex-wrap:wrap; align-items:center; gap:var(--hara-space-2); }
+.wsd-web-step-source .wsd-web-source-text > * { white-space:normal; overflow-wrap:anywhere; }

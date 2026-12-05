@@ -155,6 +155,7 @@ interface CheckedWorkRow {
   detail?: WorkToolDetail;
   web: boolean;
   webQuery?: string;
+  webSearch?: WebSearchStep;
   count: number;
   outcome: NonNullable<RuntimeStageReport["events"][number]["outcome"]>;
 }
@@ -167,7 +168,7 @@ export function checkedWork(report: RuntimeStageReport, toolDetails: readonly Wo
   if (report.state !== "completed") return { rows, counts, failures };
   const details = new Map(toolDetails.map(row => [row.endSeq, row]));
   const commandEnds = new Set(commands.map(row => row.endSeq));
-  const searchByStart = new Map(webSearches.map(row => [row.seq, row.query]));
+  const searchByStart = new Map(webSearches.map(row => [row.seq, row]));
   for (const event of report.events) {
     if (event.kind !== "tool_call" || event.phase !== "end" || !event.outcome || commandEnds.has(event.seq)) continue;
     const action = traceToolAction(event.toolName);
@@ -179,10 +180,11 @@ export function checkedWork(report: RuntimeStageReport, toolDetails: readonly Wo
     const detail = details.get(event.seq);
     const starts = web ? report.events.filter(row => row.kind === "tool_call" && row.phase === "start" && row.toolName === "web_search"
       && row.source === event.source && row.call === event.call && row.seq < event.seq) : [];
-    const webQuery = starts.length === 1 ? searchByStart.get(starts[0].seq) : undefined;
+    const webSearch = starts.length === 1 ? searchByStart.get(starts[0].seq) : undefined;
+    const webQuery = webSearch?.query;
     if (!webQuery && !last?.webQuery && last?.action === action && last.target === target && last.web === web && last.outcome === outcome
       && last.detail?.query === detail?.query && last.detail?.ref?.root === detail?.ref?.root && last.detail?.ref?.rel === detail?.ref?.rel) last.count++;
-    else rows.push({ seq: event.seq, action, target, detail, web, ...(webQuery ? { webQuery } : {}), count: 1, outcome });
+    else rows.push({ seq: event.seq, action, target, detail, web, ...(webSearch ? { webQuery, webSearch } : {}), count: 1, outcome });
     counts[action]++;
     if (outcome === "error") failures++;
   }

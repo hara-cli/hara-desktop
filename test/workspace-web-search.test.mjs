@@ -77,3 +77,23 @@ test("ordered heading, emphasis and list prose can bind without treating Markdow
   assert.equal(citationMarkdown(text,text,[marker(text)],nonce).placeholders.length,1,text);
  }
 });
+
+import { makeT } from "../src/i18n.ts";
+test("r2 search step retains its own provenance, hides number ambiguity, and deduplicates reply source list",()=>{
+ const other={n:2,url:"https://example.com/b",domain:"example.com",title:"B"};
+ const a={...step,query:"\u2063HIDDEN\u2063",hiddenSources:1,truncated:true};
+ const b={seq:3,query:"Second",sources:[source,other]};
+ const events=[{seq:1,phase:"start",call:1},{seq:2,phase:"end",call:1},{seq:3,phase:"start",call:3},{seq:4,phase:"end",call:3}]
+  .map(e=>({...e,kind:"tool_call",toolName:"web_search",source:"native_event",outcome:e.phase==="end"?"completed":null}));
+ const done={state:"completed",events};
+ const searches=parseWebSearches([a,b],done);
+ assert.ok(searches); assert.deepEqual(webSourceList(searches),[source,other]);
+ const result=checkedWork(done,[],[],searches);
+ assert.equal(result.counts.search,2);
+ assert.deepEqual(result.rows.map(row=>row.webSearch),searches);
+ assert.equal(parseWebMarkers([{n:1,start:0,end:3}],searches,done,"[1]"),null);
+ for(const [locale,copy] of [["en","Couldn’t open the browser."],["zh-Hans","没能打开浏览器。"],["zh-Hant","沒能打開瀏覽器。"]]){
+  const t=makeT(locale); assert.equal(t("ws.web.openFailed"),copy);
+  assert.ok(t("ws.web.queryHidden"));assert.ok(t("ws.web.truncated"));
+ }
+});

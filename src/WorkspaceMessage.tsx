@@ -44,7 +44,7 @@ export function WorkspaceMessage({ text, user = false, continuation = false, sho
     <div className={`hs-msg${user ? " me" : ""} wsd-message${user ? " is-user" : " is-agent"}${continuation ? " cont" : ""}`}>
       {showAuthor && !user ? <Avatar agent={agent} /> : null}
       <div className="hd-message-body">
-        {work ? <WorkspaceCheckedWork key={work.report.attemptId} report={work.report} t={t} details={workView.value?.tools} commands={workView.value?.commands} webSearches={workView.value?.webSearches}
+        {work ? <WorkspaceCheckedWork key={work.report.attemptId} report={work.report} t={t} details={workView.value?.tools} commands={workView.value?.commands} webSearches={workView.value?.webSearches} currentWeb={currentSources}
           openFile={workView.open} opening={workView.opening} /> : null}
         {workView.failed ? <p role="status">{t("ws.media.unavailable")}</p> : null}
         {workView.preview ? <WorkspaceFileLinkPreview label={workView.preview.label} value={workView.preview.value} t={t} onClose={workView.close} /> : null}
@@ -55,7 +55,7 @@ export function WorkspaceMessage({ text, user = false, continuation = false, sho
         {foldable ? <button type="button" className="md-rich-toggle md-message-toggle" aria-controls={id} aria-expanded={expanded}
           onClick={() => setExpanded(value => !value)}>{t(expanded ? "ws.rich.collapse" : "ws.rich.expandMessage")}</button> : null}
         {workView.value?.webSearches && currentSources() ? <WorkspaceWebSources key={scope+workView.value.attemptId}
-          searches={workView.value.webSearches} t={t} current={currentSources}
+          searches={workView.value.webSearches} t={t} current={currentSources} numbered={Boolean(citations?.length)}
           request={sourceFocus?.scope===scope && sourceFocus.attempt===workView.value.attemptId ? sourceFocus.request : null} /> : null}
         {workView.value?.commands?.map(command => <WorkspaceCommandCard key={`${workView.value?.attemptId}:${command.startSeq}`} command={command} t={t} />)}
         {workView.value?.changeSet ? <WorkspaceChangeCard key={workView.value.attemptId} changes={workView.value.changeSet} t={t} /> : null}

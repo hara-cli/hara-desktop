@@ -2250,15 +2250,20 @@
   "ws.updates.developmentNote": "Update this development build with the development command. Quit Hara Dev, then run this command in a new terminal:",
   "ws.web.sources": "Sources",
   "ws.web.openSource": "Open source {n} ({domain}) in browser",
-  "ws.web.openFailed": "Couldn’t open source {n}.",
+  "ws.web.openFailed": "Couldn’t open the browser.",
   "ws.web.focusSource": "Show source {n}",
   "ws.web.more": "{n} more",
   "ws.web.less": "Show fewer",
   "ws.web.hidden": "{n} sources had unsafe links and were not listed.",
   "ws.web.hiddenOne": "1 source had an unsafe link and was not listed.",
-  "ws.web.truncated": "More sources were not included.",
+  "ws.web.truncated": "More results were not listed.",
   "ws.web.searchOne": "Searched the web once",
   "ws.web.searchMany": "Searched the web {n} times",
   "ws.web.searching": "Searching the web",
-  "ws.web.searchingQuery": "Searching the web for “{query}”"
+  "ws.web.searchingQuery": "Searching the web for “{query}”",
+  "ws.web.queryHidden": "Search query hidden",
+  "ws.web.sourceOne": "1 source",
+  "ws.web.sourceCount": "{n} sources",
+  "ws.web.openSourceUnnumbered": "Open in browser ({domain})",
+  "ws.web.searchingHidden": "Searching the web · Search query hidden"
 }

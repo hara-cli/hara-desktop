@@ -2250,15 +2250,20 @@
   "ws.updates.developmentNote": "开发版通过开发命令更新。退出 Hara Dev，再在新终端运行：",
   "ws.web.sources": "来源",
   "ws.web.openSource": "在浏览器中打开来源 {n}（{domain}）",
-  "ws.web.openFailed": "打不开来源 {n}。",
+  "ws.web.openFailed": "没能打开浏览器。",
   "ws.web.focusSource": "跳到来源 {n}",
   "ws.web.more": "另外 {n} 个",
   "ws.web.less": "收起",
   "ws.web.hiddenOne": "1 个来源的链接不安全，没有列出。",
   "ws.web.hidden": "{n} 个来源的链接不安全，没有列出。",
-  "ws.web.truncated": "还有来源未列出。",
+  "ws.web.truncated": "还有更多结果没有列出",
   "ws.web.searchOne": "上网搜索 1 次",
   "ws.web.searchMany": "上网搜索 {n} 次",
   "ws.web.searching": "正在上网搜索",
-  "ws.web.searchingQuery": "正在上网搜索「{query}」"
+  "ws.web.searchingQuery": "正在上网搜索「{query}」",
+  "ws.web.queryHidden": "搜索词已隐藏",
+  "ws.web.sourceOne": "1 个来源",
+  "ws.web.sourceCount": "{n} 个来源",
+  "ws.web.openSourceUnnumbered": "在浏览器中打开（{domain}）",
+  "ws.web.searchingHidden": "正在上网搜索 · 搜索词已隐藏"
 }
