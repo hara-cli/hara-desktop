@@ -51,7 +51,7 @@ export function WorkspaceCheckedWork({ report, t, details, commands, webSearches
               onClick={() => openFile(row.seq, label)}>{label}</button> : row.target ? <code>{row.target}</code> : null}
             {query === CHAT_WORK_HIDDEN ? <span className="wsd-checked-work-masked">{t(row.webSearch ? "ws.web.queryHidden" : "ws.changeCard.hidden")}</span>
               : query ? <q>{query}</q> : null}
-            {row.webSearch ? <span>{t(row.webSearch.sources.length===1?"ws.web.sourceOne":"ws.web.sourceCount",{n:row.webSearch.sources.length})}</span> : null}
+            {row.webSearch && row.webSearch.sources.length > 0 ? <span>{t(row.webSearch.sources.length===1?"ws.web.sourceOne":"ws.web.sourceCount",{n:row.webSearch.sources.length})}</span> : null}
             {row.count > 1 ? <span>×{row.count}</span> : null}
             {row.outcome === "error" ? <span className="wsd-checked-work-failed"><XCircleIcon aria-hidden="true" />{t("ws.checkedWork.failed")}</span>
               : row.outcome === "cancelled" ? <span className="wsd-checked-work-stopped"><NoSymbolIcon aria-hidden="true" />{t("ws.checkedWork.stopped")}</span> : null}

@@ -115,3 +115,7 @@ test("an invalid source drops only the unverified web extension and retains othe
  const malformedBase={...good,tools:[{endSeq:99,query:"forged"}]};
  assert.equal(parseConversationWork(malformedBase,done,false,false,true,"[1]"),null);
 });
+
+test("r2 simplified Chinese truncation sentence is punctuated",()=>{
+  assert.equal(makeT("zh-Hans")("ws.web.truncated"),"还有更多结果没有列出。");
+});
