@@ -3,8 +3,8 @@ import { redesignText } from "./desktop-redesign-copy";
 import type { ReplyReference } from "./workspace-reply-to";
 import "./workspace-reply-to.css";
 
-export function WorkspaceReplyBar({ reference, colleague, locale, earlier=false, onJump, onCancel }: {
-  reference: ReplyReference; colleague: string; locale:string; earlier?:boolean; onJump?:()=>void; onCancel?:()=>void;
+export function WorkspaceReplyBar({ reference, colleague, locale, earlier=false, notLoaded=false, onJump, onCancel }: {
+  reference: ReplyReference; colleague: string; locale:string; earlier?:boolean; notLoaded?:boolean; onJump?:()=>void; onCancel?:()=>void;
 }) {
   const r=(key:Parameters<typeof redesignText>[1],params:Record<string,string|number>={})=>redesignText(locale,key,params);
   if (reference.state==="unavailable") {
@@ -14,11 +14,11 @@ export function WorkspaceReplyBar({ reference, colleague, locale, earlier=false,
   }
   const author=reference.sourceRole==="user"?r("quoteYou"):colleague;
   const preview=reference.preview+(reference.truncated?"…":"");
-  const body=<><span className="hd-reply-author">{onCancel?r("quoteReplyTo",{name:author}):author}</span>
+  const body=<><span className="hd-reply-author">{onCancel?(reference.sourceRole==="user"?r("quoteReplySelf"):r("quoteReplyTo",{name:author})):author}</span>
     <span className="hd-reply-preview">{preview}</span>
-    {earlier?<span className="hd-reply-earlier">{r("quoteEarlier")}</span>:null}</>;
+    {earlier||notLoaded?<span className="hd-reply-earlier">{r(earlier?"quoteEarlier":"quoteNotLoaded")}</span>:null}</>;
   return <div className={"hd-reply-bar"+(onCancel?" hd-reply-draft":"")}>
-    {onJump?<button type="button" className="hd-reply-jump" aria-label={r("quoteJump",{name:author,preview})} onClick={onJump}>{body}</button>
+    {onJump && !earlier && !notLoaded?<button type="button" className="hd-reply-jump" aria-label={r("quoteJump",{name:author,preview})} onClick={onJump}>{body}</button>
       :<div className="hd-reply-body">{body}</div>}
     {onCancel?<button type="button" className="hd-message-action hd-reply-cancel" aria-label={r("quoteCancel")} title={r("quoteCancel")} onClick={onCancel}><XMarkIcon/></button>:null}
   </div>;

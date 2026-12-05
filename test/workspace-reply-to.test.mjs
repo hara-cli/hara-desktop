@@ -3,7 +3,7 @@ import test from "node:test";
 import {randomUUID} from "node:crypto";
 import {WorkspaceDevModel} from "../src/workspace-dev-state.ts";
 import {WorkspaceRpcWaitError} from "../src/workspace-dev-errors.ts";
-import {REPLY_TO_CAPABILITY,readReplyReference,readReplyIndex,isReplyBody,replyRowAction,visibleReplyRow} from "../src/workspace-reply-to.ts";
+import {REPLY_TO_CAPABILITY,readReplyReference,readReplyIndex,isReplyBody,replyRowAction,visibleReplyRow,replyTargetLocation} from "../src/workspace-reply-to.ts";
 
 const generation=randomUUID(), sessionId=randomUUID(), epoch=randomUUID(), messageId=randomUUID();
 const ref={state:"available",messageId,sourceRole:"assistant",preview:"Plain **text** <tag> ①",truncated:false};
@@ -40,6 +40,7 @@ test("8 KiB UTF-8 source bound, ID uniqueness and visible range; canReply only a
   assert.equal(replyRowAction([row],0,messageId),"ready");
   assert.equal(replyRowAction([{...row,text:"界".repeat(2731)}],0,messageId),"too_long");
   assert.equal(replyRowAction([{...row,text:"x".repeat(8192)}],0,messageId),"ready");
+  assert.equal(replyRowAction([{...row,text:"界".repeat(2731),canReply:false}],0,messageId),null);
   assert.equal(replyRowAction([{...row,canReply:false}],0,messageId),null);
   assert.equal(visibleReplyRow([row,row],0,messageId),undefined);
   assert.equal(visibleReplyRow([row],1,messageId),undefined);
@@ -83,14 +84,17 @@ test("both N3 envelopes and /continue cannot be sent with a quote",async()=>{
     assert.equal(f.sends().length,0);assert.equal(f.model.getSnapshot().draft,text);assert.equal(f.model.getSnapshot().replyNotice,"stale");
   }
 });
-test("refresh clears selection and old projected text immediately; requires explicit reselect or cancel",async()=>{
+test("real revision drift clears selection and old projected text with neutral notice; no implicit send",async()=>{
   const f=fixture();f.setHistory([row,{role:"user",content:"prior",messageId:randomUUID(),replyTo:ref,canReply:true}]);await f.ready();
   await f.model.chooseReply(messageId);f.model.setDraft("keep");
   const pending=deferred();f.handlers["workspace.snapshot"]=()=>pending.promise;
   const refresh=f.model.refresh();assert.equal(f.model.getSnapshot().replySelection,null);
+  assert.equal(f.model.getSnapshot().replyChoosing,true);assert.equal(f.model.getSnapshot().replyNotice,null);
   assert.equal(f.model.getSnapshot().workspace.conversation.history[1].replyTo,undefined);
   f.setHistory([row,{role:"user",content:"prior",messageId:randomUUID(),replyTo:{state:"unavailable",reason:"access_revoked"}}]);f.bump();pending.resolve(f.snapshot());await refresh;
-  await f.model.send();assert.equal(f.sends().length,0);assert.equal(f.model.getSnapshot().draft,"keep");
+  assert.equal(f.model.getSnapshot().replyNotice,"changed");assert.equal(f.model.getSnapshot().replyChoosing,false);
+  assert.equal(f.calls.filter(c=>c.method==="workspace.session.replyPreview").length,1);
+  await f.model.send();assert.equal(f.sends().length,0);assert.equal(f.model.getSnapshot().replyNotice,"changed");assert.equal(f.model.getSnapshot().draft,"keep");
 });
 test("late A preview and jump cannot project in B, hidden and duplicate rows never jump",async()=>{
   const f=fixture();await f.ready();const pending=deferred();f.handlers["workspace.session.replyPreview"]=()=>pending.promise;
@@ -101,7 +105,7 @@ test("late A preview and jump cannot project in B, hidden and duplicate rows nev
 test("explicit refusal keeps draft; unknown delivery never downgrades or re-dispatches",async()=>{
   const f=fixture();await f.ready();await f.model.chooseReply(messageId);f.model.setDraft("keep");
   f.handlers["workspace.session.send"]=()=>{throw Object.assign(new Error("fixture refusal"),{code:-32602});};
-  await f.model.send();assert.equal(f.model.getSnapshot().draft,"keep");assert.equal(f.model.getSnapshot().replyNotice,"stale");await f.model.send();assert.equal(f.sends().length,1);
+  await f.model.send();assert.equal(f.model.getSnapshot().draft,"keep");assert.equal(f.model.getSnapshot().replyNotice,"stale");await f.model.refresh();assert.equal(f.model.getSnapshot().replyNotice,"stale");await f.model.send();assert.equal(f.sends().length,1);
   const g=fixture();await g.ready();await g.model.chooseReply(messageId);g.model.setDraft("keep");
   g.handlers["workspace.session.send"]=()=>{throw new WorkspaceRpcWaitError("workspace.session.send");};
   let reason=null;g.handlers["workspace.session.receipt"]=p=>({...p,resourceGeneration:generation,state:"accepted",runId:"fixture-run",reason});
@@ -148,4 +152,97 @@ test("overview cache and return values never own a private-chat reply projection
     assert.ok(s.conversation.history.every(row=>row.replyTo===undefined&&row.messageId===undefined&&row.canReply===undefined));
   }
   assert.equal(f.model.getSnapshot().workspace.conversation.history[1].replyTo.preview,ref.preview);
+});
+
+async function settleChecking(model){
+  for(let i=0;i<40;i++){
+    if(!model.getSnapshot().replyChoosing)return;
+    await new Promise(r=>setImmediate(r));
+  }
+  assert.fail("reply revalidation did not settle");
+}
+
+test("other colleague notification retains the same selected reply, verifies fresh text and keeps draft",async()=>{
+  const f=fixture();await f.ready();await f.model.chooseReply(messageId);f.model.setDraft("typing");
+  const snap=deferred(), fresh=deferred();
+  f.handlers["workspace.snapshot"]=()=>snap.promise;
+  f.handlers["workspace.session.replyPreview"]=()=>fresh.promise;
+  f.model.workspaceChanged("ws","other");
+  const checking=f.model.getSnapshot();
+  assert.equal(checking.replySelection,null);assert.equal(checking.replyChoosing,true);assert.equal(checking.replyNotice,null);
+  assert.equal(checking.draft,"typing");
+  await f.model.send();assert.equal(f.sends().length,0);
+  snap.resolve(f.snapshot());await new Promise(r=>setImmediate(r));
+  assert.equal(f.calls.filter(c=>c.method==="workspace.session.replyPreview").length,2);
+  assert.equal(f.model.getSnapshot().replySelection,null);
+  fresh.resolve({...ref,preview:"Fresh verified projection"});await settleChecking(f.model);
+  const selected=f.model.getSnapshot();
+  assert.equal(selected.replySelection.reference.messageId,messageId);
+  assert.equal(selected.replySelection.reference.preview,"Fresh verified projection");
+  assert.equal(selected.replySelection.scope,f.model.replyViewKey());assert.equal(selected.replyNotice,null);
+  assert.equal(selected.draft,"typing");assert.equal(selected.workspace.conversation.revision,4);
+  await f.model.send();assert.equal(f.sends().length,1);assert.deepEqual(f.sends()[0].params.replyTo,{sessionId,epoch,messageId});
+  assert.equal(f.sends()[0].params.message,"typing");
+});
+
+test("same revision does not retain a quote if epoch, eligibility, or authoritative preview changed",async()=>{
+  for(const mutate of [
+    f=>f.setIndex({state:"ready",epoch:randomUUID()}),
+    f=>f.setHistory([{...row,canReply:false}]),
+    f=>f.setHistory([]),
+    f=>f.setHistory([row,row]),
+    f=>{f.handlers["workspace.session.replyPreview"]=()=>({state:"unavailable",reason:"unavailable"});}
+  ]){
+    const f=fixture();await f.ready();await f.model.chooseReply(messageId);f.model.setDraft("keep");
+    mutate(f);await f.model.refresh();
+    assert.equal(f.model.getSnapshot().replySelection,null);
+    assert.equal(f.model.getSnapshot().replyChoosing,false);assert.equal(f.model.getSnapshot().replyNotice,"changed");
+    assert.equal(f.model.getSnapshot().draft,"keep");await f.model.send();assert.equal(f.sends().length,0);
+  }
+});
+
+test("coalesced notifications retain intent but do not restore any late preview",async()=>{
+  const f=fixture();await f.ready();await f.model.chooseReply(messageId);f.model.setDraft("keep");
+  const old=deferred();let count=0;
+  f.handlers["workspace.session.replyPreview"]=()=>++count===1?old.promise:{...ref,preview:"new verified"};
+  const first=f.model.refresh();await new Promise(r=>setImmediate(r));assert.equal(count,1);
+  f.model.workspaceChanged("ws","other");old.resolve({...ref,preview:"late old"});
+  await first;await settleChecking(f.model);
+  assert.equal(count,2);
+  assert.equal(f.model.getSnapshot().replySelection.reference.preview,"new verified");assert.equal(f.model.getSnapshot().replyNotice,null);
+});
+
+test("explicit cancel or changing view during refresh revalidation cannot restore the old quote",async()=>{
+  for(const action of ["cancel","switch"]){
+    const f=fixture();await f.ready();await f.model.chooseReply(messageId);f.model.setDraft("keep");
+    const late=deferred();f.handlers["workspace.session.replyPreview"]=()=>late.promise;
+    const refresh=f.model.refresh();await new Promise(r=>setImmediate(r));
+    assert.equal(f.model.getSnapshot().replyChoosing,true);
+    if(action==="cancel")f.model.cancelReply();else await f.model.selectAgent("other");
+    late.resolve(ref);await refresh;
+    assert.equal(f.model.getSnapshot().replySelection,null);
+    assert.equal(f.model.getSnapshot().replyChoosing,false);assert.equal(f.model.getSnapshot().replyNotice,null);
+    if(action==="cancel")assert.equal(f.model.getSnapshot().draft,"keep");
+    assert.equal(f.sends().length,0);
+  }
+});
+
+test("a verified reference absent from loaded history is display-only; duplicate/wrong role stays unavailable",()=>{
+  assert.equal(replyTargetLocation(ref,undefined,0,2),"not_loaded");
+  assert.equal(replyTargetLocation(ref,null,0,2),"invalid");
+  assert.equal(replyTargetLocation(ref,{row:{...row,messageId:randomUUID()},index:0},0,2),"invalid");
+  assert.equal(replyTargetLocation(ref,{row:{role:"user",content:"x",messageId},index:0},0,2),"invalid");
+  assert.equal(replyTargetLocation(ref,{row,index:0},1,2),"earlier");
+  assert.equal(replyTargetLocation(ref,{row,index:1},1,2),"visible");
+  assert.equal(replyTargetLocation(ref,{row,index:3},1,2),"not_loaded");
+});
+
+test("a refresh read failure does not claim a rejected send or silently downgrade the draft",async()=>{
+  const f=fixture();await f.ready();await f.model.chooseReply(messageId);f.model.setDraft("keep");
+  f.handlers["workspace.snapshot"]=()=>{throw new WorkspaceRpcWaitError("workspace.snapshot");};
+  await f.model.refresh();assert.equal(f.model.getSnapshot().replySelection,null);
+  assert.equal(f.model.getSnapshot().replyNotice,"changed");assert.equal(f.model.getSnapshot().replyChoosing,false);
+  await f.model.send();assert.equal(f.sends().length,0);assert.equal(f.model.getSnapshot().draft,"keep");
+  delete f.handlers["workspace.snapshot"];await f.model.refresh();
+  assert.equal(await f.model.chooseReply(messageId),true);assert.equal(f.model.getSnapshot().replyNotice,null);
 });

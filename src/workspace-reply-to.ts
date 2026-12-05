@@ -71,10 +71,19 @@ export function replyRowAction(history: readonly WorkspaceDevMessage[], historyS
   return row ? replyActionForRow(row) : null;
 }
 export function replyActionForRow(row:WorkspaceDevMessage): "ready"|"too_long"|null {
-  if (!replyId(row.messageId) || row.role==="tool" || !isReplyTranscriptRow(row)) return null;
+  if (!replyId(row.messageId) || row.canReply!==true || row.role==="tool" || !isReplyTranscriptRow(row)) return null;
   const text=row.role==="user"?row.content:row.text;
   if (encoder.encode(text).length>REPLY_SOURCE_BYTES) return "too_long";
-  return row.canReply===true?"ready":null;
+  return "ready";
+}
+/** A verified projection can describe a message not in the loaded window; only an
+ * actual unique, visible row of the matching role is a jump target. */
+export function replyTargetLocation(reference:AvailableReply, target:{row:WorkspaceDevMessage;index:number}|null|undefined,
+  historyStart:number,historyLength:number):"not_loaded"|"invalid"|"earlier"|"visible" {
+  if (target===undefined) return "not_loaded";
+  if (!target || !isReplyTranscriptRow(target.row) || target.row.role!==reference.sourceRole || target.row.messageId!==reference.messageId) return "invalid";
+  if (target.index<historyStart) return "earlier";
+  return target.index<historyStart+historyLength?"visible":"not_loaded";
 }
 /** Ignore projection metadata in the Desk-only history cut witness. */
 export function replyHistoryBoundary(row:WorkspaceDevMessage|undefined):string {

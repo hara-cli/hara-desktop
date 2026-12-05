@@ -70,7 +70,12 @@ for(const provider of ["openai","anthropic"])test("Desk model and exact Core "+p
     const first=await settle(1), target=first.history.find(row=>row.role==="assistant"&&row.text===earlier);
     assert.equal(model.replyAction(target.messageId),"ready");assert.equal(await model.chooseReply(target.messageId),true);
     assert.equal(model.getSnapshot().replySelection.reference.preview,earlier);
-    model.setDraft("你好");await model.send();const second=await settle(2);
+    // A real same-scope refresh must preserve the chosen reference after fresh Core authorization.
+    model.setDraft("你好");await model.refresh();
+    assert.equal(model.getSnapshot().replySelection.reference.messageId,target.messageId);
+    assert.equal(model.getSnapshot().replySelection.reference.preview,earlier);
+    assert.equal(model.getSnapshot().replyNotice,null);assert.equal(model.getSnapshot().draft,"你好");
+    await model.send();const second=await settle(2);
     assert.equal(sends.length,2);assert.equal(sends[1].message,"你好");assert.deepEqual(sends[1].replyTo,{sessionId:first.sessionId,epoch:first.replyIndex.epoch,messageId:target.messageId});
     assert.equal(sends[1].expectedConversationRevision,first.revision);assert.equal(JSON.stringify(sends[1]).includes(earlier),false);
     const wire=JSON.stringify(requests[1]);assert.match(wire,/The user selected this earlier message/);assert.equal(wire.match(/<hara-reply-to>/g).length,1);assert.ok(wire.includes(earlier));

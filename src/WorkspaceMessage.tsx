@@ -15,10 +15,10 @@ import type { WorkspaceDevAgent } from "./workspace-dev-state";
 import type { makeT } from "./i18n";
 import "./workspace-rich-markdown.css";
 
-export function WorkspaceMessage({ text, user = false, continuation = false, showAuthor = false, agent, locale, children, work, t, onReply, onViewLog, collapseLong = false, replyReference, replyEarlier, onReplyJump, replyMessageId, replyHighlight, quoteAction }: {
+export function WorkspaceMessage({ text, user = false, continuation = false, showAuthor = false, agent, locale, children, work, t, onReply, onViewLog, collapseLong = false, replyReference, replyEarlier, replyNotLoaded, onReplyJump, replyMessageId, replyHighlight, quoteAction }: {
   text: string; user?: boolean; continuation?: boolean; showAuthor?: boolean; agent?: WorkspaceDevAgent; locale: string; children: ReactNode; work?: WorkspaceWorkReply;
   t: ReturnType<typeof makeT>; onReply?: () => void; onViewLog?: () => void; collapseLong?: boolean;
-  replyReference?: ReplyReference; replyEarlier?:boolean; onReplyJump?:()=>void; replyMessageId?:string; replyHighlight?:boolean; quoteAction?:"ready"|"too_long";
+  replyReference?: ReplyReference; replyEarlier?:boolean; replyNotLoaded?:boolean; onReplyJump?:()=>void; replyMessageId?:string; replyHighlight?:boolean; quoteAction?:"ready"|"too_long";
 }) {
   const article = useRef<HTMLElement>(null);
   const workView = useWorkspaceChatWork(article, work, text, locale);
@@ -47,7 +47,7 @@ export function WorkspaceMessage({ text, user = false, continuation = false, sho
     <div className={`hs-msg${user ? " me" : ""} wsd-message${user ? " is-user" : " is-agent"}${continuation ? " cont" : ""}`}>
       {showAuthor && !user ? <Avatar agent={agent} /> : null}
       <div className="hd-message-body">
-        {replyReference?<WorkspaceReplyBar reference={replyReference} colleague={agent?.identity.displayName??"Hara"} locale={locale} earlier={replyEarlier} onJump={onReplyJump}/>:null}
+        {replyReference?<WorkspaceReplyBar reference={replyReference} colleague={agent?.identity.displayName??"Hara"} locale={locale} earlier={replyEarlier} notLoaded={replyNotLoaded} onJump={onReplyJump}/>:null}
         {work ? <WorkspaceCheckedWork key={work.report.attemptId} report={work.report} t={t} details={workView.value?.tools} commands={workView.value?.commands} webSearches={workView.value?.webSearches} currentWeb={currentSources}
           openFile={workView.open} opening={workView.opening} /> : null}
         {workView.failed ? <p role="status">{t("ws.media.unavailable")}</p> : null}

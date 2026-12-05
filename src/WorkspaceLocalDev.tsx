@@ -5,7 +5,7 @@ import { WorkspaceConnectionResume } from "./WorkspaceConnectionResume";
 import { agentAvatarAccent, agentConversationAccent } from "./agent-visual";
 import { WorkspaceAgentAppearance } from "./WorkspaceAgentAvatar";
 import { WorkspaceReplyBar } from "./WorkspaceReplyBar";
-import { isReplyTranscriptRow, readReplyReference, replyActionForRow, replyId, type ReplyReference } from "./workspace-reply-to";
+import { isReplyTranscriptRow, readReplyReference, replyActionForRow, replyId, replyTargetLocation, type ReplyReference } from "./workspace-reply-to";
 import { WorkspaceMessage } from "./WorkspaceMessage";
 import { messageTimeSeparator, messageTimeLabel } from "./conversation-message-layout";
 
@@ -291,16 +291,16 @@ export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en
     const own=replyId(message.messageId)?replyRows.get(message.messageId):null;
     const durableId=own?.index===index+historyOffset && isReplyTranscriptRow(message)?message.messageId as string:undefined;
     const quoteAction=durableId && replyActions?replyActionForRow(message)??undefined:undefined;
-    let quote:ReplyReference|undefined, earlier=false, jumpId:string|undefined;
+    let quote:ReplyReference|undefined, earlier=false, notLoaded=false, jumpId:string|undefined;
     if (replyKey && message.replyTo!==undefined) {
       quote=readReplyReference(message.replyTo)??{state:"unavailable",reason:"unavailable"};
       if (quote.state==="available") {
         const target=replyRows.get(quote.messageId);
-        if (!target || !isReplyTranscriptRow(target.row) || target.row.role!==quote.sourceRole)
-          quote={state:"unavailable",reason:"unavailable"};
-        else if(target.index<historyOffset) earlier=true;
-        else if(target.index<historyOffset+history.length) jumpId=quote.messageId;
-        else quote={state:"unavailable",reason:"unavailable"};
+        const location=replyTargetLocation(quote,target,historyOffset,history.length);
+        if (location==="invalid") quote={state:"unavailable",reason:"unavailable"};
+        else if(location==="earlier") earlier=true;
+        else if(location==="visible") jumpId=quote.messageId;
+        else notLoaded=true;
       }
     }
 
@@ -308,7 +308,7 @@ export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en
       {separator ? <div className="hd-time-separator"><time dateTime={message.createdAt}>{messageTimeLabel(message.createdAt!, locale)}</time></div> : null}
       <WorkspaceMessage text={text} user={message.role === "user"} continuation={continuation} showAuthor={showAuthor} agent={agent} locale={locale} t={t} collapseLong={!preserveLatestReply || index !== latestReply} onViewLog={report && onViewLog ? () => onViewLog(report) : undefined}
         work={report && !showAuthor ? { report, historyIndex: index + historyOffset, model: chatWorkModel } : undefined}
-        replyReference={quote} replyEarlier={earlier} replyMessageId={durableId} replyHighlight={!!durableId && highlightedReplyId===durableId}
+        replyReference={quote} replyEarlier={earlier} replyNotLoaded={notLoaded} replyMessageId={durableId} replyHighlight={!!durableId && highlightedReplyId===durableId}
         quoteAction={quoteAction} onReply={quoteAction==="ready" && durableId && replyModel?()=>{
           if(replyModel.replyViewKey()===replyKey) void replyModel.chooseReply(durableId).then(ok=>{if(ok && replyModel.replyViewKey()===replyKey) onReplyFocus?.();});
         }:undefined} onReplyJump={jumpId?()=>{if(replyModel?.replyViewKey()===replyKey)onReplyJump?.(jumpId!);}:undefined}>
@@ -1105,7 +1105,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
           {boundReply.delivery === "follow-up" ? <button type="button" className="hs-btn ghost" disabled={view.sending || view.pendingUnknown}
             onClick={() => { setTypedReply(null); input.current?.focus(); }}>{t("ws.cancel")}</button> : staleReply || asyncTarget && !question ? <button type="button" className="hs-btn ghost" onClick={() => setTypedReply(null)}>{t("ws.interaction.messageMode")}</button> : null}</div> : null}{replyPrivate && view.replySelection && view.replySelection.scope===replyViewKey?<WorkspaceReplyBar reference={view.replySelection.reference}
           colleague={agent?.identity.displayName??"Hara"} locale={locale} onCancel={()=>{model.cancelReply();input.current?.focus();}}/>:null}
-        {replyPrivate && (view.replyNotice || view.replyChoosing)?<div className="hd-reply-notice"><span role={view.replyNotice?"alert":"status"}>{r(view.replyNotice==="stale"?"quoteStale":view.replyNotice==="unavailable"?"quoteUnavailable":"quoteLoading")}</span>
+        {replyPrivate && (view.replyNotice || view.replyChoosing)?<div className="hd-reply-notice"><span role={view.replyNotice?"alert":"status"}>{r(view.replyNotice==="stale"?"quoteStale":view.replyNotice==="changed"?"quoteChanged":view.replyNotice==="unavailable"?"quoteUnavailable":"quoteLoading")}</span>
           <button type="button" className="hs-btn ghost" onClick={()=>{model.cancelReply();input.current?.focus();}}>{r("quoteCancel")}</button></div>:null}
         <div className="hs-field wsd-composer"><textarea id="workspace-composer-input" ref={input} aria-label={t("ws.composer.placeholder", { name: agent?.identity.displayName ?? "Hara" })} value={view.draft}
         placeholder={!hasConnection ? t("ws.composer.noConnection") : t(!followUpTarget && (question || recoveryAnswerId || asyncTarget) ? "ws.question.composerPlaceholder" : "ws.composer.placeholder", { name: agent?.identity.displayName ?? "Hara" })} disabled={!hasConnection || view.runtimeChanging} rows={1}

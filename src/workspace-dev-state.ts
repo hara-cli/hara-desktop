@@ -157,7 +157,7 @@ export interface WorkspaceRuntimeFormInput { runtimeId: AgentRuntimeId; confirm?
 export interface WorkspaceRuntimeFormResult { applied: ("confirm" | "runtime" | "model")[]; failed?: { step: string; message: string; data?: { code: string; params: Record<string, string | number>; technicalDetail: string } } }
 const RUNTIME_USES = ["ready", "confirm_first_use", "confirm_update", "unavailable", "detecting"];
 export interface WorkspaceDevView { directory: WorkspaceDevDirectory | null; workspaceId: string | null; agentId: string | null;
-  localHistoryStart: number; replyProjectionReady?: boolean; replySelection?: ReplySelection | null; replyChoosing?: boolean; replyNotice?: "stale" | "unavailable" | null; freshTask: boolean; runtimeChanging: boolean; runtimeBlocked: boolean;
+  localHistoryStart: number; replyProjectionReady?: boolean; replySelection?: ReplySelection | null; replyChoosing?: boolean; replyNotice?: "stale" | "changed" | "unavailable" | null; freshTask: boolean; runtimeChanging: boolean; runtimeBlocked: boolean;
   roster: WorkspaceDevAgent[];
   workspace: WorkspaceDevSnapshot | null; draft: string; loading: boolean; sending: boolean; pendingUnknown: boolean; error: string; errorTechnicalDetail?: string; syncNotice: string; dismissedRecoveryIdentity: string | null }
 export interface RuntimeApprovalCard { id: string; runtimeId: string; label: string; version: string; origin: string; sha256: string;
@@ -403,6 +403,9 @@ export class WorkspaceDevModel {
   private replyChooseSerial = 0;
   private replyJumpSerial = 0;
   private replyPrepareKey = "";
+  // A background refresh retains intent, not the old excerpt. It may only be restored
+  // after the exact scope/epoch and a fresh authoritative preview are confirmed.
+  private replyRefreshIntent?: { viewEpoch:number; scope:ReplyScope; epoch:string; messageId:string; sourceRole:"user"|"assistant" };
   supportsReplyTo(): boolean {
     return !this.settingsOnly && !this.syntheticOnly && this.executionMode === "workspace"
       && this.rpc.supportsCapability?.(REPLY_TO_CAPABILITY) === true;
@@ -431,17 +434,54 @@ export class WorkspaceDevModel {
     return replyRowAction(w.conversation.history,this.view.localHistoryStart,id);
   }
   private invalidateReplyView(retainIntent:boolean): void {
+    const context=this.replyContext(), selection=this.view.replySelection;
+    if (!retainIntent) this.replyRefreshIntent=undefined;
+    else if (selection && context?.epoch && selection.scope===context.key)
+      this.replyRefreshIntent={viewEpoch:this.epoch,scope:context.scope,epoch:context.epoch,
+        messageId:selection.reference.messageId,sourceRole:selection.reference.sourceRole};
+    const checking=retainIntent && !!this.replyRefreshIntent;
+    const notice=retainIntent ? this.view.replyNotice ?? (!checking && (selection || this.view.replyChoosing)?"changed":null) : null;
     ++this.replyStamp; ++this.replyChooseSerial; ++this.replyJumpSerial;
-    const stale=retainIntent && (this.view.replySelection || this.view.replyNotice || this.view.replyChoosing);
     const workspace=this.view.workspace;
     // Drop the projection itself, not just its painted bar. Ordinary history is unchanged.
     const clean=workspace?withoutReplyProjection(workspace):null;
     this.update({...(clean!==workspace?{workspace:clean}:{}),
-      replyProjectionReady:false,replySelection:null,replyChoosing:false,replyNotice:stale?"stale":null});
+      replyProjectionReady:false,replySelection:null,replyChoosing:checking,replyNotice:notice});
+  }
+  private failReplyRefresh(stamp:number):void {
+    if (stamp!==this.replyStamp || !this.replyRefreshIntent) return;
+    this.replyRefreshIntent=undefined;
+    this.update({replySelection:null,replyChoosing:false,replyNotice:"changed"});
+  }
+  private async restoreReplyAfterRefresh(stamp:number):Promise<void> {
+    const intent=this.replyRefreshIntent;
+    if (!intent || stamp!==this.replyStamp) return;
+    const context=this.replyContext(), w=this.view.workspace;
+    if (!context || !w || intent.viewEpoch!==this.epoch || context.epoch!==intent.epoch
+      || JSON.stringify(context.scope)!==JSON.stringify(intent.scope)
+      || this.replyAction(intent.messageId)!=="ready"
+      || visibleReplyRow(w.conversation.history,this.view.localHistoryStart,intent.messageId)?.role!==intent.sourceRole) {
+      this.failReplyRefresh(stamp); return;
+    }
+    const serial=++this.replyChooseSerial;
+    try {
+      const result=readReplyReference(await this.rpc.request<unknown>("workspace.session.replyPreview",
+        {...context.scope,epoch:intent.epoch,messageId:intent.messageId}));
+      if (this.replyRefreshIntent!==intent || serial!==this.replyChooseSerial || stamp!==this.replyStamp) return;
+      const current=this.view.workspace;
+      if (this.replyContext()?.key===context.key && result?.state==="available" && result.messageId===intent.messageId
+        && result.sourceRole===intent.sourceRole && current
+        && visibleReplyRow(current.conversation.history,this.view.localHistoryStart,intent.messageId)?.role===intent.sourceRole
+        && this.replyAction(intent.messageId)==="ready") {
+        this.replyRefreshIntent=undefined;
+        this.update({replySelection:{scope:context.key,epoch:intent.epoch,reference:result},replyChoosing:false,replyNotice:null});return;
+      }
+    } catch { /* An unconfirmed preview never restores old text. */ }
+    if (this.replyRefreshIntent===intent && serial===this.replyChooseSerial) this.failReplyRefresh(stamp);
   }
   closeReplyView(): void { this.invalidateReplyView(false); }
   cancelReply(): void {
-    ++this.replyChooseSerial;
+    ++this.replyChooseSerial; this.replyRefreshIntent=undefined;
     this.update({replySelection:null,replyChoosing:false,replyNotice:null});
   }
   async prepareReplyIndex(): Promise<void> {
@@ -461,6 +501,7 @@ export class WorkspaceDevModel {
   async chooseReply(id:string): Promise<boolean> {
     const context=this.replyContext();
     if (!context?.epoch || this.replyAction(id)!=="ready") return false;
+    this.replyRefreshIntent=undefined;
     const serial=++this.replyChooseSerial;
     this.update({replySelection:null,replyChoosing:true,replyNotice:null});
     try {
@@ -664,11 +705,19 @@ export class WorkspaceDevModel {
     }
   }
   private apply(snapshot: WorkspaceDevSnapshot, replyReady = true): void {
-    if (this.view.workspace && this.view.workspace.resourceGeneration !== snapshot.resourceGeneration) { this.epoch++; this.clearPreview(); this.clearLiveTrace(); this.invalidateReplyView(false); }
+    if (this.view.workspace && this.view.workspace.resourceGeneration !== snapshot.resourceGeneration) {
+      const hadIntent=!!(this.replyRefreshIntent || this.view.replySelection || this.view.replyChoosing);
+      this.epoch++; this.clearPreview(); this.clearLiveTrace(); this.invalidateReplyView(false);
+      if (hadIntent) this.update({replyNotice:"changed"});
+    }
     if (this.preview && (snapshot.conversation.sessionId !== this.preview.sessionId
       || snapshot.conversation.runId === this.preview.runId && (!(["running", "draining"].includes(snapshot.conversation.state))
         || snapshot.conversation.history.slice(this.preview.historyStart).some(message => message.role === "assistant" && message.text)))) this.clearPreview();
-    if (this.view.workspace && this.view.workspace.conversation.sessionId !== snapshot.conversation.sessionId) this.invalidateReplyView(false);
+    if (this.view.workspace && this.view.workspace.conversation.sessionId !== snapshot.conversation.sessionId) {
+      const hadIntent=!!(this.replyRefreshIntent || this.view.replySelection || this.view.replyChoosing || this.view.replyNotice==="changed");
+      this.invalidateReplyView(false);
+      if (hadIntent) this.update({replyNotice:"changed"});
+    }
     const { liveTrace, ...conversation } = snapshot.conversation;
     replyReady = replyReady && this.supportsReplyTo() && replyRuntimeAllowed(snapshot);
     snapshot = { ...snapshot, conversation };
@@ -734,9 +783,14 @@ export class WorkspaceDevModel {
     this.refreshWait = new Promise<void>(resolve => { refreshed = resolve; });
     try {
       const snapshot = await this.rpc.request<WorkspaceDevSnapshot>("workspace.snapshot", { workspaceId, agentId });
-      if (epoch !== this.epoch) return; this.valid(snapshot, workspaceId, agentId); this.apply(snapshot, replyStamp === this.replyStamp && !this.refreshDirty);
-    } catch (error) { if (epoch === this.epoch) this.update(error instanceof WorkspaceRpcWaitError
-      ? { syncNotice: "ws.notice.syncing" } : { ...workspaceErrorState(error) }); }
+      if (epoch !== this.epoch) return; this.valid(snapshot, workspaceId, agentId);
+      const replyReady=replyStamp===this.replyStamp && !this.refreshDirty;
+      this.apply(snapshot,replyReady);
+      if (replyReady) await this.restoreReplyAfterRefresh(replyStamp);
+    } catch (error) { if (epoch === this.epoch) {
+      this.failReplyRefresh(replyStamp);
+      this.update(error instanceof WorkspaceRpcWaitError ? { syncNotice: "ws.notice.syncing" } : { ...workspaceErrorState(error) });
+    } }
     finally {
       refreshed();
       if (this.refreshEpoch === epoch) {
@@ -1554,8 +1608,8 @@ export class WorkspaceDevModel {
     const retained = this.pending.get(key);
     if (retained || this.questionPauses.has(key)) return;
     const selectedReply = this.view.replySelection;
-    if (this.view.replyChoosing) return;
-    if (this.view.replyNotice || selectedReply && (resume || answer || decision || followUpQuestionId
+    if (this.view.replyChoosing || this.view.replyNotice) return;
+    if (selectedReply && (resume || answer || decision || followUpQuestionId
       || selectedReply.scope !== this.replyViewKey() || this.replyAction(selectedReply.reference.messageId)!=="ready")) {
       this.update({replySelection:null, replyNotice:"stale"}); return;
     }
