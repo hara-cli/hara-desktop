@@ -7,7 +7,7 @@ import { runtimeCooldownRemaining } from "./runtime-failure";
 import { nativeSessionOriginAttempt, runtimeTurnFailure } from "./workspace-resume";
 import type { RuntimeStageReport } from "./runtime-stage-events";
 import type { WorkspaceDevModel, WorkspaceDevSnapshot } from "./workspace-dev-state";
-import { currentProviderFailure, currentRuntimeAdmission, currentWaitReport, deriveWaitingView, failureActions, timingFor, timingForRun, waitFailureKind, waitSnapshotPending,
+import { currentProviderFailure, currentRuntimeAdmission, currentWaitReport, deriveWaitingView, failureActions, scheduleStatusAction, timingFor, timingForRun, waitFailureKind, waitSnapshotPending,
   type TimingAction, type WaitConversation } from "./wait-timing";
 import "./wait-timing.css";
 import { WorkspaceTraceStatus, useWorkspaceLiveTrace } from "./WorkspaceLiveTrace";
@@ -160,9 +160,10 @@ export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings
   const canRetry = !busy && !view.pendingUnknown && !view.runtimeBlocked && w.conversation.resumeAdmission?.allowed === true;
   const providerAction = provider && (["subscription", "subscription_or_billing", "billing", "auth", "invalid_request"].includes(provider.kind)
     ? "change-connection" : canRetry && (provider.retryable || provider.kind === "unknown") ? "retry" : provider.kind === "network" ? "proxy-settings" : null);
-  const action = admission ? null : claude ? canRetry && (claude.retryable || claude.reason === "host_login_required") ? "retry" : null
+  const scheduleAction = !claude && !provider ? scheduleStatusAction(w.agents.some(agent => agent.agentId === w.selectedAgentId && agent.kind === "main"), report, admission?.reason, failureKind) : null;
+  const action = scheduleAction ?? (admission ? null : claude ? canRetry && (claude.retryable || claude.reason === "host_login_required") ? "retry" : null
     : provider ? providerAction : failureKind === "runtime_failed" && canRetry ? "retry"
-    : failureActions(failureKind, { canRetry, canNewSession: canNew, contextFull: w.conversation.nativeSession?.status === "new_session_required" })[0];
+    : failureActions(failureKind, { canRetry, canNewSession: canNew, contextFull: w.conversation.nativeSession?.status === "new_session_required" })[0]);
   const phaseText = folderWaiting ? t("ws.folderAccess.waiting") : derived.phase === "spawn" ? t("ws.trace.starting")
     : t(`ws.wait.${derived.phase}` as Parameters<T>[0], { name: friendlyTool(derived.activity?.toolName ?? null, t) });
   return <>

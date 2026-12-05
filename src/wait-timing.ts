@@ -4,7 +4,7 @@ import { isAgyToolRefusal, parseRuntimeFailure } from "./runtime-failure.ts";
 import type { WorkspaceDevSnapshot, WorkspaceDevView } from "./workspace-dev-state.ts";
 export type WaitConversation = WorkspaceDevSnapshot["conversation"];
 export type WaitPhase = "idle" | "preparing" | "queued" | "spawn" | "recovering" | "thinking" | "tool" | "approval" | "question" | "output" | "finalizing" | "completed" | "failed" | "cancelled" | "unknown";
-export type TimingAction = "stop" | "login" | "retry" | "new-session" | "runtime-settings" | "proxy-settings" | "model-settings" | "change-connection" | "verify";
+export type TimingAction = "stop" | "login" | "retry" | "new-session" | "runtime-settings" | "proxy-settings" | "model-settings" | "change-connection" | "verify" | "schedule-status";
 export interface LocalWaitTiming {
   requestId: string; startedAtMs: number; lastEventAtMs: number; runId: string | null; attemptId: string | null;
   accepted: boolean; unknown: boolean; dispatchElapsedMs: number | null; repliedElapsedMs: number | null; completedElapsedMs: number | null;
@@ -240,6 +240,12 @@ export function timingSummary(report: RuntimeStageReport, timing?: MessageTiming
     prepareMs: diff("T1", "T3"), startupMs: spawn.length ? spawn.reduce((n, row) => n + row.durationMs!, 0) : null,
     firstTokenMs: diff("T4", "T5"), generationMs: diff("T5", "T8"),
     toolMs: measuredTools.length ? measuredTools.reduce((n, row) => n + row.durationMs!, 0) : null, toolCalls: tools.length, finalizeMs: diff("T8", "T9") };
+}
+/** The status shortcut is available only for native permission-refusal context, not arbitrary failures. */
+export function scheduleStatusAction(main: boolean, report: RuntimeStageReport | undefined, reason: unknown, failureKind: RuntimeStageFailure | null): TimingAction | null {
+  return main && report?.runtime.id === "agy" && failureKind === "runtime_permission_denied"
+    && (isAgyToolRefusal(reason) || reason === undefined && report.events.some(event => event.kind === "spawn" && event.phase === "end" && event.outcome === "completed"))
+    ? "schedule-status" : null;
 }
 export function failureActions(kind: RuntimeStageFailure | null, options: { unknown?: boolean; canRetry?: boolean; canNewSession?: boolean; contextFull?: boolean } = {}): TimingAction[] {
   if (options.unknown) return ["verify", "runtime-settings"];

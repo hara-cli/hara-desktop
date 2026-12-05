@@ -13,7 +13,7 @@ const require = createRequire(import.meta.url);
 const bundled = await build({ stdin: { contents: 'export * from "./src/WorkspaceUserQuestion.tsx";export * from "./src/WorkspaceRpcErrorNotice.tsx";export * from "./src/WorkspaceTaskRecovery.tsx";export * from "./src/WorkspaceLocalChannels.tsx";export * from "./src/WorkspaceClosedInteraction.tsx";', resolveDir: fileURLToPath(new URL("../", import.meta.url)), loader: "tsx" },
   bundle: true, format: "cjs", platform: "node", jsx: "automatic", external: ["react"], loader: { ".css": "empty", ".svg": "dataurl" }, write: false });
 const module = { exports: {} }; new Function("require", "module", "exports", bundled.outputFiles[0].text)(require, module, module.exports);
-const { WorkspaceRpcErrorNotice, WorkspaceUserQuestion, WorkspaceAsyncQuestions, WorkspaceQuestionOptions, WorkspaceTaskActivity, WorkspaceTaskRecovery, LocalChannelThread, WorkspaceClosedInteraction, WorkspaceToolFailureDetails } = module.exports;
+const { WorkspaceRpcErrorNotice, WorkspaceUserQuestion, WorkspaceAsyncQuestions, WorkspaceQuestionOptions, WorkspaceTaskActivity, WorkspaceTaskRecovery, LocalChannelThread, WorkspaceClosedInteraction, WorkspaceToolFailureDetails, useInteractionSlots } = module.exports;
 const { createElement: h } = require("react"), { renderToStaticMarkup: render } = require("react-dom/server");
 const q = { id: "question-1", reason: "lookup_missing", question: "Which <colleague> & item?", options: ["Alpha <script>", "Beta"], taskId: "task-1", runId: "run-1" };
 const conversation = { state: "awaiting_user", taskState: "paused", pendingQuestion: q, resumeAdmission: { allowed: true, reason: null } };
@@ -533,4 +533,36 @@ test("historical terminal questions are retained for stale checks, not displayed
   assert.deepEqual(currentRunClosedInteractions(rows,"new-run"),[now]);
   assert.deepEqual(currentRunClosedInteractions(rows,null),[]);
   assert.ok(rows.some(row=>row.requestId==="old-q"));
+});
+
+
+test("mounted interaction slots close only cards actually committed in the same run", async t => {
+  let JSDOM;
+  try { JSDOM = (process.env.HARA_TEST_JSDOM_PATH ? require(process.env.HARA_TEST_JSDOM_PATH) : require("jsdom")).JSDOM; }
+  catch { t.skip("set HARA_TEST_JSDOM_PATH for the real mounted React check"); return; }
+  const dom = new JSDOM("<!doctype html><div id='root'></div>");
+  const saved = Object.fromEntries(["window","document","IS_REACT_ACT_ENVIRONMENT"].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]));
+  globalThis.window=dom.window;globalThis.document=dom.window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true;
+  const {act}=require("react"), {createRoot}=require("react-dom/client");
+  const root=createRoot(dom.window.document.getElementById("root"));
+  function Slots({scope,live,closed}) {
+    const rows=[...closed.map(id=>h("p",{key:id,"data-closed":id},id+" closed")), ...live.map(id=>h("p",{key:id,"data-live":id},id+" live"))];
+    return h("section",null,...useInteractionSlots(scope,rows,new Set(closed)));
+  }
+  async function show(scope,live,closed) {
+    await act(async()=>{root.render(h(Slots,{scope,live,closed}));});
+    return [...document.querySelectorAll("[data-closed]")].map(e=>e.dataset.closed);
+  }
+  try {
+    assert.deepEqual(await show("same-session:run-1",[],["never-mounted"]),[]);
+    assert.deepEqual(await show("same-session:run-1",["question"],[]),[]);
+    assert.equal(document.querySelector("[data-live]").dataset.live,"question");
+    assert.deepEqual(await show("same-session:run-1",[],["never-mounted","question"]),["question"]);
+    assert.deepEqual(await show("same-session:run-2",[],["question"]),[]);
+    assert.deepEqual(await show("other-session:run-2",[],["question"]),[]);
+  } finally {
+    await act(async()=>root.unmount());
+    dom.window.close();
+    for(const [key,desc] of Object.entries(saved)) {if(desc)Object.defineProperty(globalThis,key,desc);else delete globalThis[key];}
+  }
 });

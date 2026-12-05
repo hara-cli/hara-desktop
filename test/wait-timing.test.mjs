@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";
-import { LocalWaitClock, waitScope, deriveWaitingView, timingSummary, timingVerified, failureActions, currentRuntimeAdmission, currentWaitReport, waitSnapshotPending } from "../src/wait-timing.ts";
+import { LocalWaitClock, waitScope, deriveWaitingView, timingSummary, timingVerified, failureActions, scheduleStatusAction, currentRuntimeAdmission, currentWaitReport, waitSnapshotPending } from "../src/wait-timing.ts";
 import { WorkspaceDevModel } from "../src/workspace-dev-state.ts";
 import { RATE_LIMIT_WAIT_CAPABILITY, readRateLimit } from "../src/workspace-rate-limit.ts";
 import { localInteractionClock } from "../src/workspace-interaction-lifecycle.ts";
@@ -548,4 +548,18 @@ test("agy native refusal requires a negotiated current terminal report with actu
     assert.equal(currentRuntimeAdmission({workspace},[{...stage,runId:uuid(99)}],true,false),null);
   }
   assert.deepEqual(failureActions("runtime_permission_denied"),[]);
+});
+
+
+test("main agy permission failure offers only a schedule-status navigation shortcut", () => {
+  const stage=report({state:"error",errorKind:"runtime_permission_denied",runtime:{id:"agy",loginSource:"host",version:"1.5.25",model:null,effort:null},
+    events:[event({kind:"spawn",phase:"end",outcome:"completed",call:null})]});
+  assert.equal(scheduleStatusAction(true,stage,"agy_controlled_permission_cancelled","runtime_permission_denied"),"schedule-status");
+  assert.equal(scheduleStatusAction(true,stage,"agy_native_scheduler_forbidden","runtime_permission_denied"),"schedule-status");
+  assert.equal(scheduleStatusAction(true,stage,undefined,"runtime_permission_denied"),"schedule-status");
+  assert.equal(scheduleStatusAction(false,stage,"agy_controlled_permission_cancelled","runtime_permission_denied"),null);
+  assert.equal(scheduleStatusAction(true,stage,"prompt_reference_refused","runtime_permission_denied"),null);
+  assert.equal(scheduleStatusAction(true,stage,undefined,"runtime_network"),null);
+  assert.equal(scheduleStatusAction(true,{...stage,events:[]} ,undefined,"runtime_permission_denied"),null);
+  assert.equal(scheduleStatusAction(true,{...stage,runtime:{...stage.runtime,id:"claude"}} ,undefined,"runtime_permission_denied"),null);
 });
