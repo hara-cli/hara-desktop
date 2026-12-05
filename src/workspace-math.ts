@@ -1,4 +1,5 @@
 import type DOMPurify from "dompurify";
+import { KATEX_CSS_CLASSES } from "./generated/katex-classes.ts";
 
 export const MATH_MARKER = "data-hara-math-token";
 export const MATH_MAX_BYTES = 4 * 1024;
@@ -75,33 +76,18 @@ export const MATH_ALLOWED_ATTR = [
   "xmlns", "display", "encoding", "mathvariant", "stretchy", "fence", "separator",
   "lspace", "rspace", "accent", "accentunder", "columnalign", "rowspacing",
   "columnspacing", "displaystyle", "scriptlevel",
+  "linethickness", "notation", "minsize", "maxsize", "symmetric", "voffset", "depth", "mathcolor",
 ] as const;
 
 export const MATH_FORBID_ATTR = [
   "href", "xlink:href", "src", "action", "formaction",
 ] as const;
 
-// Closed whitelist of KaTeX class tokens & safe prefixes (blocks Desk's hd-*, wsd-*, md-* classes).
-const KATEX_CLASS_EXACT = new Set([
-  "katex", "katex-display", "katex-html", "katex-mathml", "base", "strut", "pstrut",
-  "mord", "mbin", "mrel", "mopen", "mclose", "mpunct", "minner", "mop", "mspace",
-  "msupsub", "mfrac", "frac-line", "mfrac-line", "vlist", "vlist-t", "vlist-t2", "vlist-r", "vlist-s",
-  "sizing", "fontsize-ensurer", "rlap", "llap", "clap", "fix",
-  "textbf", "textit", "textrm", "textsf", "texttt", "textnormal", "text",
-  "mathbf", "mathit", "mathrm", "mathsf", "mathtt", "mathcal", "mathbb", "mathfrak", "mathscr", "boldsymbol",
-  "mathnormal", "mathdefault", "mainrm", "amsrm", "mathscr", "cjk_fallback", "hangul_fallback", "cyrillic_fallback",
-  "delimsizing", "mult", "nulldelimiter", "delimcenter", "op-symbol", "small-op", "large-op", "op-limits",
-  "accent", "accent-body", "accent-vec", "accent-full", "overlay",
-  "sqrt", "sqrt-sign", "root", "overline", "overline-line", "underline", "underline-line",
-  "sout", "phase", "boxpad", "fbox", "colorbox", "fcolorbox", "enclosing",
-  "mtable", "arraycolsep", "vertical-separator", "hline", "hdashline",
-  "svg-align", "hide-tail", "stretchy", "stretchy-svg", "x-arrow", "x-arrow-pad",
-  "tag", "eqn-num", "newline", "rule", "vlist-t", "mtight", "mrel",
-  "boldsymbol", "tt", "sf", "rm", "it", "bf",
+// Structural/semantic KaTeX atom classes emitted by katex.mjs that are not standalone CSS selectors.
+const KATEX_STRUCTURAL_CLASSES = new Set([
+  "mord", "mbin", "mrel", "mopen", "mclose", "mpunct", "minner", "mop",
+  "mtight", "nobreak", "colorbox", "vbox", "thinbox", "inner",
 ]);
-
-const KATEX_CLASS_PATTERN =
-  /^(?:katex(?:-[a-z0-9-]+)?|reset-size\d+|size\d+|col-align-[lcr]|delimsizing|vlist-[a-z0-9]+|halfarrow-[lr]|stretchy|small-op|large-op|op-symbol|mord|mbin|mrel|mopen|mclose|mpunct|minner|mop|mspace|msupsub|mfrac|mtight)$/u;
 
 const DESK_RESERVED_CLASS = /^(?:hd|wsd|md|hs)-/u;
 
@@ -109,7 +95,7 @@ export function sanitizeMathClass(raw: string): string {
   const kept: string[] = [];
   for (const token of raw.trim().split(/\s+/u)) {
     if (!token || DESK_RESERVED_CLASS.test(token)) continue;
-    if (KATEX_CLASS_EXACT.has(token) || KATEX_CLASS_PATTERN.test(token)) kept.push(token);
+    if (KATEX_CSS_CLASSES.has(token) || KATEX_STRUCTURAL_CLASSES.has(token)) kept.push(token);
   }
   return kept.join(" ");
 }
@@ -192,12 +178,18 @@ export function sanitizeMathHtml(rawHtml: string, purify: typeof DOMPurify): str
         const parent = walker.currentNode.parentElement;
         // KaTeX itself inserts a single ZWSP strut inside <span class="vlist-s"> for fraction/root alignment.
         if (text === "\u200B" && parent?.tagName === "SPAN" && parent.className === "vlist-s") continue;
-        if (hasUnsafeMathText(text)) return null;
+        // KaTeX's hidden MathML subtree (<math>) legitimately emits invisible math operators U+2061–U+2064
+        // (e.g. function application for \sin/\log/\lim/\max/\det/\operatorname, invisible separator for \!).
+        const effective = parent?.closest("math") ? text.replace(/[\u2061-\u2064]/gu, "") : text;
+        if (hasUnsafeMathText(effective)) return null;
       }
       return template.innerHTML;
     }
-    // Non-DOM fallback check (allowing only KaTeX's exact vlist-s ZWSP strut)
-    if (hasUnsafeMathText(sanitized.replace(/<span class="vlist-s">\u200B<\/span>/g, ""))) return null;
+    // Non-DOM fallback check (allowing only KaTeX's vlist-s ZWSP strut and U+2061–U+2064 inside <math>...</math>)
+    const scrubbed = sanitized
+      .replace(/<span class="vlist-s">\u200B<\/span>/g, "")
+      .replace(/<math\b[\s\S]*?<\/math>/g, block => block.replace(/[\u2061-\u2064]/gu, ""));
+    if (hasUnsafeMathText(scrubbed)) return null;
     return sanitized;
   } catch {
     return null;
