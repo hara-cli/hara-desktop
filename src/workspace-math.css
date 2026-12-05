@@ -1,0 +1,61 @@
+.wsd-math {
+  color: inherit;
+  contain: layout paint;
+  isolation: isolate;
+  unicode-bidi: isolate;
+  max-width: 100%;
+}
+
+.wsd-math-inline {
+  display: inline-block;
+  max-height: 12em;
+  overflow: hidden;
+  overflow: clip;
+  vertical-align: baseline;
+}
+
+.wsd-math-block-wrap {
+  position: relative;
+  margin: 0.75em 0;
+  max-width: 100%;
+}
+
+.wsd-math-block {
+  display: block;
+  max-height: 28em;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overflow-y: clip;
+  padding: 0.5em 0.25em;
+  text-align: center;
+}
+
+.wsd-math-block:focus-visible {
+  outline: 2px solid var(--hara-accent, #7c5cff);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.wsd-math-copy {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.wsd-math-block-wrap:hover .wsd-math-copy,
+.wsd-math-block-wrap:focus-within .wsd-math-copy {
+  opacity: 1;
+}
+
+.wsd-math-fallback-note {
+  margin: 0 0 0.25em;
+  font-size: 0.85em;
+  color: var(--hara-text-secondary, inherit);
+}
+
+.wsd-math-fallback-source {
+  margin: 0;
+  overflow-x: auto;
+}

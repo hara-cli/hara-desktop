@@ -2295,5 +2295,10 @@
   "ws.subtasks.tool.command": "正在运行命令",
   "ws.subtasks.tool.ask": "在问你问题",
   "ws.subtasks.tool.memory": "正在查阅记忆",
-  "ws.subtasks.tool.generic": "正在做"
+  "ws.subtasks.tool.generic": "正在做",
+  "ws.math.blockRegion": "数学公式",
+  "ws.math.copySource": "复制公式源码",
+  "ws.math.limit": "公式过长未渲染，已显示源码。",
+  "ws.math.timeout": "公式渲染超时，已显示源码。",
+  "ws.math.unsupported": "公式包含不支持的语法，已显示源码。"
 }

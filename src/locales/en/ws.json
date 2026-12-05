@@ -2295,5 +2295,10 @@
   "ws.subtasks.tool.command": "Running a command",
   "ws.subtasks.tool.ask": "Asking you a question",
   "ws.subtasks.tool.memory": "Checking memory",
-  "ws.subtasks.tool.generic": "Working"
+  "ws.subtasks.tool.generic": "Working",
+  "ws.math.blockRegion": "Mathematical formula",
+  "ws.math.copySource": "Copy LaTeX",
+  "ws.math.limit": "Formula is too long to render; showing source.",
+  "ws.math.timeout": "Formula took too long to render; showing source.",
+  "ws.math.unsupported": "Formula uses unsupported syntax; showing source."
 }

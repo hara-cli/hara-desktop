@@ -1,6 +1,7 @@
-import { marked, type Token } from "marked";
+import { type Token } from "marked";
 import { DIAGRAMS_PER_REPLY } from "./workspace-diagram.ts";
 import { isCompleteWorkspaceDiagram } from "./workspace-diagram-markdown.ts";
+import { isCompleteWorkspaceMathBlock, lexWorkspaceMath } from "./workspace-math-markdown.ts";
 import type { makeT } from "./i18n";
 import type { SyntaxToken } from "./workspace-syntax";
 import { MAX_WORKSPACE_CODE_BYTES, requestWorkspaceSyntax, workspaceCodeTooLong } from "./workspace-syntax-client.ts";
@@ -168,12 +169,13 @@ export type WorkspaceRichStreamSection = { text: string; tokens: Token[]; render
 /** Preserve reference resolution across sections while giving each complete block its own Markdown root. */
 export function workspaceRichStreamSections(prefix: string): WorkspaceRichStreamSection[] {
   if (!prefix) return [];
-  const tokens = marked.lexer(prefix, { gfm: true, breaks: true });
+  const tokens = lexWorkspaceMath(prefix);
   const sections: WorkspaceRichStreamSection[] = [];
   let start = 0;
   let diagrams = 0;
   for (const [index, token] of tokens.entries()) {
-    if (token.type !== "table" && (token.type !== "code" || !codeFenceClosed(token.raw))) continue;
+    const isMathBlock = isCompleteWorkspaceMathBlock(token);
+    if (!isMathBlock && token.type !== "table" && (token.type !== "code" || !codeFenceClosed(token.raw))) continue;
     const diagram = isCompleteWorkspaceDiagram(token);
     if (diagram) diagrams++;
     const group = tokens.slice(start, index + 1);
@@ -189,13 +191,15 @@ export function workspaceRichStreamSections(prefix: string): WorkspaceRichStream
 
 /** During streaming, render only complete rich blocks. The unfinished suffix stays text. */
 export function workspaceRichStreamBoundary(text: string): number {
-  if (text.length > MAX_WORKSPACE_CODE_BYTES || !text.includes("\n") || !/[~`|]/.test(text)) return 0;
+  if (text.length > MAX_WORKSPACE_CODE_BYTES || !text.includes("\n") || !/[~`|$]/.test(text)) return 0;
   let offset = 0, boundary = 0;
   let tokens;
-  try { tokens = marked.lexer(text, { gfm: true }); } catch { return 0; }
+  try { tokens = lexWorkspaceMath(text); } catch { return 0; }
   for (const token of tokens) {
     offset += token.raw.length;
-    if (token.type === "code") {
+    if (isCompleteWorkspaceMathBlock(token)) {
+      boundary = offset;
+    } else if (token.type === "code") {
       const closed = codeFenceClosed(token.raw);
       if (closed === null) continue;
       if (!closed) break;
@@ -203,6 +207,9 @@ export function workspaceRichStreamBoundary(text: string): number {
     } else if (token.type === "table") {
       if (!/\n[ \t]*\n[ \t]*$/.test(token.raw) && !/^\n[ \t]*\n/.test(text.slice(offset)) && offset >= text.trimEnd().length) break;
       boundary = offset;
+    } else if (/^ {0,3}\$\$/.test(token.raw)) {
+      // Unclosed $$ block stays plain text until closed.
+      break;
     }
   }
   return boundary;
