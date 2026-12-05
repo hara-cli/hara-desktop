@@ -20,6 +20,8 @@ fn main() {
         std::env::var_os("HARA_FORMAL_PREVIEW_CLOSED").as_deref(),
         std::env::var_os("CARGO_FEATURE_WORKSPACE_FILE_LINKS_P2").is_some(),
         local,
+        std::env::var_os("CARGO_ENCODED_RUSTFLAGS").as_deref(),
+        std::env::var_os("RUSTFLAGS").as_deref(),
     )
     .expect("formal preview gate");
 

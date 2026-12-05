@@ -70,16 +70,16 @@ test("formal callers pin the marker at the workflow/build boundary and gate ever
   for (const file of [".github/workflows/build.yml", ".github/workflows/prepackage.yml"]) {
     const workflow = read(file);
     assert.match(workflow, /^env:\n[^\n]*\n  HARA_FORMAL_PREVIEW_CLOSED: "1"$/m);
-    assert.match(workflow, /git -C "\$CLI_DIR" checkout --quiet --detach "\$CLI_SHA"\n          node scripts\/check-formal-preview-core\.mjs "\$CLI_DIR" "\$CLI_SHA"/);
+    assert.match(workflow, /git -C "\$CLI_DIR" checkout --quiet --detach "\$CLI_SHA"\n          node scripts\/check-formal-preview-core\.mjs "\$CLI_DIR" "\$CLI_SHA"$/m);
     assert.match(workflow, /npm ci\n          node "\$GITHUB_WORKSPACE\/scripts\/check-formal-preview-core\.mjs" "\$CLI_DIR" "\$CLI_SHA"\n          npm run build/);
   }
   const refresh = read("scripts/refresh-sidecar.sh");
-  assert.match(refresh, /node "\$DESKTOP_ROOT\/scripts\/check-formal-preview-core\.mjs" "\$BUILD_CLI" "\$TAG_COMMIT"/);
+  assert.match(refresh, /node "\$DESKTOP_ROOT\/scripts\/check-formal-preview-core\.mjs" "\$BUILD_CLI" "\$TAG_COMMIT"$/m);
   assert.match(refresh, /node "\$DESKTOP_ROOT\/scripts\/check-formal-preview-core\.mjs" "\$BUILD_CLI" "\$SOURCE_COMMIT"\n    npm run build/);
   assert.match(read("scripts/build-mac-signed.sh"), /^export HARA_FORMAL_PREVIEW_CLOSED=1$/m);
   const rust = read("src-tauri/build.rs");
   assert.match(rust, /cargo:rerun-if-env-changed=HARA_FORMAL_PREVIEW_CLOSED/);
-  assert.match(rust, /formal_preview_gate::check\(\s*std::env::var_os\("HARA_FORMAL_PREVIEW_CLOSED"\)\.as_deref\(\),\s*std::env::var_os\("CARGO_FEATURE_WORKSPACE_FILE_LINKS_P2"\)\.is_some\(\),\s*local,\s*\)\s*\.expect\("formal preview gate"\)/);
+  assert.match(rust, /formal_preview_gate::check\(\s*std::env::var_os\("HARA_FORMAL_PREVIEW_CLOSED"\)\.as_deref\(\),\s*std::env::var_os\("CARGO_FEATURE_WORKSPACE_FILE_LINKS_P2"\)\.is_some\(\),\s*local,\s*std::env::var_os\("CARGO_ENCODED_RUSTFLAGS"\)\.as_deref\(\),\s*std::env::var_os\("RUSTFLAGS"\)\.as_deref\(\),\s*\)\s*\.expect\("formal preview gate"\)/);
   assert.match(rust, /let local = std::env::var_os\("CARGO_FEATURE_WORKSPACE_PREVIEW_LOCAL_B"\)\.is_some\(\);/);
   assert(rust.indexOf("formal_preview_gate::check") < rust.indexOf("if preview {"));
 });
