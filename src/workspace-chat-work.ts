@@ -158,8 +158,9 @@ export function parseConversationWork(value: unknown, report: RuntimeStageReport
   const commands = commandRuns ? workCommands(value.commands, report) : undefined;
   if (Object.hasOwn(value, "commands") && !commands) return null;
   const searches = webSearch && Object.hasOwn(value, "webSearches") ? parseWebSearches(value.webSearches, report) : undefined;
-  if (Object.hasOwn(value, "webSearches") && !searches) return null;
-  // A malformed citation is never linked. Retain independently verified source rows.
+  // A malformed web extension must not erase independently verified tools, changes or commands.
+  // Drop the entire unverified web projection (including its citations), never select a subset.
+  // A malformed citation alone is never linked. Retain independently verified source rows.
   const markers = searches && Object.hasOwn(value, "webCitationMarkers")
     ? parseWebMarkers(value.webCitationMarkers, searches, report, replyText) : undefined;
   const result: ConversationWork = { version: 1, attemptId: value.attemptId, tools,

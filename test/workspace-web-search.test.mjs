@@ -97,3 +97,21 @@ test("r2 search step retains its own provenance, hides number ambiguity, and ded
   assert.ok(t("ws.web.queryHidden"));assert.ok(t("ws.web.truncated"));
  }
 });
+
+test("an invalid source drops only the unverified web extension and retains other authenticated work",()=>{
+ const attemptId="10000000-0000-4000-8000-000000000001";
+ const events=[...report.events,{seq:3,kind:"tool_call",phase:"end",source:"host",toolName:"workspace_memory_search",outcome:"completed"}];
+ const done={state:"completed",attemptId,events};
+ const baseline={version:1,attemptId,tools:[{endSeq:3,query:"Checked notes"}],
+   changeSet:{files:[{root:"a".repeat(64),rel:"note.md",kind:"modify",adds:1,dels:0,omitted:"large"}],moreFiles:0,copyable:false}};
+ const good={...baseline,webSearches:[step],webCitationMarkers:[{n:1,start:0,end:3}]};
+ assert.deepEqual(parseConversationWork(good,done,false,false,true,"[1]")?.webSearches,[step]);
+ const badSource={...source,n:2,url:"https://localhost/",domain:"localhost"};
+ for(const bad of [{...good,webSearches:[{...step,sources:[source,badSource]}]},
+   {...good,webSearches:[{...step,extra:"forged"}]}, {...good,webSearches:[]}]){
+   assert.deepEqual(parseConversationWork(bad,done,false,false,true,"[1]"),baseline);
+ }
+ assert.equal(parseConversationWork(good,done,false,false,false,"[1]"),null);
+ const malformedBase={...good,tools:[{endSeq:99,query:"forged"}]};
+ assert.equal(parseConversationWork(malformedBase,done,false,false,true,"[1]"),null);
+});

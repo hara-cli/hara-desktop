@@ -1,4 +1,4 @@
-// Draft based on Core a56ae12; no network or opener side effects in parsing.
+// Verified web-search projection; parsing has no network or opener side effects.
 export const CHAT_WORK_WEB_SEARCH_CAPABILITY = "workspace.chat-work.web-search.v1";
 export const LIVE_WEB_SEARCH_CAPABILITY = "workspace.live-trace.web-search.v1";
 export const WEB_HIDDEN = "\u2063HIDDEN\u2063";
