@@ -1,4 +1,5 @@
 import { parseWebSearches, type WebSearchStep } from "./workspace-web-search.ts";
+import { parseSubtaskProjection, type WorkSubtaskItem } from "./workspace-chat-subtasks.ts";
 import type { WorkCommandRun, WorkToolDetail } from "./workspace-chat-work.ts";
 import { isSafeRuntimeTargetLabel, parseRuntimeStageReport, runtimeStageActivities, type RuntimeStageReport } from "./runtime-stage-events.ts";
 
@@ -32,6 +33,8 @@ export interface WorkspaceLiveTrace {
   reasoningSummary?: PublicReasoningSummary;
   plan?: WorkspaceLivePlan;
   webSearches?: WebSearchStep[];
+  subtasks?: WorkSubtaskItem[];
+  moreSubtasks?: number;
 }
 const object = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -69,7 +72,7 @@ export function latestReasoningSentence(text: string): string {
   return parts?.pop()?.trim() ?? "";
 }
 
-export function parseWorkspaceLiveTrace(value: unknown, allowSummary = false, allowPlan = false, allowWebSearch = false): WorkspaceLiveTrace | null {
+export function parseWorkspaceLiveTrace(value: unknown, allowSummary = false, allowPlan = false, allowWebSearch = false, allowSubtasks = false): WorkspaceLiveTrace | null {
   const row = object(value);
   const report = parseRuntimeStageReport(row?.report);
   if (!row || !report || !oneOf(PHASES, row.phase) || (row.waitingFor !== null && !oneOf(WAITS, row.waitingFor))
@@ -101,8 +104,12 @@ export function parseWorkspaceLiveTrace(value: unknown, allowSummary = false, al
   const summary = allowSummary && (report.runtime.id === "codex" || report.runtime.id === "pi") ? publicSummary(row.reasoningSummary) : undefined;
   const plan = allowPlan && running && row.delivery === "live" && report.runtime.id === "kimi" ? currentPlan(row.plan) : undefined;
   const searches = allowWebSearch && running && row.delivery === "live" ? parseWebSearches(row.webSearches, report) : null;
+  const subtasks = allowSubtasks && running && row.delivery === "live" && Object.hasOwn(row, "subtasks")
+    ? parseSubtaskProjection(row.subtasks, Object.hasOwn(row, "moreSubtasks") ? row.moreSubtasks : undefined, "live")
+    : null;
   return { report, delivery: row.delivery, elapsedMs: row.elapsedMs, phase: row.phase, waitingFor: row.waitingFor, active,
-    ...(summary ? { reasoningSummary: summary } : {}), ...(plan ? { plan } : {}), ...(searches ? { webSearches: searches } : {}) };
+    ...(summary ? { reasoningSummary: summary } : {}), ...(plan ? { plan } : {}), ...(searches ? { webSearches: searches } : {}),
+    ...(subtasks ? { subtasks: subtasks.subtasks, ...(subtasks.moreSubtasks !== undefined ? { moreSubtasks: subtasks.moreSubtasks } : {}) } : {}) };
 }
 
 const TOOL_ACTIONS = {

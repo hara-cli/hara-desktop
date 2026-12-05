@@ -4,6 +4,7 @@ import { approvalExpired, closedInteractions, interactionInstant, localInteracti
 import { WorkspaceConnectionResume } from "./WorkspaceConnectionResume";
 import { agentAvatarAccent, agentConversationAccent } from "./agent-visual";
 import { WorkspaceAgentAppearance } from "./WorkspaceAgentAvatar";
+import type { SubtaskColleagueStatus } from "./workspace-chat-subtasks";
 import { WorkspaceReplyBar } from "./WorkspaceReplyBar";
 import { isReplyTranscriptRow, readReplyReference, replyActionForRow, replyId, replyTargetLocation, type ReplyReference } from "./workspace-reply-to";
 import { WorkspaceMessage } from "./WorkspaceMessage";
@@ -207,11 +208,12 @@ function SettledApprovalCard({ state, name, agentId, t, locale, onOpenAgent }: {
     <p>{t(copy, { name: label })}</p>
   </section>;
 }
-export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en", showAuthor = false, previousMessageAt: initialMessageAt, preserveLatestReply = true, detailed = false, stages = [], historyOffset = 0, onViewLog, conversation, hiddenFailureAttemptId, contextCompactions, compactions = contextCompactions ?? [], fileLinksModel, chatWorkModel, replyModel, onReplyFocus, onReplyJump, highlightedReplyId }: {
+export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en", showAuthor = false, previousMessageAt: initialMessageAt, preserveLatestReply = true, detailed = false, stages = [], historyOffset = 0, onViewLog, conversation, hiddenFailureAttemptId, contextCompactions, compactions = contextCompactions ?? [], fileLinksModel, chatWorkModel, replyModel, onReplyFocus, onReplyJump, highlightedReplyId, colleagueStatuses }: {
   locale?: string; showAuthor?: boolean; preserveLatestReply?: boolean; previousMessageAt?: string; media?: WorkspaceMediaAccess; onOpenAgent?: (id: string) => void; conversation?: WaitConversation; contextCompactions?: readonly ContextCompactionView[]; compactions?: readonly ContextCompactionView[];
   hiddenFailureAttemptId?: string;
   fileLinksModel?: WorkspaceDevModel;
   chatWorkModel?: WorkspaceDevModel;
+  colleagueStatuses?: ReadonlyMap<string, SubtaskColleagueStatus>;
   replyModel?:WorkspaceDevModel; onReplyFocus?:()=>void; onReplyJump?:(id:string)=>void; highlightedReplyId?:string;
   history: WorkspaceDevMessage[]; agent?: WorkspaceDevAgent; t: Translate; detailed?: boolean; stages?: RuntimeStageReport[];
   historyOffset?: number; onViewLog?: (report: RuntimeStageReport) => void;
@@ -307,7 +309,7 @@ export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en
     }
 
     const renderMessage = (body: ReactNode, documentCards?: ReactNode) =>
-      <WorkspaceMessage text={text} user={message.role === "user"} continuation={continuation} showAuthor={showAuthor} agent={agent} locale={locale} t={t} collapseLong={!preserveLatestReply || index !== latestReply} onViewLog={report && onViewLog ? () => onViewLog(report) : undefined}
+      <WorkspaceMessage text={text} user={message.role === "user"} continuation={continuation} showAuthor={showAuthor} agent={agent} agents={chatWorkModel?.getSnapshot().workspace?.agents} colleagueStatuses={colleagueStatuses} locale={locale} t={t} collapseLong={!preserveLatestReply || index !== latestReply} historical={index !== latestReply} onSelectAgent={onOpenAgent} onViewLog={report && onViewLog ? () => onViewLog(report) : undefined}
         work={report && !showAuthor ? { report, historyIndex: index + historyOffset, model: chatWorkModel } : undefined} documentCards={documentCards}
         replyReference={quote} replyEarlier={earlier} replyNotLoaded={notLoaded} replyMessageId={durableId} replyHighlight={!!durableId && highlightedReplyId===durableId}
         quoteAction={quoteAction} onReply={quoteAction==="ready" && durableId && replyModel?()=>{
@@ -480,6 +482,16 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   const colleagues = useMemo(() => agents.filter(row => row.kind === "colleague" && row.state !== "archived"), [agents]);
   // readOverview admits only the controller's own snapshot object; the localized projection is a renderer-only copy.
   const shell = useWorkspaceOverview(model, rawView.workspace);
+  const colleagueStatuses = useMemo(
+    () => shell.loading ? undefined : new Map<string, SubtaskColleagueStatus>(shell.snapshots.map(row => [row.selectedAgentId, {
+      agentId: row.selectedAgentId,
+      runId: row.conversation.runId,
+      taskState: row.conversation.taskState,
+      completionState: row.conversation.completion?.state ?? null,
+      hasPendingQuestion: Boolean(row.conversation.pendingQuestion),
+    }])),
+    [shell.loading, shell.snapshots],
+  );
   // Agent loading temporarily clears the snapshot. Keep view-only notices within this exact
   // Workspace generation; model/RPC methods still require a current authoritative snapshot.
   const retainedScope = useRef({ workspaceId: "", value: "" });
@@ -1046,6 +1058,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
               conversation={workspace.conversation} hiddenFailureAttemptId={pausedCard?.attemptId ?? runtimeAdmission?.report.attemptId ?? claudeOutcome?.report.attemptId ?? (compactWaitFailure || canShowLegacyRecovery ? waitReport?.attemptId : nativeOriginAttempt ?? undefined)} compactions={workspace.conversation.contextCompactions} stages={stageReports} historyOffset={view.localHistoryStart} onViewLog={openLog}
               fileLinksModel={!disconnected && !view.loading && model.fileLinkScope() ? model : undefined}
               chatWorkModel={!disconnected && !view.loading && model.chatWorkScope() ? model : undefined}
+              colleagueStatuses={colleagueStatuses}
               replyModel={replyPrivate && replyViewKey?model:undefined} onReplyFocus={()=>{if(currentReplyView.current===replyViewKey)input.current?.focus();}}
               onReplyJump={id=>void jumpToReply(id)} highlightedReplyId={replyHighlight?.key===replyViewKey?replyHighlight.id:undefined} />
             <WorkspaceOptimisticMessage model={model} t={t} />
