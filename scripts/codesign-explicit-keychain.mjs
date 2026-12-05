@@ -5,6 +5,8 @@ import { posix } from "node:path";
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
+import { previewContext, helperPath, prepareHelperSign, finishHelperSign,
+  beforeOuterSign, afterOuterSign, verifySignedNative } from "./preview-signing-state.mjs";
 const IDENTITY = "Developer ID Application: Wuxi Nanhara Technologies Co., Ltd. (4GMBSXJ67T)";
 export function explicitKeychainArgs(args, keychain) {
   const signIndexes = args.flatMap((arg, index) => arg === "-s" || arg === "--sign" ? [index] : []);
@@ -18,46 +20,15 @@ export function explicitKeychainArgs(args, keychain) {
   return ["--keychain", keychain, ...args];
 }
 
-// Build-only signing context. The controlled G3 distribution build entrance
-// will freeze these four values once; no runtime mode is selected here.
-// Until that entrance and the native source pin are reviewed, this path is unused.
+// Build-only signing context; never used by the application runtime.
 const ROLES = new Map([
   ["hara-preview-supervisor", "supervisor"],
   ["hara-preview-worker", "worker"],
 ]);
-const CONTEXT_KEYS = ["HARA_PREVIEW_SIGN_BUILD_ID", "HARA_PREVIEW_SIGN_APP",
-  "HARA_PREVIEW_SIGN_ARCH", "HARA_PREVIEW_SIGN_ENTITLEMENTS"];
-const normalizedAbsolute = value => typeof value === "string" && posix.isAbsolute(value)
-  && posix.normalize(value) === value && !/[\r\n\0]/u.test(value);
-function previewContext(env) {
-  const [id, app, arch, entitlements] = CONTEXT_KEYS.map(key => env[key]);
-  if (CONTEXT_KEYS.every(key => env[key] === undefined)) return null;
-  assert(/^[a-f0-9]{32}$/u.test(id ?? ""), "Invalid preview signing build-id");
-  assert(normalizedAbsolute(app) && posix.basename(app) === "Hara.app", "Invalid preview staging app");
-  assert(["arm64", "x86_64"].includes(arch), "Invalid preview signing architecture");
-  assert(normalizedAbsolute(entitlements), "Invalid preview entitlement path");
-  return { id, app, arch, entitlements };
-}
-function readArchitecture(path) {
-  const r = spawnSync("/usr/bin/lipo", ["-archs", path], { encoding: "utf8", timeout: 5000 });
-  assert(!r.error && r.status === 0 && !r.signal, "Preview architecture unconfirmed");
-  return r.stdout.trim();
-}
-function exactHelper(path, context, architecture) {
-  assert(normalizedAbsolute(path) && realpathSync(path) === path, "Noncanonical preview helper");
-  const st = lstatSync(path);
-  assert(st.isFile() && !st.isSymbolicLink() && st.nlink === 1 && st.uid === process.getuid()
-    && (st.mode & 0o7777) === 0o555, "Preview helper ownership or permissions unconfirmed");
-  assert.equal(architecture(path), context.arch, "Wrong preview helper architecture");
-  const after = lstatSync(path);
-  assert(after.dev === st.dev && after.ino === st.ino && after.mode === st.mode
-    && after.uid === st.uid && after.nlink === st.nlink && after.size === st.size
-    && after.mtimeMs === st.mtimeMs && after.ctimeMs === st.ctimeMs, "Preview helper changed during verification");
-}
 // The approved Tauri 2.11.4 Keychain::sign argv is a single literal target,
 // optional shared entitlement path. Refuse unexpected shapes rather than
 // accepting generic codesign options that could preserve old entitlements.
-export function previewSigningArgs(args, env, architecture = readArchitecture) {
+export function previewSigningArgs(args, env) {
   const original = explicitKeychainArgs(args, env.HARA_CODESIGN_KEYCHAIN);
   if (original.length === args.length) return original; // non-signing uses original behavior
   const named = args.filter(arg => ROLES.has(posix.basename(arg)));
@@ -65,7 +36,7 @@ export function previewSigningArgs(args, env, architecture = readArchitecture) {
   const target = args.at(-1);
   if (!context && named.length === 0) return original;
   assert(context, "Preview helper signing requires frozen build context");
-  const paths = [...ROLES.keys()].map(name => posix.join(context.app, "Contents/MacOS", name));
+  const paths = [...ROLES.values()].map(role => helperPath(context.app,role));
   // Never deep-sign in a preview distribution build. A later outer seal
   // must not re-sign the independently signed inner helpers.
   assert(!args.some(arg => arg === "--deep" || arg.startsWith("--deep=")), "Recursive preview signing forbidden");
@@ -96,15 +67,17 @@ export function previewSigningArgs(args, env, architecture = readArchitecture) {
     }
   }
   const alias = paths.includes(resolved) || sameInode;
-  if (!named.length && !alias && !paths.includes(target)) return original;
+  if (!named.length && !alias && !paths.includes(target)) {
+    assert(resolved!==context.app||target===context.app,"outer app alias");
+    return original;
+  }
   assert(named.length === 1 && target === named[0] && paths.includes(target),
     "Unexpected preview helper location or ambiguous target");
   assert(hardened && entitlementArg !== undefined, "Unexpected preview helper signing flags");
   assert.equal(realpathSync(posix.resolve(entitlementArg)), context.entitlements, "Unapproved shared entitlement path");
   assert.equal(realpathSync(context.entitlements), context.entitlements, "Noncanonical shared entitlement path");
   assert.equal(realpathSync(context.app), context.app, "Noncanonical staging bundle");
-  // Require both exact helper paths and their architecture/permissions before signing either.
-  for (const path of paths) exactHelper(path, context, architecture);
+  // Both helper digests and exact permissions are enforced at invoke boundary.
   const role = ROLES.get(posix.basename(target));
   const rewritten = [...args.slice(0,5), "--identifier", `com.nanhara.hara.preview.${role}.${context.id}`, target];
   return explicitKeychainArgs(rewritten, env.HARA_CODESIGN_KEYCHAIN);
@@ -112,10 +85,21 @@ export function previewSigningArgs(args, env, architecture = readArchitecture) {
 
 // One invocation only; the test harness replaces the executable boundary, not
 // the argv transformation. The actual CLI always uses the absolute system path.
-export function invokeDedicatedCodesign(args, env, invoke = spawnSync, architecture = readArchitecture) {
-  const prepared = previewSigningArgs(args, env, architecture);
+export function invokeDedicatedCodesign(args, env, invoke = spawnSync, verify = verifySignedNative) {
+  const prepared = previewSigningArgs(args, env);
+  const signing = prepared.length !== args.length || prepared.some((v,i)=>v!==args[i]);
+  const context = signing ? previewContext(env) : null;
+  const target = args.at(-1);
+  const role = context && [...ROLES.values()].find(r=>helperPath(context.app,r)===target);
+  const outer = context && target===context.app;
+  if(role)prepareHelperSign(context,role,verify);
+  if(outer)beforeOuterSign(context,verify);
   const result = invoke("/usr/bin/codesign", prepared, { stdio: "inherit" });
-  return result.error || result.signal ? 1 : result.status ?? 1;
+  const status = result.error || result.signal ? 1 : result.status ?? 1;
+  if(status!==0)return status; // no fallback, retry or completion receipt
+  if(role)finishHelperSign(context,role,verify);
+  if(outer)afterOuterSign(context,verify);
+  return 0;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {

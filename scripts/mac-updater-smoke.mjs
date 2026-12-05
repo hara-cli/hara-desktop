@@ -3,7 +3,7 @@
 // each architecture natively; the controlled Apple Silicon release flow statically verifies the
 // already-native-CI-executed Intel archive while also checking signatures and notarization.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -11,6 +11,7 @@ import { smokeSidecar } from "./sidecar-smoke.mjs";
 import { validateStapledArtifact } from "./stapler-validate.mjs";
 import { smokeUpdaterEndpoints } from "./updater-endpoint-smoke.mjs";
 import { inspectForeignMacExecutable, useForeignMacStaticValidation } from "./foreign-mac-validation.mjs";
+import { previewContext, verifyPackagedHelpers } from "./preview-signing-state.mjs";
 import { assertNoOptionalRuntimeFiles } from "./check-runtime-distribution.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -62,6 +63,11 @@ export function smokeMacUpdaterArchive({ archive, expectedTarget, requireSignatu
     requireExecutable(shell, "updater archive desktop shell");
     requireExecutable(sidecar, "updater archive sidecar");
     assertNoOptionalRuntimeFiles(app);
+    const preview = previewContext(process.env);
+    if (preview) {
+      if (!requireSignatures) throw new Error("preview artifact verification requires signatures");
+      verifyPackagedHelpers(preview,realpathSync(app));
+    }
 
     const shellArchs = run("/usr/bin/lipo", ["-archs", shell], "updater archive shell architecture").trim().split(/\s+/);
     if (!shellArchs.includes(expectedArch)) {

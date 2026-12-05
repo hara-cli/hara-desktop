@@ -11,15 +11,14 @@ fn main() {
         || std::env::var_os("CARGO_FEATURE_WORKSPACE_PREVIEW_CSV").is_some();
     let local = std::env::var_os("CARGO_FEATURE_WORKSPACE_PREVIEW_LOCAL_B").is_some();
     let distribution = std::env::var_os("CARGO_FEATURE_WORKSPACE_PREVIEW_DISTRIBUTION_A").is_some();
-    // G3a only: distribution remains compile-time HOLD until its own signer path
-    // has been reviewed and paired. No default mode or runtime fallback.
+    // Explicit mutually exclusive compile-time preview signing modes; no fallback.
     assert!(
         !(local || distribution) || darwin && preview,
         "preview signing mode requires macOS preview"
     );
     assert!(
-        !preview || darwin && local && !distribution,
-        "G3a requires explicit local B; distribution is not wired"
+        !preview || darwin && (local != distribution),
+        "preview requires exactly one Darwin signing mode"
     );
     if preview {
         let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
@@ -70,6 +69,61 @@ fn main() {
             .status()
             .expect("source pins")
             .success());
+        // Distribution inputs are constructed once by the same frozen build
+        // entrance that passes build-id and hashes to the signing wrapper.
+        // Do not create or ad-hoc sign any embedded helpers in this mode.
+        if distribution {
+            for key in [
+                "HARA_PREVIEW_SIGN_BUILD_ID",
+                "HARA_PREVIEW_SIGN_ARCH",
+                "HARA_PREVIEW_UNSIGNED_SUPERVISOR",
+                "HARA_PREVIEW_UNSIGNED_WORKER",
+                "HARA_PREVIEW_SIGN_SUPERVISOR_SHA256",
+                "HARA_PREVIEW_SIGN_WORKER_SHA256",
+            ] {
+                println!("cargo:rerun-if-env-changed={key}");
+            }
+            let id = std::env::var("HARA_PREVIEW_SIGN_BUILD_ID").expect("frozen build-id");
+            assert!(
+                id.len() == 32
+                    && id
+                        .bytes()
+                        .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+            );
+            assert_eq!(std::env::var("HARA_PREVIEW_SIGN_ARCH").as_deref(), Ok(arch));
+            for role in ["SUPERVISOR", "WORKER"] {
+                let path = std::path::PathBuf::from(
+                    std::env::var_os(format!("HARA_PREVIEW_UNSIGNED_{role}"))
+                        .expect("unsigned helper"),
+                );
+                assert!(
+                    path.is_absolute()
+                        && path.canonicalize().expect("unsigned helper path") == path
+                );
+                println!("cargo:rerun-if-changed={}", path.display());
+                let result = std::process::Command::new("/usr/bin/shasum")
+                    .args(["-a", "256"])
+                    .arg(&path)
+                    .output()
+                    .expect("unsigned digest");
+                assert!(result.status.success());
+                let digest = std::str::from_utf8(&result.stdout)
+                    .expect("digest")
+                    .split_whitespace()
+                    .next()
+                    .expect("digest");
+                assert_eq!(
+                    digest,
+                    std::env::var(format!("HARA_PREVIEW_SIGN_{role}_SHA256"))
+                        .expect("unsigned pin")
+                );
+            }
+            println!("cargo:rustc-env=HARA_PREVIEW_DISTRIBUTION_BUILD_ID={id}");
+            println!("cargo:rustc-link-search=native={}", out.display());
+            println!("cargo:rustc-link-lib=static=preview_name");
+            tauri_build::build();
+            return;
+        }
         let verify_source = dir.join("desk-signature.c");
         println!("cargo:rerun-if-changed={}", verify_source.display());
         let verify_object = out.join("preview-identity.o");

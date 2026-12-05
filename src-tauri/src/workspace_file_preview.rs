@@ -3,11 +3,18 @@
 pub(super) mod g2;
 use super::workspace_file_link_fs as fs;
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "workspace-preview-local-b")]
 use sha2::{Digest, Sha256};
+#[cfg(feature = "workspace-preview-local-b")]
 use std::ffi::CString;
-use std::io::{Read, Write};
+#[cfg(feature = "workspace-preview-local-b")]
+use std::io::Read;
+use std::io::Write;
+#[cfg(feature = "workspace-preview-local-b")]
 use std::os::fd::AsRawFd;
+#[cfg(feature = "workspace-preview-local-b")]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+#[cfg(feature = "workspace-preview-local-b")]
 use std::os::unix::{
     ffi::OsStrExt,
     net::{UnixListener, UnixStream},
@@ -22,12 +29,19 @@ const WORK: Duration = Duration::from_secs(3);
 const LEASE: Duration = Duration::from_secs(300);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static QUARANTINED: AtomicBool = AtomicBool::new(false);
+#[cfg(feature = "workspace-preview-local-b")]
 const WORKER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/preview-worker"));
+#[cfg(feature = "workspace-preview-local-b")]
 const SUPERVISOR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/preview-supervisor"));
+#[cfg(feature = "workspace-preview-local-b")]
 const WORKER_SHA: &str = env!("HARA_PREVIEW_WORKER_SHA");
+#[cfg(feature = "workspace-preview-local-b")]
 const SUPERVISOR_SHA: &str = env!("HARA_PREVIEW_SUPERVISOR_SHA");
+#[cfg(feature = "workspace-preview-local-b")]
 const WORKER_CDHASH: &str = env!("HARA_PREVIEW_WORKER_CDHASH");
+#[cfg(feature = "workspace-preview-local-b")]
 const SUPERVISOR_CDHASH: &str = env!("HARA_PREVIEW_SUPERVISOR_CDHASH");
+#[cfg(feature = "workspace-preview-local-b")]
 extern "C" {
     fn workspace_preview_local_parent() -> libc::c_int;
     fn workspace_preview_local_path(
@@ -40,6 +54,7 @@ extern "C" {
         hash: *const libc::c_char,
     ) -> libc::c_int;
 }
+#[cfg(feature = "workspace-preview-local-b")]
 fn static_helper(path: &Path, full: &str, cdhash: &str) -> Option<()> {
     let name = CString::new(path.as_os_str().as_bytes()).ok()?;
     let hash = CString::new(cdhash).ok()?;
@@ -93,6 +108,7 @@ fn static_helper(path: &Path, full: &str, cdhash: &str) -> Option<()> {
 
 // One private post-exec socket per operation. The listener is short enough
 // for Darwin sun_path even when TEMP or the snapshot directory is very long.
+#[cfg(feature = "workspace-preview-local-b")]
 struct PeerGate {
     dir: PathBuf,
     socket: PathBuf,
@@ -100,6 +116,7 @@ struct PeerGate {
     peer: Option<UnixStream>,
     ready: bool,
 }
+#[cfg(feature = "workspace-preview-local-b")]
 impl PeerGate {
     fn bind() -> Option<Self> {
         let mut template = b"/private/tmp/hp3-desk-XXXXXX\0".to_vec();
@@ -195,6 +212,7 @@ impl PeerGate {
         self.listener = None;
     }
 }
+#[cfg(feature = "workspace-preview-local-b")]
 impl Drop for PeerGate {
     fn drop(&mut self) {
         self.close();
@@ -210,6 +228,9 @@ pub(super) enum Format {
 }
 impl Format {
     fn enabled(self) -> bool {
+        if !cfg!(feature = "workspace-preview-local-b") {
+            return false;
+        }
         match self {
             Self::Md => cfg!(feature = "workspace-preview-md"),
             Self::Csv => cfg!(feature = "workspace-preview-csv"),
@@ -227,6 +248,7 @@ impl Format {
             Self::Csv => 5_000_000,
         }
     }
+    #[cfg(feature = "workspace-preview-local-b")]
     fn output(self) -> usize {
         match self {
             Self::Md => 8 * 1024 * 1024,
@@ -264,11 +286,13 @@ pub(super) struct Cell {
     #[serde(skip_serializing_if = "Option::is_none")]
     clipped: Option<bool>,
 }
+#[cfg(feature = "workspace-preview-local-b")]
 fn text_valid(s: &str, cap: usize) -> bool {
     s.len() <= cap
         && s.chars()
             .all(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
 }
+#[cfg(feature = "workspace-preview-local-b")]
 fn decode(raw: &[u8], format: Format) -> Option<Content> {
     if raw.is_empty() || raw.len() > format.output() {
         return None;
@@ -340,6 +364,7 @@ impl Drop for Slot {
         ACTIVE.store(false, Ordering::SeqCst);
     }
 }
+#[cfg(feature = "workspace-preview-local-b")]
 fn sha(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -349,6 +374,14 @@ struct Helpers {
     worker: PathBuf,
 }
 impl Helpers {
+    #[cfg(feature = "workspace-preview-distribution-a")]
+    fn stage(_private_dir: &Path) -> Option<Self> {
+        // Packaging slice: distribution runtime admission remains closed
+        // until the real Developer ID parent/peer path is independently reviewed.
+        const _BUILD_ID: &str = env!("HARA_PREVIEW_DISTRIBUTION_BUILD_ID");
+        None
+    }
+    #[cfg(feature = "workspace-preview-local-b")]
     fn stage(private_dir: &Path) -> Option<Self> {
         // The caller is native and supplies a newly allocated private directory, never renderer data.
         let metadata = std::fs::symlink_metadata(private_dir).ok()?;
@@ -400,10 +433,23 @@ impl Drop for Helpers {
         let _ = std::fs::remove_dir(&self.dir);
     }
 }
+#[cfg(feature = "workspace-preview-local-b")]
 fn nonblocking(fd: libc::c_int) -> bool {
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     flags >= 0 && unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } == 0
 }
+#[cfg(feature = "workspace-preview-distribution-a")]
+fn parse(
+    _helpers: &Helpers,
+    _format: Format,
+    _input: &[u8],
+    _deadline: Instant,
+    _cancelled: &AtomicBool,
+    _still_current: impl Fn() -> bool,
+) -> Option<Content> {
+    None
+}
+#[cfg(feature = "workspace-preview-local-b")]
 fn parse(
     helpers: &Helpers,
     format: Format,
@@ -434,6 +480,7 @@ fn parse(
         SUPERVISOR_CDHASH,
     )
 }
+#[cfg(feature = "workspace-preview-local-b")]
 fn run_supervisor(
     helpers: &Helpers,
     format: Format,
@@ -831,6 +878,7 @@ fn watch(
 /// All authority functions must be supplied by the authenticated native adapter. The operation
 /// is not exposed to Tauri IPC; the current Core advertises no format. This allows the same
 /// witness/consent/parse sequencing to be exercised against its private registry in fixtures.
+#[cfg(feature = "workspace-preview-local-b")]
 fn open_approved(
     target: &Target,
     _consent: Consent,
@@ -901,7 +949,7 @@ fn open_approved_until(
     Some((parsed, lease))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "workspace-preview-local-b"))]
 mod tests {
     use super::*;
     #[test]
@@ -1262,5 +1310,16 @@ int main(int argc,char **argv) {
         assert!(
             fs::preview_inspect(root_str, &path("Docs", "Sample.csv"), 1, deadline()).is_none()
         );
+    }
+}
+
+#[cfg(all(test, feature = "workspace-preview-distribution-a"))]
+mod distribution_closed_tests {
+    use super::*;
+    #[test]
+    fn distribution_packaging_does_not_enable_preview() {
+        assert!(!Format::Md.enabled() && !Format::Csv.enabled());
+        assert!(Helpers::stage(Path::new("/not-a-real-preview-root")).is_none());
+        assert_eq!(env!("HARA_PREVIEW_DISTRIBUTION_BUILD_ID").len(), 32);
     }
 }
