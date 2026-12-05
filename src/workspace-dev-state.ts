@@ -21,6 +21,7 @@ import { LIVE_TRACE_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY, REASONING_SUMMARY_CA
 import { loadAppearance } from "./violet-appearance.ts";
 import type { MessageTimingInput } from "./message-timing.ts";
 import { CHAT_WORK_CAPABILITY, CHAT_WORK_COMMANDS_CAPABILITY, chatWorkReferenceId, parseConversationWork, type ConversationWork } from "./workspace-chat-work.ts";
+import { CHAT_WORK_WEB_SEARCH_CAPABILITY, LIVE_WEB_SEARCH_CAPABILITY } from "./workspace-web-search.ts";
 import { FILE_LINKS_CAPABILITY, fileLinkSource, type SavedFileLinkSource } from "./workspace-file-links.ts";
 import { parseMessageTimingReport, type MessageTimingReport } from "./message-timing.ts";
 import { mcpReviewList, mcpReviewDetail, type McpReviewList, type McpReviewDetail } from "./workspace-mcp-review.ts";
@@ -229,7 +230,7 @@ export class WorkspaceDevModel {
     const workspace = this.view.workspace;
     return workspace && !this.view.loading && !this.settingsOnly && !this.syntheticOnly && this.executionMode === "workspace"
       && this.rpc.supportsCapability?.(CHAT_WORK_CAPABILITY)
-      ? JSON.stringify([this.epoch, this.key(), workspace.conversation.sessionId, this.chatWorkRevision]) : "";
+      ? JSON.stringify([this.epoch, this.key(), workspace.conversation.sessionId, this.chatWorkRevision, this.rpc.supportsCapability?.(CHAT_WORK_WEB_SEARCH_CAPABILITY) === true]) : "";
   }
   private invalidateChatWork(workspaceId: string, agentId?: string): void {
     if (workspaceId !== this.view.workspaceId || (agentId && agentId !== this.view.agentId) || !this.chatWorkScope()) return;
@@ -248,12 +249,14 @@ export class WorkspaceDevModel {
     if (!this.chatWorkReply(scope, report, historyIndex, text)) return null;
     const linkScope = this.fileLinkScope();
     const commands = this.rpc.supportsCapability?.(CHAT_WORK_COMMANDS_CAPABILITY) === true;
+    const webSearch = this.rpc.supportsCapability?.(CHAT_WORK_WEB_SEARCH_CAPABILITY) === true;
     const value = await this.rpc.request("workspace.chat-work.read", { workspaceId: report.workspaceId,
       expectedGeneration: report.resourceGeneration, agentId: report.agentId, sessionId: report.sessionId,
       runId: report.runId, attemptId: report.attemptId, historyIndex }).catch(() => null);
     const current = this.chatWorkReply(scope, report, historyIndex, text);
     return current && linkScope === this.fileLinkScope() && commands === (this.rpc.supportsCapability?.(CHAT_WORK_COMMANDS_CAPABILITY) === true)
-      ? parseConversationWork(value, current, Boolean(linkScope), commands) : null;
+      && webSearch === (this.rpc.supportsCapability?.(CHAT_WORK_WEB_SEARCH_CAPABILITY) === true)
+      ? parseConversationWork(value, current, Boolean(linkScope), commands, webSearch, text) : null;
   }
   async chatWorkFileReference(scope: string, report: RuntimeStageReport, historyIndex: number, text: string,
     work: ConversationWork, endSeq: number): Promise<string | null> {
@@ -331,7 +334,8 @@ export class WorkspaceDevModel {
     if (!this.supportsLiveTrace() || !workspace || this.view.loading || !owner || owner.key !== this.key()
       || owner.epoch !== this.epoch || !owner.runId || !["running", "draining"].includes(workspace.conversation.state)) return;
     const allowPlan = !this.settingsOnly && this.rpc.supportsCapability?.(LIVE_TRACE_PLAN_CAPABILITY) === true;
-    const frame = parseWorkspaceLiveTrace(value, this.summaryAllowed(owner.runId), allowPlan);
+    const allowWebSearch = !this.settingsOnly && !this.syntheticOnly && this.executionMode === "workspace" && this.rpc.supportsCapability?.(LIVE_WEB_SEARCH_CAPABILITY) === true;
+    const frame = parseWorkspaceLiveTrace(value, this.summaryAllowed(owner.runId), allowPlan, allowWebSearch);
     if (!frame || frame.report.runId !== owner.runId
       || !matchesLiveTrace(frame, { ...workspace.conversation, workspaceId: workspace.workspaceId,
         resourceGeneration: workspace.resourceGeneration, agentId: workspace.selectedAgentId })) return;

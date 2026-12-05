@@ -2247,5 +2247,18 @@
   "ws.workScope.write.yes": "是",
   "ws.settings.deviceCopy.withMacPermission": "{note}首次儲存時，系統可能要求鑰匙圈授權。",
   "ws.updates.development": "Hara Dev 開發版",
-  "ws.updates.developmentNote": "開發版透過開發命令更新。結束 Hara Dev，再在新的終端機執行："
+  "ws.updates.developmentNote": "開發版透過開發命令更新。結束 Hara Dev，再在新的終端機執行：",
+  "ws.web.sources": "來源",
+  "ws.web.openSource": "在瀏覽器中開啟來源 {n}（{domain}）",
+  "ws.web.openFailed": "打不開來源 {n}。",
+  "ws.web.focusSource": "跳到來源 {n}",
+  "ws.web.more": "另外 {n} 個",
+  "ws.web.less": "收起",
+  "ws.web.hiddenOne": "1 個來源的連結不安全，沒有列出。",
+  "ws.web.hidden": "{n} 個來源的連結不安全，沒有列出。",
+  "ws.web.truncated": "還有來源未列出。",
+  "ws.web.searchOne": "上網搜尋 1 次",
+  "ws.web.searchMany": "上網搜尋 {n} 次",
+  "ws.web.searching": "正在上網搜尋",
+  "ws.web.searchingQuery": "正在上網搜尋「{query}」"
 }

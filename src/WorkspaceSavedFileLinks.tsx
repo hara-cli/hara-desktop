@@ -82,7 +82,7 @@ export function WorkspaceSavedFileLinks({ model, source, text, media, locale, t 
 
   const { rendered, markedText } = useMemo(() => {
     if (links?.scope !== scope || links.digest !== digest) return { rendered: undefined, markedText: text };
-    const rendered = links.rows.map(link => ({ id: link.id, label: text.slice(link.start, link.end),
+    const rendered = links.rows.map(link => ({ id: link.id, start: link.start, end: link.end, label: text.slice(link.start, link.end),
       marker: `HARAP2FILE${link.id.replace(/-/g, "")}MARKER` }));
     if (rendered.some(link => text.includes(link.marker))) return { rendered: undefined, markedText: text };
     let markedText = "", end = 0;

@@ -4,6 +4,7 @@ import {
   GlobeAltIcon, MagnifyingGlassIcon, NoSymbolIcon, XCircleIcon,
 } from "@heroicons/react/24/outline";
 import { CHAT_WORK_HIDDEN, type WorkCommandRun, type WorkToolDetail } from "./workspace-chat-work";
+import type { WebSearchStep } from "./workspace-web-search";
 import type { makeT } from "./i18n";
 import type { RuntimeStageReport } from "./runtime-stage-events";
 import { CHECKED_WORK_ACTIONS, checkedWork } from "./workspace-live-trace";
@@ -15,17 +16,19 @@ const ICONS = {
   command: CommandLineIcon, generic: EllipsisHorizontalIcon,
 };
 
-export function WorkspaceCheckedWork({ report, t, details, commands, openFile, opening }: {
-  report: RuntimeStageReport; t: ReturnType<typeof makeT>; details?: readonly WorkToolDetail[]; commands?: readonly WorkCommandRun[];
+export function WorkspaceCheckedWork({ report, t, details, commands, webSearches, openFile, opening }: {
+  report: RuntimeStageReport; t: ReturnType<typeof makeT>; details?: readonly WorkToolDetail[]; commands?: readonly WorkCommandRun[]; webSearches?: readonly WebSearchStep[];
   openFile?(endSeq: number, label: string): void; opening?: boolean;
 }) {
   const [open, setOpen] = useState(false), [all, setAll] = useState(false);
   const id = useId();
-  const { rows, counts, failures } = checkedWork(report, details, commands);
+  const { rows, counts, failures } = checkedWork(report, details, commands, webSearches);
   if (!rows.length) return null;
-  const summary = CHECKED_WORK_ACTIONS.filter(action => counts[action] > 0)
-    .map(action => t(`ws.checkedWork.${action}.${counts[action] === 1 ? "one" : "many"}`, { n: counts[action] }))
-    .join(t("ws.checkedWork.separator"));
+  const webCount = rows.filter(row => row.webQuery).reduce((sum, row) => sum + row.count, 0);
+  const displayCounts = { ...counts, search: counts.search - webCount };
+  const summary = [...(webCount ? [t(webCount === 1 ? "ws.web.searchOne" : "ws.web.searchMany", { n: webCount })] : []),
+    ...CHECKED_WORK_ACTIONS.filter(action => displayCounts[action] > 0)
+      .map(action => t(`ws.checkedWork.${action}.${displayCounts[action] === 1 ? "one" : "many"}`, { n: displayCounts[action] }))].join(t("ws.checkedWork.separator"));
   const visible = all ? rows : rows.slice(0, VISIBLE_ROWS);
   return <div className="wsd-checked-work">
     <button type="button" className="wsd-checked-work-summary" aria-expanded={open} aria-controls={id} onClick={() => setOpen(value => !value)}>
@@ -37,7 +40,7 @@ export function WorkspaceCheckedWork({ report, t, details, commands, openFile, o
       <ol aria-label={t("ws.checkedWork.label")}>
         {open ? visible.map(row => {
           const Icon = row.web ? GlobeAltIcon : ICONS[row.action];
-          const file = row.detail?.ref, query = row.detail?.query;
+          const file = row.detail?.ref, query = row.webQuery ?? row.detail?.query;
           const label = file?.rel.split("/").pop() ?? row.target;
           return <li key={row.seq}>
             <Icon aria-hidden="true" />

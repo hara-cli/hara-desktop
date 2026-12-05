@@ -2247,5 +2247,18 @@
   "ws.workScope.write.yes": "是",
   "ws.settings.deviceCopy.withMacPermission": "{note}首次保存时，系统可能请求钥匙串授权。",
   "ws.updates.development": "Hara Dev 开发版",
-  "ws.updates.developmentNote": "开发版通过开发命令更新。退出 Hara Dev，再在新终端运行："
+  "ws.updates.developmentNote": "开发版通过开发命令更新。退出 Hara Dev，再在新终端运行：",
+  "ws.web.sources": "来源",
+  "ws.web.openSource": "在浏览器中打开来源 {n}（{domain}）",
+  "ws.web.openFailed": "打不开来源 {n}。",
+  "ws.web.focusSource": "跳到来源 {n}",
+  "ws.web.more": "另外 {n} 个",
+  "ws.web.less": "收起",
+  "ws.web.hiddenOne": "1 个来源的链接不安全，没有列出。",
+  "ws.web.hidden": "{n} 个来源的链接不安全，没有列出。",
+  "ws.web.truncated": "还有来源未列出。",
+  "ws.web.searchOne": "上网搜索 1 次",
+  "ws.web.searchMany": "上网搜索 {n} 次",
+  "ws.web.searching": "正在上网搜索",
+  "ws.web.searchingQuery": "正在上网搜索「{query}」"
 }

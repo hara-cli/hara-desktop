@@ -2247,5 +2247,18 @@
   "ws.workScope.write.yes": "Yes",
   "ws.settings.deviceCopy.withMacPermission": "{note} Your system may ask for Keychain permission the first time you save.",
   "ws.updates.development": "Hara Dev development build",
-  "ws.updates.developmentNote": "Update this development build with the development command. Quit Hara Dev, then run this command in a new terminal:"
+  "ws.updates.developmentNote": "Update this development build with the development command. Quit Hara Dev, then run this command in a new terminal:",
+  "ws.web.sources": "Sources",
+  "ws.web.openSource": "Open source {n} ({domain}) in browser",
+  "ws.web.openFailed": "Couldn’t open source {n}.",
+  "ws.web.focusSource": "Show source {n}",
+  "ws.web.more": "{n} more",
+  "ws.web.less": "Show fewer",
+  "ws.web.hidden": "{n} sources had unsafe links and were not listed.",
+  "ws.web.hiddenOne": "1 source had an unsafe link and was not listed.",
+  "ws.web.truncated": "More sources were not included.",
+  "ws.web.searchOne": "Searched the web once",
+  "ws.web.searchMany": "Searched the web {n} times",
+  "ws.web.searching": "Searching the web",
+  "ws.web.searchingQuery": "Searching the web for “{query}”"
 }

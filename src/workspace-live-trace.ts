@@ -1,3 +1,4 @@
+import { parseWebSearches, type WebSearchStep } from "./workspace-web-search.ts";
 import type { WorkCommandRun, WorkToolDetail } from "./workspace-chat-work.ts";
 import { isSafeRuntimeTargetLabel, parseRuntimeStageReport, runtimeStageActivities, type RuntimeStageReport } from "./runtime-stage-events.ts";
 
@@ -30,6 +31,7 @@ export interface WorkspaceLiveTrace {
   active: LiveSpan[];
   reasoningSummary?: PublicReasoningSummary;
   plan?: WorkspaceLivePlan;
+  webSearches?: WebSearchStep[];
 }
 const object = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -67,7 +69,7 @@ export function latestReasoningSentence(text: string): string {
   return parts?.pop()?.trim() ?? "";
 }
 
-export function parseWorkspaceLiveTrace(value: unknown, allowSummary = false, allowPlan = false): WorkspaceLiveTrace | null {
+export function parseWorkspaceLiveTrace(value: unknown, allowSummary = false, allowPlan = false, allowWebSearch = false): WorkspaceLiveTrace | null {
   const row = object(value);
   const report = parseRuntimeStageReport(row?.report);
   if (!row || !report || !oneOf(PHASES, row.phase) || (row.waitingFor !== null && !oneOf(WAITS, row.waitingFor))
@@ -98,8 +100,9 @@ export function parseWorkspaceLiveTrace(value: unknown, allowSummary = false, al
   }
   const summary = allowSummary && (report.runtime.id === "codex" || report.runtime.id === "pi") ? publicSummary(row.reasoningSummary) : undefined;
   const plan = allowPlan && running && row.delivery === "live" && report.runtime.id === "kimi" ? currentPlan(row.plan) : undefined;
+  const searches = allowWebSearch && running && row.delivery === "live" ? parseWebSearches(row.webSearches, report) : null;
   return { report, delivery: row.delivery, elapsedMs: row.elapsedMs, phase: row.phase, waitingFor: row.waitingFor, active,
-    ...(summary ? { reasoningSummary: summary } : {}), ...(plan ? { plan } : {}) };
+    ...(summary ? { reasoningSummary: summary } : {}), ...(plan ? { plan } : {}), ...(searches ? { webSearches: searches } : {}) };
 }
 
 const TOOL_ACTIONS = {
@@ -151,18 +154,20 @@ interface CheckedWorkRow {
   target?: string;
   detail?: WorkToolDetail;
   web: boolean;
+  webQuery?: string;
   count: number;
   outcome: NonNullable<RuntimeStageReport["events"][number]["outcome"]>;
 }
 
 /** Conversation evidence uses only settled tool metadata, with no diagnostic fields. */
-export function checkedWork(report: RuntimeStageReport, toolDetails: readonly WorkToolDetail[] = [], commands: readonly WorkCommandRun[] = []) {
+export function checkedWork(report: RuntimeStageReport, toolDetails: readonly WorkToolDetail[] = [], commands: readonly WorkCommandRun[] = [], webSearches: readonly WebSearchStep[] = []) {
   const rows: CheckedWorkRow[] = [];
   const counts = { read: 0, search: 0, list: 0, command: 0, generic: 0 };
   let failures = 0;
   if (report.state !== "completed") return { rows, counts, failures };
   const details = new Map(toolDetails.map(row => [row.endSeq, row]));
   const commandEnds = new Set(commands.map(row => row.endSeq));
+  const searchByStart = new Map(webSearches.map(row => [row.seq, row.query]));
   for (const event of report.events) {
     if (event.kind !== "tool_call" || event.phase !== "end" || !event.outcome || commandEnds.has(event.seq)) continue;
     const action = traceToolAction(event.toolName);
@@ -172,9 +177,12 @@ export function checkedWork(report: RuntimeStageReport, toolDetails: readonly Wo
     const outcome = event.outcome;
     const last = rows[rows.length - 1];
     const detail = details.get(event.seq);
-    if (last?.action === action && last.target === target && last.web === web && last.outcome === outcome
+    const starts = web ? report.events.filter(row => row.kind === "tool_call" && row.phase === "start" && row.toolName === "web_search"
+      && row.source === event.source && row.call === event.call && row.seq < event.seq) : [];
+    const webQuery = starts.length === 1 ? searchByStart.get(starts[0].seq) : undefined;
+    if (!webQuery && !last?.webQuery && last?.action === action && last.target === target && last.web === web && last.outcome === outcome
       && last.detail?.query === detail?.query && last.detail?.ref?.root === detail?.ref?.root && last.detail?.ref?.rel === detail?.ref?.rel) last.count++;
-    else rows.push({ seq: event.seq, action, target, detail, web, count: 1, outcome });
+    else rows.push({ seq: event.seq, action, target, detail, web, ...(webQuery ? { webQuery } : {}), count: 1, outcome });
     counts[action]++;
     if (outcome === "error") failures++;
   }

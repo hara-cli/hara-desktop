@@ -2,8 +2,10 @@ import { localMediaPath, type WorkspaceMediaAccess, type WorkspaceMediaDescripti
 // Assistant-bubble markdown (Codex.app renders md; so do we). marked → DOMPurify → innerHTML,
 // memoized per text. Links open in the system browser via the opener plugin — never navigate the
 // webview (that would replace the whole app with the linked page).
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { WebCitationContext } from "./WorkspaceWebSources";
+import { citationMarkdown, type CitationPlaceholder } from "./workspace-web-citation-markdown";
 import { WorkspaceMediaCard } from "./WorkspaceMediaCard";
 import { marked, type Token } from "marked";
 import DOMPurify from "dompurify";
@@ -61,6 +63,13 @@ export function Md({
   copyFailedLabel: string;
   media?: WorkspaceMediaAccess; mediaUnavailableLabel?: string; revealMediaLabel?: string; locale?: string;
 }) {
+  const citation = useContext(WebCitationContext);
+  const [citationTargets,setCitationTargets] = useState<{node:HTMLElement;item:CitationPlaceholder}[]>([]);
+  const nonceRef = useRef("");
+  if (citation && !nonceRef.current && typeof globalThis.crypto?.randomUUID === "function") nonceRef.current = crypto.randomUUID().replace(/-/g,"");
+  const nonce = nonceRef.current;
+  const citationMarkup = useMemo(()=>citation && !lexed ? citationMarkdown(citation.text,text,citation.markers,nonce,fileLinks) : {text,placeholders:[]},
+    [citation?.text,citation?.markers,text,nonce,fileLinks,lexed]);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const mediaScope = media?.mediaScope ?? "";
   const [fileTargets, setFileTargets] = useState<{ node: HTMLElement; link: RenderedFileLink }[]>([]);
@@ -71,8 +80,8 @@ export function Md({
   const rendered = useMemo(() => {
     try {
       const { html: parsed, sources } = rich && diagrams && typeof document !== "undefined" && supportsWorkspaceDiagrams()
-        ? workspaceDiagramMarkup(text, fileLinks?.map(link => link.marker), lexed)
-        : { html: lexed ? marked.parser(lexed, { gfm: true, breaks: true }) : marked.parse(text, { async: false }) as string,
+        ? workspaceDiagramMarkup(citationMarkup.text, [...(fileLinks?.map(link => link.marker) ?? []), ...citationMarkup.placeholders.map(row=>row.key)], lexed)
+        : { html: lexed ? marked.parser(lexed, { gfm: true, breaks: true }) : marked.parse(citationMarkup.text, { async: false }) as string,
             sources: undefined };
       if (typeof document === "undefined") return { html: DOMPurify.sanitize(parsed, CHAT_MARKUP), sources };
       const template = document.createElement("template");
@@ -121,7 +130,7 @@ export function Md({
     } catch {
       return { html: "", sources: undefined };
     }
-  }, [text, locale, rich, fileLinks, lexed, diagrams]);
+  }, [citationMarkup, locale, rich, fileLinks, lexed, diagrams]);
   const { html, sources } = rendered;
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -243,6 +252,28 @@ export function Md({
     };
   }, [html, mediaScope, fileLinks]);
 
+  useLayoutEffect(()=>{
+    const root=rootRef.current;
+    if(!root || !citationMarkup.placeholders.length) {setCitationTargets([]); return;}
+    const results:{node:HTMLElement;item:CitationPlaceholder}[]=[];
+    for(const item of citationMarkup.placeholders) {
+      const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT), matches:Text[]=[];
+      while(walker.nextNode()) {
+        const node=walker.currentNode as Text;
+        if(node.data.includes(item.key)) matches.push(node);
+      }
+      const count=matches.reduce((n,node)=>n+node.data.split(item.key).length-1,0);
+      if(count!==1 || matches[0]?.parentElement?.closest("pre,code,a,summary")) {
+        for(const node of matches) node.data=node.data.split(item.key).join(item.label);
+        continue;
+      }
+      const node=matches[0], after=node.splitText(node.data.indexOf(item.key));
+      after.deleteData(0,item.key.length);
+      const span=document.createElement("span"); after.before(span); results.push({node:span,item});
+    }
+    setCitationTargets(results);
+    return ()=>{for(const target of results) if(root.contains(target.node)) target.node.replaceWith(document.createTextNode(target.item.label));};
+  },[html,mediaScope,citationMarkup]);
   const openLink = (e: React.MouseEvent) => {
     const a = e.target instanceof Element ? e.target.closest("a") : null;
     if (!a) return;
@@ -259,6 +290,9 @@ export function Md({
       return createPortal(kind === "chart" ? <WorkspaceChartBlock {...drawing} locale={locale} />
         : <WorkspaceDiagramBlock {...drawing} />, node, key);
     })}
+    {citation ? citationTargets.filter(target=>target.node.isConnected&&rootRef.current?.contains(target.node)&&citationMarkup.placeholders.includes(target.item)).map(({node,item})=>
+      createPortal(<button type="button" className="wsd-web-citation" aria-label={t("ws.web.focusSource",{n:item.n})}
+        onClick={()=>citation.focus(item.n)}>{item.label}</button>,node,item.key)) : null}
     {onFileLink ? fileTargets.filter(target => target.node.isConnected && rootRef.current?.contains(target.node)).map(({ node, link }) =>
       createPortal(<button type="button" className="md-file-link" onClick={() => onFileLink(link.id)}>{link.label}</button>, node, link.id)) : null}
     {rich ? codeTargets.filter(target => target.node.isConnected && rootRef.current?.contains(target.node)).map((target, index) =>

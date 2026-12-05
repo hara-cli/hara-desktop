@@ -4,6 +4,7 @@ import type { makeT } from "./i18n";
 import type { RuntimeStageReport } from "./runtime-stage-events";
 import { formatWaitElapsed } from "./wait-timing";
 import type { WorkspaceDevModel } from "./workspace-dev-state";
+import { WEB_HIDDEN } from "./workspace-web-search";
 import { latestReasoningSentence, traceRows, traceToolAction, type WorkspaceLiveTrace } from "./workspace-live-trace";
 import "./workspace-live-trace.css";
 
@@ -63,7 +64,8 @@ function statusLabel(trace: WorkspaceLiveTrace, t: T): string {
   const span = quiet[0] ?? tools[0];
   if (span) {
     const action = traceToolAction(span.toolName), tool = t(`ws.trace.action.${action}`);
-    const name = span.kind === "model_roundtrip" ? t("ws.trace.thinking")
+    const webSearch = span.toolName === "web_search" ? trace.webSearches?.find(step => step.seq === span.seq) : undefined;
+    const name = webSearch ? (webSearch.query === WEB_HIDDEN ? t("ws.web.searching") : t("ws.web.searchingQuery", { query: webSearch.query })) : span.kind === "model_roundtrip" ? t("ws.trace.thinking")
       : action !== "generic" && (span.targetLabel || span.quiet) ? t(`ws.trace.namedAction.${action}`) + (span.targetLabel ? ` · ${span.targetLabel}` : "") : tool;
     if (span.quiet) {
       const label = t(span.kind === "model_roundtrip" ? "ws.trace.noProgress" : "ws.trace.quiet",

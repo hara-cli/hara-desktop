@@ -1,7 +1,7 @@
 export const FILE_LINKS_CAPABILITY = "workspace.file-links.v1";
 export interface SavedFileLinkSource { historyIndex: number; digest: string }
 export interface FileLinkReference { referenceId: string; start: number; end: number }
-export interface RenderedFileLink { id: string; label: string; marker: string }
+export interface RenderedFileLink { id: string; label: string; marker: string; start?: number; end?: number }
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 export function opaqueFileLinkId(value: unknown): value is string {
