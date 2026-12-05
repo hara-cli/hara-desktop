@@ -445,6 +445,16 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   const colleagues = useMemo(() => agents.filter(row => row.kind === "colleague" && row.state !== "archived"), [agents]);
   // readOverview admits only the controller's own snapshot object; the localized projection is a renderer-only copy.
   const shell = useWorkspaceOverview(model, rawView.workspace);
+  const colleagueStatuses = useMemo(
+    () => shell.loading ? undefined : new Map<string, SubtaskColleagueStatus>(shell.snapshots.map(row => [row.selectedAgentId, {
+      agentId: row.selectedAgentId,
+      runId: row.conversation.runId,
+      taskState: row.conversation.taskState,
+      completionState: row.conversation.completion?.state ?? null,
+      hasPendingQuestion: Boolean(row.conversation.pendingQuestion),
+    }])),
+    [shell.loading, shell.snapshots],
+  );
   // Agent loading temporarily clears the snapshot. Keep view-only notices within this exact
   // Workspace generation; model/RPC methods still require a current authoritative snapshot.
   const retainedScope = useRef({ workspaceId: "", value: "" });
@@ -975,13 +985,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
               conversation={workspace.conversation} hiddenFailureAttemptId={pausedCard?.attemptId ?? runtimeAdmission?.report.attemptId ?? claudeOutcome?.report.attemptId ?? (compactWaitFailure || canShowLegacyRecovery ? waitReport?.attemptId : nativeOriginAttempt ?? undefined)} compactions={workspace.conversation.contextCompactions} stages={stageReports} historyOffset={view.localHistoryStart} onViewLog={openLog}
               fileLinksModel={!disconnected && !view.loading && model.fileLinkScope() ? model : undefined}
               chatWorkModel={!disconnected && !view.loading && model.chatWorkScope() ? model : undefined}
-              colleagueStatuses={shell.loading ? undefined : new Map(shell.snapshots.map(row => [row.selectedAgentId, {
-                agentId: row.selectedAgentId,
-                runId: row.conversation.runId,
-                taskState: row.conversation.taskState,
-                completionState: row.conversation.completion?.state ?? null,
-                hasPendingQuestion: Boolean(row.conversation.pendingQuestion),
-              }]))} />
+              colleagueStatuses={colleagueStatuses} />
             <WorkspaceOptimisticMessage model={model} t={t} />
             {!disconnected && liveTraceSupported && theme.appearance.showLiveTrace !== false ? <WorkspaceCurrentPlan model={model} t={t} /> : null}
             {!disconnected && !liveTraceSupported ? <AssistantDraft model={model} t={t} follow={followPreview} locale={locale} /> : null}

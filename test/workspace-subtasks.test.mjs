@@ -331,13 +331,17 @@ test("B1 historical summary, Q2 elapsed, and Q3 counts follow exact Core contrac
   assert.deepEqual(summarizeSubtasks(waitingOnly, undefined, false), { total: 1, waiting: 1, unfinished: 0, defaultExpanded: true });
   // B1: historical needs_input is not counted in waiting and does not auto-expand
   assert.deepEqual(summarizeSubtasks(waitingOnly, undefined, true), { total: 1, waiting: 0, unfinished: 0, defaultExpanded: false });
-  // Live colleague status update: still paused/awaiting_user -> still waiting; once answered (running/completed) -> resolved immediately
+  // Live colleague status update: still paused/awaiting_user on SAME runId -> still waiting;
+  // once answered (completed) OR paused on a DIFFERENT runId -> resolved immediately.
   const stillWaitingMap = new Map([[AGENT_A, { agentId: AGENT_A, runId: UUID_1, taskState: "paused", completionState: "awaiting_user", hasPendingQuestion: true }]]);
   const answeredMap = new Map([[AGENT_A, { agentId: AGENT_A, runId: UUID_1, taskState: "completed", completionState: "verified", hasPendingQuestion: false }]]);
+  const differentRunMap = new Map([[AGENT_A, { agentId: AGENT_A, runId: UUID_2, taskState: "paused", completionState: "awaiting_user", hasPendingQuestion: true }]]);
   assert.equal(isSubtaskWaitingResolved(waitingOnly[0], stillWaitingMap), false);
   assert.equal(isSubtaskWaitingResolved(waitingOnly[0], answeredMap), true);
+  assert.equal(isSubtaskWaitingResolved(waitingOnly[0], differentRunMap), true);
   assert.deepEqual(summarizeSubtasks(waitingOnly, undefined, false, stillWaitingMap), { total: 1, waiting: 1, unfinished: 0, defaultExpanded: true });
   assert.deepEqual(summarizeSubtasks(waitingOnly, undefined, false, answeredMap), { total: 1, waiting: 0, unfinished: 0, defaultExpanded: false });
+  assert.deepEqual(summarizeSubtasks(waitingOnly, undefined, false, differentRunMap), { total: 1, waiting: 0, unfinished: 0, defaultExpanded: false });
 
   const mixed = [
     makeItem({ id: UUID_1, startSeq: 1, agentId: AGENT_A, status: "completed", resultCode: "needs_input" }),
