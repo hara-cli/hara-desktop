@@ -406,3 +406,27 @@ test("runtime admission reasons require a private production offer and reset on 
     assert.equal(client.supportsCapability(capability), false);
   }
 });
+
+test("preview negotiation requires native formats, local private chat and exact Core intersection",async()=>{
+ const links="workspace.file-links.v1",preview="workspace.file-preview.v1";
+ const id="d86409c3-bb67-4a54-bd6d-f6c3480bb7c4";
+ const connection={...info(),syntheticOnly:false,executionMode:"workspace"};
+ for(const [offered,privateChat,echoed,echoLinks,expected] of [
+  [["md","csv"],true,["md"],true,["md"]],
+  [[],true,["md"],true,[]],
+  [["md"],true,["csv"],true,[]],
+  [["md"],true,["md","md"],true,[]],
+  [["md"],false,["md"],true,[]],
+  [["md"],true,["md"],false,[]],
+ ]){
+  const client=new WorkspaceDevConnectionClient(connection,()=>{});
+  const socket=Socket.instances.at(-1),ready=client.initialize(connection.token,id,privateChat,offered);
+  socket.open();await tick();
+  assert.equal(socket.sent[0].params.clientCapabilities.includes(preview),privateChat&&offered.length>0);
+  socket.reply(socket.sent[0].id,{capabilities:["workspace.v1",preview,...(echoLinks?[links]:[])],executionMode:"workspace",syntheticOnly:false,filePreviewFormats:echoed});
+  await ready;
+  assert.deepEqual(client.filePreviewFormats(),expected);
+  assert.equal(client.supportsCapability(preview),expected.length>0);
+  client.close();
+ }
+});

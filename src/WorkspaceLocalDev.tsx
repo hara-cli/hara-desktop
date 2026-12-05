@@ -48,6 +48,7 @@ import { WorkspaceSavedFileLinks } from "./WorkspaceSavedFileLinks";
 import { WorkspaceDiagramPending, useDrawWorkspaceDiagrams } from "./WorkspaceDiagram";
 import { workspacePendingDiagram } from "./workspace-diagram-markdown";
 import { PI_REPLY_PREVIEW_ITEM } from "./assistant-preview";
+import { previewFormats } from "./workspace-file-preview";
 import { fileLinkSource, opaqueFileLinkId } from "./workspace-file-links";
 import { WorkspaceConversationLog } from "./WorkspaceConversationLog";
 import { runtimeStageIdentity, runtimeStagesBefore, type RuntimeStageReport } from "./runtime-stage-events";
@@ -1122,8 +1123,8 @@ export default function WorkspaceLocalDev({ mode = "workspace" }: { mode?: "work
   const startup = useMemo(() => new WorkspaceStartupModel(
     () => invoke<WorkspaceDevConnection>(mode === "lab" ? "workspace_dev_connection" : "workspace_connection", mode === "lab" ? {} : { clientLocale: currentClientLocale().tag }),
     mode === "workspace" ? { fileLinkBinding: async () => {
-      const binding = await invoke<{ bindingId?: unknown } | null>("workspace_file_link", { request: { action: "bind" } });
-      return opaqueFileLinkId(binding?.bindingId) ? binding.bindingId : undefined;
+      const binding = await invoke<{ bindingId?: unknown; previewFormats?:unknown } | null>("workspace_file_link", { request: { action: "bind" } });
+      return opaqueFileLinkId(binding?.bindingId) ? {bindingId:binding.bindingId,previewFormats:previewFormats(binding.previewFormats)} : undefined;
     } } : {},
   ), [mode]);
   const view = useSyncExternalStore(startup.subscribe, startup.getSnapshot, startup.getSnapshot);

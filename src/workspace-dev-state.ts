@@ -1,3 +1,4 @@
+import { FILE_PREVIEW_CAPABILITY, splitPreviewWork } from "./workspace-file-preview.ts";
 import { PAUSED_CLOSEOUT_CAPABILITY } from "./workspace-paused-closeout.ts";
 import { RATE_LIMIT_WAIT_CAPABILITY, readRateLimit } from "./workspace-rate-limit.ts";
 import { approvalExpired, closedInteractions, INTERACTION_LIFECYCLE, QUESTION_WITHDRAWAL_CAPABILITY } from "./workspace-interaction-lifecycle.ts";
@@ -208,6 +209,9 @@ export class WorkspaceDevModel {
   private summaryPreferenceEpoch = 0;
   private summarySuppressedRun: string | null = null;
 
+  filePreviewNegotiated(): boolean {
+    return Boolean(this.fileLinkScope() && this.rpc.supportsCapability?.(FILE_PREVIEW_CAPABILITY));
+  }
   fileLinkScope(): string {
     const workspace = this.view.workspace;
     return workspace && !this.view.loading && !this.settingsOnly && this.rpc.supportsCapability?.(FILE_LINKS_CAPABILITY)
@@ -248,15 +252,16 @@ export class WorkspaceDevModel {
   async readChatWork(scope: string, report: RuntimeStageReport, historyIndex: number, text: string): Promise<ConversationWork | null> {
     if (!this.chatWorkReply(scope, report, historyIndex, text)) return null;
     const linkScope = this.fileLinkScope();
+    const previewNegotiated=this.filePreviewNegotiated();
     const commands = this.rpc.supportsCapability?.(CHAT_WORK_COMMANDS_CAPABILITY) === true;
     const webSearch = this.rpc.supportsCapability?.(CHAT_WORK_WEB_SEARCH_CAPABILITY) === true;
     const value = await this.rpc.request("workspace.chat-work.read", { workspaceId: report.workspaceId,
       expectedGeneration: report.resourceGeneration, agentId: report.agentId, sessionId: report.sessionId,
       runId: report.runId, attemptId: report.attemptId, historyIndex }).catch(() => null);
     const current = this.chatWorkReply(scope, report, historyIndex, text);
-    return current && linkScope === this.fileLinkScope() && commands === (this.rpc.supportsCapability?.(CHAT_WORK_COMMANDS_CAPABILITY) === true)
+    return current && linkScope === this.fileLinkScope() && previewNegotiated===this.filePreviewNegotiated() && commands === (this.rpc.supportsCapability?.(CHAT_WORK_COMMANDS_CAPABILITY) === true)
       && webSearch === (this.rpc.supportsCapability?.(CHAT_WORK_WEB_SEARCH_CAPABILITY) === true)
-      ? parseConversationWork(value, current, Boolean(linkScope), commands, webSearch, text) : null;
+      ? parseConversationWork(splitPreviewWork(value,previewNegotiated).work, current, Boolean(linkScope), commands, webSearch, text) : null;
   }
   async chatWorkFileReference(scope: string, report: RuntimeStageReport, historyIndex: number, text: string,
     work: ConversationWork, endSeq: number): Promise<string | null> {

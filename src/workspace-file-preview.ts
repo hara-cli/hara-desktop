@@ -1,4 +1,6 @@
-/** Closed A-slice DTO. No production capability or transport is advertised. */
+import {fileLinkReferences,type FileLinkReference} from "./workspace-file-links.ts";
+/** Closed A-slice DTO. The native feature and reviewed Core intersection gate the transport. */
+export const FILE_PREVIEW_CAPABILITY = "workspace.file-preview.v1";
 export type PreviewFormat = "md" | "csv";
 export type PreviewRef = { referenceId: string; format: PreviewFormat; name: string; bytes: number };
 export type PreviewCell = { kind: "text"; display: string; clipped?: true };
@@ -10,7 +12,55 @@ const exact = (x: Record<string, unknown>, keys: string[]) => Object.keys(x).len
 const bounded = (x: unknown, max: number): x is string => typeof x === "string" && x.length <= max && new TextEncoder().encode(x).length <= max && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(x);
 const count = (x: unknown, max: number): x is number => typeof x === "number" && Number.isSafeInteger(x) && x >= 0 && x <= max;
 const format = (x: unknown): x is PreviewFormat => x === "md" || x === "csv";
+/** Only known, non-duplicate native formats may be offered by the renderer. */
+export function previewFormats(value: unknown): PreviewFormat[] {
+  return Array.isArray(value) && value.length<=2 && value.every(format) && new Set(value).size===value.length ? [...value] : [];
+}
+export type PreviewCandidate = {referenceId:string;format:PreviewFormat};
+export function parsePreviewCandidate(value:unknown):PreviewCandidate|null {
+  if (!record(value) || !exact(value,["referenceId","format"]) || !format(value.format)
+    || !id(value.referenceId,"prf",value.format)) return null;
+  return {referenceId:value.referenceId as string,format:value.format};
+}
+
 const id = (x: unknown, kind: "prf" | "prv", f: PreviewFormat) => typeof x === "string" && x.length === `${kind}1_${f}_`.length + 32 && new RegExp(`^${kind}1_${f}_[0-9a-f]{32}$`, "u").test(x);
+export function splitPreviewReferences(value:unknown,text:string,negotiated:boolean):{
+  references:FileLinkReference[];candidates:(PreviewCandidate & {start:number;end:number})[]
+} {
+  if (!negotiated || !record(value) || !exact(value,["references","previewCandidates"]))
+    return {references:fileLinkReferences(value,text),candidates:[]};
+  const references=fileLinkReferences({references:value.references},text);
+  const candidates:(PreviewCandidate & {start:number;end:number})[]=[];
+  if (!Array.isArray(value.previewCandidates) || value.previewCandidates.length>24 || !references.length)
+    return {references:[],candidates:[]};
+  for (const item of value.previewCandidates) {
+    if (!record(item) || !exact(item,["referenceId","format","start","end"])) return {references:[],candidates:[]};
+    const candidate=parsePreviewCandidate({referenceId:item.referenceId,format:item.format});
+    const {start,end}=item;
+    if (!candidate || typeof start!=="number" || typeof end!=="number"
+      || !references.some(r=>r.start===start && r.end===end)
+      || candidates.some(r=>r.referenceId===candidate.referenceId || r.start===start)) return {references:[],candidates:[]};
+    candidates.push({...candidate,start,end});
+  }
+  return {references,candidates};
+}
+/** New preview metadata belongs outside the existing closed Work card parser. */
+export function splitPreviewWork(value:unknown,negotiated:boolean):{work:unknown;candidates:{endSeq:number;candidate:PreviewCandidate}[]} {
+  if (!negotiated || !record(value) || !Array.isArray(value.tools)) return {work:value,candidates:[]};
+  if (value.tools.length>256) return {work:null,candidates:[]};
+  const candidates:{endSeq:number;candidate:PreviewCandidate}[]=[];
+  const tools:unknown[]=[];
+  for (const tool of value.tools) {
+    if (!record(tool) || !Object.hasOwn(tool,"previewCandidate")) {tools.push(tool);continue;}
+    const {previewCandidate,...rest}=tool;
+    const candidate=parsePreviewCandidate(previewCandidate);
+    if (!candidate || !record(rest.ref) || typeof rest.endSeq!=="number" || !Number.isSafeInteger(rest.endSeq)
+      || rest.endSeq<0 || candidates.some(row=>row.endSeq===rest.endSeq || row.candidate.referenceId===candidate.referenceId))
+      return {work:null,candidates:[]};
+    candidates.push({endSeq:rest.endSeq,candidate});tools.push(rest);
+  }
+  return {work:candidates.length?{...value,tools}:value,candidates};
+}
 export function parsePreviewRef(x: unknown): PreviewRef | null {
   if (!record(x) || !exact(x, ["referenceId", "format", "name", "bytes"]) || !format(x.format) || !id(x.referenceId, "prf", x.format)
     || !bounded(x.name, 255) || !x.name || /[\/\\:%\p{Cc}\p{Cf}]/u.test(x.name) || x.name.startsWith(".") || !x.name.toLowerCase().endsWith("." + x.format)

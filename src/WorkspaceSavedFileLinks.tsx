@@ -1,3 +1,4 @@
+import { splitPreviewReferences } from "./workspace-file-preview";
 import { invoke } from "@tauri-apps/api/core";
 import { XMarkIcon } from "@heroicons/react/24/outline";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -6,7 +7,7 @@ import { ShellDialog } from "./WorkspaceShell";
 import type { makeT } from "./i18n";
 import type { WorkspaceDevModel } from "./workspace-dev-state";
 import type { WorkspaceMediaAccess } from "./workspace-media";
-import { fileLinkPreview, fileLinkReferences, opaqueFileLinkId, type FileLinkPreview, type FileLinkReference, type SavedFileLinkSource } from "./workspace-file-links";
+import { fileLinkPreview, opaqueFileLinkId, type FileLinkPreview, type FileLinkReference, type SavedFileLinkSource } from "./workspace-file-links";
 import "./workspace-file-links.css";
 
 type Link = FileLinkReference & { id: string };
@@ -66,7 +67,7 @@ export function WorkspaceSavedFileLinks({ model, source, text, media, locale, t 
       observer.disconnect();
       scheduleMetadata(async () => {
         if (!current()) return;
-        const candidates = fileLinkReferences(await model.fileLinkReferences(scope, { historyIndex, digest }, text), text);
+        const candidates = splitPreviewReferences(await model.fileLinkReferences(scope, { historyIndex, digest }, text), text, model.filePreviewNegotiated()).references;
         const rows: Link[] = [];
         for (const candidate of candidates) {
           if (!current()) return;

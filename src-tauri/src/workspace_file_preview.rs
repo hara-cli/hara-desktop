@@ -1,5 +1,6 @@
-//! Closed native A-slice broker. No Tauri command or public capability is registered.
-//! Core's reviewed private registry must be bound by a future authenticated transport.
+//! Native A-slice broker; G2 is feature-gated and Core currently advertises no formats.
+#[path = "workspace_file_preview_g2.rs"]
+pub(super) mod g2;
 use super::workspace_file_link_fs as fs;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -425,6 +426,7 @@ async fn confirm_in_window(
     window: &tauri::WebviewWindow,
     name: String,
     locale: &str,
+    operation: std::sync::Arc<g2::Operation>,
 ) -> Option<Consent> {
     use objc2_app_kit::{NSAlert, NSAlertSecondButtonReturn};
     use objc2_foundation::NSString;
@@ -439,7 +441,9 @@ async fn confirm_in_window(
     window
         .run_on_main_thread(move || {
             let accepted = objc2::MainThreadMarker::new().is_some_and(|main| {
-                if !current.is_focused().unwrap_or(false) {
+                if operation.cancelled.load(Ordering::SeqCst)
+                    || !current.is_focused().unwrap_or(false)
+                {
                     return false;
                 }
                 let alert = NSAlert::new(main);
@@ -451,7 +455,15 @@ async fn confirm_in_window(
                 alert
                     .addButtonWithTitle(&NSString::from_str(preview))
                     .setKeyEquivalent(&NSString::from_str(""));
-                alert.runModal() == NSAlertSecondButtonReturn
+                use objc2::rc::Retained;
+                let modal = alert.window();
+                operation
+                    .modal
+                    .store(Retained::as_ptr(&modal) as usize, Ordering::SeqCst);
+                let accepted = !operation.cancelled.load(Ordering::SeqCst)
+                    && alert.runModal() == NSAlertSecondButtonReturn;
+                operation.modal.store(0, Ordering::SeqCst);
+                accepted && !operation.cancelled.load(Ordering::SeqCst)
             });
             let _ = send.send(accepted);
         })
@@ -570,11 +582,29 @@ fn open_approved(
     _consent: Consent,
     helpers: &Helpers,
     cancelled: &AtomicBool,
+    authorize_open: impl FnMut(&fs::Witness) -> bool,
+    confirm_return: impl FnMut(&fs::Witness) -> bool,
+) -> Option<(Content, Lease)> {
+    open_approved_until(
+        target,
+        _consent,
+        helpers,
+        cancelled,
+        Instant::now() + WORK,
+        authorize_open,
+        confirm_return,
+    )
+}
+fn open_approved_until(
+    target: &Target,
+    _consent: Consent,
+    helpers: &Helpers,
+    cancelled: &AtomicBool,
+    deadline: Instant,
     mut authorize_open: impl FnMut(&fs::Witness) -> bool,
     mut confirm_return: impl FnMut(&fs::Witness) -> bool,
 ) -> Option<(Content, Lease)> {
     let _slot = Slot::take()?;
-    let deadline = Instant::now() + WORK;
     let observed = target.observe(deadline)?;
     if cancelled.load(Ordering::SeqCst) || !authorize_open(&observed) || Instant::now() >= deadline
     {
@@ -597,8 +627,10 @@ fn open_approved(
     // Conservatively start the lease before the final authority round trip, not after another disk read.
     let lease = Lease::new(Instant::now());
     if !confirm_return(&after)
+        || cancelled.load(Ordering::SeqCst)
         || Instant::now() >= deadline
         || target.observe(deadline)? != after
+        || cancelled.load(Ordering::SeqCst)
         || !lease.displayed(Instant::now())
     {
         return None;

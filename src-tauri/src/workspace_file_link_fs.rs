@@ -43,7 +43,7 @@ struct Located {
     witness: Witness,
 }
 
-fn component(value: &str) -> bool {
+pub(super) fn component(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 255
         && !value.starts_with('.')
@@ -373,6 +373,10 @@ fn leaf_fd(location: &Located, flags: libc::c_int) -> Option<OwnedFd> {
 }
 
 impl Witness {
+    #[cfg(any(feature = "workspace-preview-md", feature = "workspace-preview-csv"))]
+    pub(super) fn size(&self) -> u64 {
+        self.size
+    }
     pub(super) fn matches_root(&self, volume: &str, device: &str, inode: &str) -> bool {
         self.volume_id == volume && self.root_device == device && self.root_inode == inode
     }

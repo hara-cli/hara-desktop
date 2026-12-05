@@ -4257,6 +4257,8 @@ pub fn run() {
             workspace_connection,
             #[cfg(target_os = "macos")]
             workspace_file_links::workspace_file_link,
+            #[cfg(all(target_os = "macos", any(feature = "workspace-preview-md", feature = "workspace-preview-csv")))]
+            workspace_file_preview::g2::workspace_file_preview,
             workspace_media::workspace_media_reveal,
             workspace_media::workspace_media_download, workspace_media::workspace_file_open,
             workspace_media::workspace_export_conversation,

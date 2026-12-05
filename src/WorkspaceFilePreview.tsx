@@ -3,11 +3,12 @@ import { ShellDialog } from "./WorkspaceShell";
 import { parsePreviewReady, previewCsvCopy, visiblePreviewText, type PreviewReady, type PreviewRef } from "./workspace-file-preview";
 import "./workspace-file-preview.css";
 
-/** No production caller: Core 030a36c advertises zero formats. Native adapter must
- * clear on missed checks and notify `onInvalidated` without delivering new content. */
+/** No production caller: Core G2 advertises zero formats. The feature-gated native
+ * adapter clears on missed checks and notifies `onInvalidated` without new content. */
 export interface NativePreviewSession {
   start(referenceId: string): Promise<unknown>;
   close(previewId: string): void;
+  cancel?(): void;
   onInvalidated(handler: () => void): () => void;
 }
 export function WorkspaceFilePreview({ file, native, scope, locale }: { file: PreviewRef; native: NativePreviewSession; scope: string; locale: string }) {
@@ -19,7 +20,7 @@ export function WorkspaceFilePreview({ file, native, scope, locale }: { file: Pr
   useEffect(() => {
     alive.current = true; setView(null); setPhase("idle");
     const unsubscribe = native.onInvalidated(() => { serial.current++; lease.current = null; setView(null); setPhase("idle"); });
-    return () => { alive.current = false; serial.current++; unsubscribe(); if (lease.current) native.close(lease.current); lease.current = null; };
+    return () => { alive.current = false; serial.current++; unsubscribe(); if (lease.current) native.close(lease.current); else native.cancel?.(); lease.current = null; };
   }, [native, scope, file.referenceId]);
   const dismiss = () => { serial.current++; if (lease.current) native.close(lease.current); lease.current = null; setView(null); setPhase("idle"); button.current?.focus(); };
   const open = async () => {
