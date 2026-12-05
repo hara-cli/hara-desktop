@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import createDOMPurify from "dompurify";
 import katex from "katex";
 import { buildKatexClassesModule, buildKatexWoff2Css } from "../scripts/build-katex-woff2-css.mjs";
 import { makeT } from "../src/i18n.ts";
@@ -17,6 +19,7 @@ import {
   MATH_PER_REPLY,
   hasUnsafeMathText,
   sanitizeMathClass,
+  sanitizeMathColor,
   sanitizeMathHtml,
   sanitizeMathStyle,
   validateMathSource,
@@ -129,10 +132,23 @@ function withMiniDom(fn) {
             className: classMatch ? classMatch[1] : "",
             parentElement: parentEl,
             closest(sel) {
-              const want = sel.toLowerCase();
+              const matchesSimple = (node, part) =>
+                part.startsWith(".")
+                  ? node.className.split(/\s+/).includes(part.slice(1))
+                  : node.tagLower === part.toLowerCase();
+              const parts = sel.trim().split(/\s+/);
+              const leaf = parts[parts.length - 1];
               let cur = this;
               while (cur) {
-                if (cur.tagLower === want) return cur;
+                if (matchesSimple(cur, leaf)) {
+                  let anc = cur.parentElement;
+                  let idx = parts.length - 2;
+                  while (idx >= 0 && anc) {
+                    if (matchesSimple(anc, parts[idx])) idx--;
+                    anc = anc.parentElement;
+                  }
+                  if (idx < 0) return cur;
+                }
                 cur = cur.parentElement;
               }
               return null;
@@ -242,17 +258,23 @@ test("KaTeX 0.19.1 expanded benign corpus renders with zero dropped classes and 
     }
 
     // Negative DOM checks:
-    // 1) U+2061 in visual HTML layer (outside <math>) MUST be rejected
+    // 1) U+2061 in visual HTML layer (outside .katex-mathml math) MUST be rejected
     assert.equal(
       sanitizeMathHtml('<span class="katex-html">sin\u2061x</span>', passThroughPurify),
       null,
       "U+2061 outside <math> must be rejected",
     );
-    // 2) Bidi override U+202E even inside <math> MUST be rejected
+    // 1b) Bare <math> outside .katex-mathml MUST also reject U+2061
+    assert.equal(
+      sanitizeMathHtml('<span class="katex-html"><math><mi>sin\u2061x</mi></math></span>', passThroughPurify),
+      null,
+      "U+2061 inside bare <math> outside .katex-mathml must be rejected",
+    );
+    // 2) Bidi override U+202E even inside .katex-mathml math MUST be rejected
     assert.equal(
       sanitizeMathHtml('<span class="katex-mathml"><math><mi>a\u202Eb</mi></math></span>', passThroughPurify),
       null,
-      "bidi U+202E inside <math> must be rejected",
+      "bidi U+202E inside .katex-mathml math must be rejected",
     );
     // 3) U+200B outside <span class="vlist-s"> MUST be rejected
     assert.equal(
@@ -268,6 +290,44 @@ test("KaTeX 0.19.1 expanded benign corpus renders with zero dropped classes and 
   }));
 });
 
+test("real jsdom + real DOMPurify end-to-end sanitizeMathHtml check (when jsdom is available)", async (t) => {
+  const req = createRequire(import.meta.url);
+  let JSDOM;
+  try {
+    const mod = process.env.HARA_TEST_JSDOM_PATH ? req(process.env.HARA_TEST_JSDOM_PATH) : req("jsdom");
+    JSDOM = mod.JSDOM;
+  } catch {
+    t.skip("jsdom is not in Desk dependencies; set HARA_TEST_JSDOM_PATH to run real jsdom + DOMPurify check");
+    return;
+  }
+  const dom = new JSDOM("<!doctype html><html><body></body></html>");
+  const purify = createDOMPurify(dom.window);
+  const origDoc = globalThis.document;
+  const origNF = globalThis.NodeFilter;
+  globalThis.document = dom.window.document;
+  globalThis.NodeFilter = dom.window.NodeFilter;
+  try {
+    for (const tex of ["\\sin x", "\\log_2 n", "\\int\\!\\int f\\,dA", "\\fcolorbox{red}{yellow}{a+b}", "\\overbrace{a+b}^{n}", "a \\neq b"]) {
+      const html = katex.renderToString(tex, {
+        displayMode: false, output: "htmlAndMathml", throwOnError: true, trust: false, globalGroup: false, strict: "ignore",
+        maxSize: MATH_MAX_SIZE, maxExpand: MATH_MAX_EXPAND, macros: {},
+      });
+      const out = sanitizeMathHtml(html, purify);
+      assert.ok(out && out.includes("<math"), `real jsdom+DOMPurify must keep ${tex}`);
+    }
+    assert.equal(sanitizeMathHtml('<span class="katex-html"><math><mi>sin\u2061x</mi></math></span>', purify), null);
+    assert.equal(sanitizeMathHtml('<span class="katex-mathml"><math><mi>a\u202Eb</mi></math></span>', purify), null);
+    const badColor = sanitizeMathHtml('<span class="katex-mathml"><math><mpadded mathbackground="url(https://evil.example)" mathcolor="javascript:alert(1)"><mi>x</mi></mpadded></math></span>', purify);
+    assert.ok(badColor && !badColor.includes("mathbackground") && !badColor.includes("mathcolor"));
+    const goodColor = sanitizeMathHtml('<span class="katex-mathml"><math><mpadded mathbackground="yellow" mathcolor="#7c5cff"><mi>x</mi></mpadded></math></span>', purify);
+    assert.ok(goodColor && goodColor.includes('mathbackground="yellow"') && goodColor.includes('mathcolor="#7c5cff"'));
+  } finally {
+    globalThis.document = origDoc;
+    globalThis.NodeFilter = origNF;
+    dom.window.close();
+  }
+});
+
 test("sanitizer strips Desk reserved classes, dangerous style values, and detects unsafe output text nodes", () => {
   assert.equal(sanitizeMathClass("hd-btn wsd-send md-rich hs-field katex mord"), "katex mord");
   assert.equal(
@@ -281,9 +341,15 @@ test("sanitizer strips Desk reserved classes, dangerous style values, and detect
   assert.ok(MATH_ALLOWED_TAGS.includes("mstyle") && MATH_ALLOWED_TAGS.includes("mphantom"));
   assert.ok(MATH_FORBID_TAGS.includes("annotation-xml") && MATH_FORBID_TAGS.includes("maction") && MATH_FORBID_TAGS.includes("mglyph"));
   assert.ok(MATH_ALLOWED_ATTR.includes("mathvariant") && MATH_ALLOWED_ATTR.includes("columnalign") && MATH_ALLOWED_ATTR.includes("encoding"));
-  for (const attr of ["linethickness", "notation", "minsize", "maxsize", "symmetric", "voffset", "depth", "mathcolor"]) {
+  for (const attr of ["linethickness", "notation", "minsize", "maxsize", "symmetric", "voffset", "depth", "mathcolor", "mathbackground"]) {
     assert.ok(MATH_ALLOWED_ATTR.includes(attr), `MathML attr ${attr} must be whitelisted`);
   }
+  assert.equal(sanitizeMathColor("yellow"), "yellow");
+  assert.equal(sanitizeMathColor("#7c5cff"), "#7c5cff");
+  assert.equal(sanitizeMathColor("rgb(1, 2, 3)"), "rgb(1, 2, 3)");
+  assert.equal(sanitizeMathColor("javascript:alert(1)"), "");
+  assert.equal(sanitizeMathColor("url(https://evil.example)"), "");
+  assert.equal(sanitizeMathColor("expression(1)"), "");
 });
 
 test("B2 tokenizer excludes currency, code fences, inline code, links; coexists with P2 file links and [n] citations on overlap", () => {

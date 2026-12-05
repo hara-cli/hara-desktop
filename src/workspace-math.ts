@@ -76,7 +76,7 @@ export const MATH_ALLOWED_ATTR = [
   "xmlns", "display", "encoding", "mathvariant", "stretchy", "fence", "separator",
   "lspace", "rspace", "accent", "accentunder", "columnalign", "rowspacing",
   "columnspacing", "displaystyle", "scriptlevel",
-  "linethickness", "notation", "minsize", "maxsize", "symmetric", "voffset", "depth", "mathcolor",
+  "linethickness", "notation", "minsize", "maxsize", "symmetric", "voffset", "depth", "mathcolor", "mathbackground",
 ] as const;
 
 export const MATH_FORBID_ATTR = [
@@ -137,10 +137,16 @@ export function sanitizeMathStyle(raw: string): string {
   return kept.join(";");
 }
 
+export function sanitizeMathColor(raw: string): string {
+  const val = raw.trim();
+  if (!val || FORBIDDEN_STYLE_VALUE.test(val)) return "";
+  return SAFE_COLOR.test(val) ? val : "";
+}
+
 /**
  * Sanitize Worker-produced KaTeX HTML through a strict DOMPurify profile,
- * validate class & style attributes via hooks, and reject if any output text node
- * contains Cf, Cs, or illegal Cc characters.
+ * validate class, style, and mathcolor/mathbackground attributes via hooks,
+ * and reject if any output text node contains Cf, Cs, or illegal Cc characters.
  */
 export function sanitizeMathHtml(rawHtml: string, purify: typeof DOMPurify): string | null {
   if (typeof rawHtml !== "string" || !rawHtml) return null;
@@ -153,6 +159,10 @@ export function sanitizeMathHtml(rawHtml: string, purify: typeof DOMPurify): str
       else data.keepAttr = false;
     } else if (name === "style") {
       const cleaned = sanitizeMathStyle(data.attrValue);
+      if (cleaned) data.attrValue = cleaned;
+      else data.keepAttr = false;
+    } else if (name === "mathcolor" || name === "mathbackground") {
+      const cleaned = sanitizeMathColor(data.attrValue);
       if (cleaned) data.attrValue = cleaned;
       else data.keepAttr = false;
     }
@@ -178,17 +188,17 @@ export function sanitizeMathHtml(rawHtml: string, purify: typeof DOMPurify): str
         const parent = walker.currentNode.parentElement;
         // KaTeX itself inserts a single ZWSP strut inside <span class="vlist-s"> for fraction/root alignment.
         if (text === "\u200B" && parent?.tagName === "SPAN" && parent.className === "vlist-s") continue;
-        // KaTeX's hidden MathML subtree (<math>) legitimately emits invisible math operators U+2061–U+2064
+        // KaTeX's hidden MathML subtree (.katex-mathml math) legitimately emits invisible math operators U+2061–U+2064
         // (e.g. function application for \sin/\log/\lim/\max/\det/\operatorname, invisible separator for \!).
-        const effective = parent?.closest("math") ? text.replace(/[\u2061-\u2064]/gu, "") : text;
+        const effective = parent?.closest(".katex-mathml math") ? text.replace(/[\u2061-\u2064]/gu, "") : text;
         if (hasUnsafeMathText(effective)) return null;
       }
       return template.innerHTML;
     }
-    // Non-DOM fallback check (allowing only KaTeX's vlist-s ZWSP strut and U+2061–U+2064 inside <math>...</math>)
+    // Non-DOM fallback check (allowing only KaTeX's vlist-s ZWSP strut and U+2061–U+2064 inside .katex-mathml <math>)
     const scrubbed = sanitized
       .replace(/<span class="vlist-s">\u200B<\/span>/g, "")
-      .replace(/<math\b[\s\S]*?<\/math>/g, block => block.replace(/[\u2061-\u2064]/gu, ""));
+      .replace(/<span class="katex-mathml">\s*<math\b[\s\S]*?<\/math>\s*<\/span>/g, block => block.replace(/[\u2061-\u2064]/gu, ""));
     if (hasUnsafeMathText(scrubbed)) return null;
     return sanitized;
   } catch {
