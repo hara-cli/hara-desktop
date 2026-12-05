@@ -5,8 +5,12 @@ import type { RuntimeStageReport } from "./runtime-stage-events";
 import { formatWaitElapsed } from "./wait-timing";
 import type { WorkspaceDevModel } from "./workspace-dev-state";
 import { WEB_HIDDEN } from "./workspace-web-search";
+import { SUBTASK_HIDDEN, formatSubtaskElapsed, subtaskElapsedBaseMs, subtaskToolCopyKey } from "./workspace-chat-subtasks";
+import { SubtaskAvatar } from "./WorkspaceSubtasksCard";
+import type { WorkspaceDevAgent } from "./workspace-dev-state";
 import { latestReasoningSentence, traceRows, traceToolAction, type WorkspaceLiveTrace } from "./workspace-live-trace";
 import "./workspace-live-trace.css";
+import "./workspace-subtasks.css";
 
 type T = ReturnType<typeof makeT>;
 const emptyTrace = () => null;
@@ -59,6 +63,10 @@ function statusLabel(trace: WorkspaceLiveTrace, t: T): string {
   if (trace.phase === "settled") return t(trace.report.state === "error" ? "ws.trace.error" : trace.report.state === "cancelled"
     ? "ws.trace.cancelled" : trace.report.state === "incomplete" ? "ws.trace.incomplete" : "ws.wait.finalizing");
   if (trace.delivery === "buffered") return t("ws.trace.working");
+  const runningSubtasks = trace.subtasks?.filter(item => item.status === "running") ?? [];
+  if (runningSubtasks.length > 0) {
+    return t(runningSubtasks.length === 1 ? "ws.subtasks.liveWaitingOne" : "ws.subtasks.liveWaitingMany", { n: runningSubtasks.length });
+  }
   const tools = trace.active.filter(span => span.kind === "tool_call");
   const quiet = (tools.length ? tools : trace.active).filter(span => span.quiet).sort((a, b) => a.lastActivityMs - b.lastActivityMs);
   const span = quiet[0] ?? tools[0];
@@ -78,17 +86,30 @@ function statusLabel(trace: WorkspaceLiveTrace, t: T): string {
     : t(`ws.trace.${trace.phase === "tool" || trace.phase === "waiting" ? "working" : trace.phase}`);
 }
 
-export function WorkspaceTraceStatus({ trace, t, stop, canStop, waitingForFolder = false }: {
-  trace: WorkspaceLiveTrace; t: T; stop(): void; canStop: boolean; waitingForFolder?: boolean;
+export function WorkspaceTraceStatus({ trace, t, stop, canStop, waitingForFolder = false, agents }: {
+  trace: WorkspaceLiveTrace; t: T; stop(): void; canStop: boolean; waitingForFolder?: boolean; agents?: readonly WorkspaceDevAgent[];
 }) {
   const label = waitingForFolder || trace.waitingFor === "folder_access" ? t("ws.folderAccess.waiting") : statusLabel(trace, t);
   const thought = !waitingForFolder && !trace.waitingFor && trace.phase === "thinking" && trace.delivery === "live"
-    && !trace.active.some(span => span.quiet || span.kind === "tool_call") && trace.reasoningSummary
+    && !trace.active.some(span => span.quiet || span.kind === "tool_call") && !trace.subtasks?.some(item => item.status === "running") && trace.reasoningSummary
     ? latestReasoningSentence(trace.reasoningSummary.text) : "";
   const urgent = waitingForFolder || trace.waitingFor !== null || trace.phase === "settled";
   const [display, setDisplay] = useState(label);
   const [announced, setAnnounced] = useState(label);
   const lastDisplay = useRef(0), lastAnnounced = useRef(0);
+  // Q2: anchor elapsed to each arriving Host live-trace frame + local performance.now() delta between frames.
+  const frameAnchor = useRef<{ trace: WorkspaceLiveTrace; receivedAt: number }>({ trace, receivedAt: performance.now() });
+  if (frameAnchor.current.trace !== trace) {
+    frameAnchor.current = { trace, receivedAt: performance.now() };
+  }
+  const hasRunningSubtasks = Boolean(trace.subtasks?.some(item => item.status === "running")) && trace.phase !== "settled";
+  const [tickNow, setTickNow] = useState(() => performance.now());
+  useEffect(() => {
+    if (!hasRunningSubtasks) return;
+    setTickNow(performance.now());
+    const timer = setInterval(() => setTickNow(performance.now()), 1000);
+    return () => clearInterval(timer);
+  }, [hasRunningSubtasks, trace]);
   useEffect(() => { lastDisplay.current = lastAnnounced.current = performance.now(); }, []);
   useEffect(() => {
     if (label === display) return;
@@ -102,11 +123,44 @@ export function WorkspaceTraceStatus({ trace, t, stop, canStop, waitingForFolder
       Math.max(0, 5000 - (performance.now() - lastAnnounced.current)));
     return () => clearTimeout(timer);
   }, [display, announced]);
-  return <div className="wsd-trace-status">
-    <span className="wsd-trace-announcement" role="status">{announced}</span>
-    <span className={thought ? "wsd-reasoning-sentence" : undefined} aria-hidden={thought ? undefined : true}>{thought || (urgent ? label : display)}</span>
-    <button type="button" className="hs-btn sec wsd-wait-stop" onClick={stop} disabled={!canStop}>
-      {t("ws.wait.action.stop")}
-    </button>
+  const agentById = trace.subtasks?.length ? new Map((agents ?? []).map(agent => [agent.agentId, agent])) : null;
+  const deltaMs = Math.max(0, tickNow - frameAnchor.current.receivedAt);
+  return <div className="wsd-trace-status-wrap">
+    <div className="wsd-trace-status">
+      <span className="wsd-trace-announcement" role="status">{announced}</span>
+      <span className={thought ? "wsd-reasoning-sentence" : undefined} aria-hidden={thought ? undefined : true}>{thought || (urgent ? label : display)}</span>
+      <button type="button" className="hs-btn sec wsd-wait-stop" onClick={stop} disabled={!canStop}>
+        {t("ws.wait.action.stop")}
+      </button>
+    </div>
+    {trace.subtasks?.length && trace.phase !== "settled" ? (
+      <ol className="wsd-live-subtasks" aria-label={t("ws.subtasks.listLabel")}>
+        {trace.subtasks.map(item => {
+          const nameHidden = item.name === SUBTASK_HIDDEN;
+          const agent = nameHidden ? undefined : agentById?.get(item.agentId);
+          const isRunning = item.status === "running";
+          const elapsedMs = isRunning ? subtaskElapsedBaseMs(trace.elapsedMs, item.startedOffsetMs) + deltaMs : null;
+          return (
+            <li key={item.id} className="wsd-live-subtasks-row" data-live-subtask-id={item.id}>
+              <SubtaskAvatar item={item} agent={agent} />
+              <span className="wsd-subtasks-name">{nameHidden ? t("ws.subtasks.hiddenName") : item.name}</span>
+              <span>
+                {isRunning
+                  ? t(subtaskToolCopyKey(item.lastToolName))
+                  : t(`ws.subtasks.result.${item.resultCode ?? "failed"}`)}
+              </span>
+              {elapsedMs !== null ? (
+                <span className="wsd-live-subtasks-elapsed">
+                  {t("ws.subtasks.elapsed", { time: formatSubtaskElapsed(elapsedMs) })}
+                </span>
+              ) : null}
+            </li>
+          );
+        })}
+        {trace.moreSubtasks && trace.moreSubtasks > 0 ? (
+          <li className="wsd-subtasks-more">{t("ws.subtasks.more", { n: trace.moreSubtasks })}</li>
+        ) : null}
+      </ol>
+    ) : null}
   </div>;
 }

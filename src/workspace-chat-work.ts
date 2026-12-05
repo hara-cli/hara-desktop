@@ -1,4 +1,5 @@
 import { parseWebSearches, parseWebMarkers, type WebSearchStep, type WebCitationMarker } from "./workspace-web-search.ts";
+import { parseSubtaskProjection, type WorkSubtaskItem } from "./workspace-chat-subtasks.ts";
 import type { RuntimeStageReport } from "./runtime-stage-events.ts";
 import { opaqueFileLinkId } from "./workspace-file-links.ts";
 
@@ -18,6 +19,7 @@ export interface WorkCommandRun {
 }
 export interface ConversationWork {
   version: 1; attemptId: string; tools: WorkToolDetail[]; changeSet?: WorkChangeSet; commands?: WorkCommandRun[]; webSearches?: WebSearchStep[]; webCitationMarkers?: WebCitationMarker[];
+  subtasks?: WorkSubtaskItem[]; moreSubtasks?: number;
 }
 
 const MAX_CARD_BYTES = 512 * 1024;
@@ -127,8 +129,8 @@ function workCommands(value: unknown, report: RuntimeStageReport): WorkCommandRu
 }
 
 /** Only matching evidence in the settled reply's report can identify tool and command details. */
-export function parseConversationWork(value: unknown, report: RuntimeStageReport, fileLinks: boolean, commandRuns = false, webSearch = false, replyText = ""): ConversationWork | null {
-  if (report.state !== "completed" || !record(value) || !fields(value, ["version", "attemptId", "tools"], ["changeSet", ...(commandRuns ? ["commands"] : []), ...(webSearch ? ["webSearches", "webCitationMarkers"] : [])])
+export function parseConversationWork(value: unknown, report: RuntimeStageReport, fileLinks: boolean, commandRuns = false, webSearch = false, replyText = "", subtasksEnabled = false): ConversationWork | null {
+  if (report.state !== "completed" || !record(value) || !fields(value, ["version", "attemptId", "tools"], ["changeSet", ...(commandRuns ? ["commands"] : []), ...(webSearch ? ["webSearches", "webCitationMarkers"] : []), "subtasks", "moreSubtasks"])
     || value.version !== 1 || !opaqueFileLinkId(value.attemptId) || value.attemptId !== report.attemptId
     || !Array.isArray(value.tools) || value.tools.length > 256) return null;
   const events = new Map(report.events.filter(row => row.kind === "tool_call" && row.phase === "end"
@@ -163,9 +165,15 @@ export function parseConversationWork(value: unknown, report: RuntimeStageReport
   // A malformed citation alone is never linked. Retain independently verified source rows.
   const markers = searches && Object.hasOwn(value, "webCitationMarkers")
     ? parseWebMarkers(value.webCitationMarkers, searches, report, replyText) : undefined;
+  // Unnegotiated or malformed subtask extensions are stripped/dropped independently without
+  // erasing verified tools, changes, commands, or web sources.
+  const subtaskProjection = subtasksEnabled && Object.hasOwn(value, "subtasks")
+    ? parseSubtaskProjection(value.subtasks, Object.hasOwn(value, "moreSubtasks") ? value.moreSubtasks : undefined, "persisted", report)
+    : null;
   const result: ConversationWork = { version: 1, attemptId: value.attemptId, tools,
     ...(searches ? { webSearches: searches } : {}), ...(markers ? { webCitationMarkers: markers } : {}),
-    ...(changeSet ? { changeSet } : {}), ...(commands ? { commands } : {}) };
+    ...(changeSet ? { changeSet } : {}), ...(commands ? { commands } : {}),
+    ...(subtaskProjection ? { subtasks: subtaskProjection.subtasks, ...(subtaskProjection.moreSubtasks !== undefined ? { moreSubtasks: subtaskProjection.moreSubtasks } : {}) } : {}) };
   return utf8.encode(JSON.stringify(result)).length <= MAX_CARD_BYTES ? result : null;
 }
 

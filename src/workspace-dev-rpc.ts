@@ -12,6 +12,7 @@ import { CONVERSATION_DIAGNOSTICS_CAPABILITY } from "./runtime-stage-events.ts";
 import { loadAppearance } from "./violet-appearance.ts";
 import { CHAT_WORK_CAPABILITY, CHAT_WORK_COMMANDS_CAPABILITY } from "./workspace-chat-work.ts";
 import { CHAT_WORK_WEB_SEARCH_CAPABILITY, LIVE_WEB_SEARCH_CAPABILITY } from "./workspace-web-search.ts";
+import { CHAT_WORK_SUBTASKS_CAPABILITY, LIVE_SUBTASKS_CAPABILITY } from "./workspace-chat-subtasks.ts";
 import { FILE_LINKS_CAPABILITY, opaqueFileLinkId } from "./workspace-file-links.ts";
 import type { WorkspaceDevRpc } from "./workspace-dev-state";
 import { WorkspaceRpcWaitError, WorkspaceViewError } from "./workspace-dev-errors.ts";
@@ -79,7 +80,9 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
     const initialization = ++this.initialization;
     this.capabilities.delete(RUNTIME_ADMISSION_REASONS_CAPABILITY);
     this.capabilities.delete(CHAT_WORK_WEB_SEARCH_CAPABILITY);
-    if (this.capabilities.delete(LIVE_WEB_SEARCH_CAPABILITY)) this.onLiveTrace(null);
+    this.capabilities.delete(CHAT_WORK_SUBTASKS_CAPABILITY);
+    const clearedLive = this.capabilities.delete(LIVE_WEB_SEARCH_CAPABILITY) || this.capabilities.delete(LIVE_SUBTASKS_CAPABILITY);
+    if (clearedLive) this.onLiveTrace(null);
     const publicLiveTrace = ENABLE_LIVE_TRACE && this.production;
     const fileLinks = this.production && opaqueFileLinkId(fileLinkBindingId);
     const localPrivate = this.production && privateChat;
@@ -104,8 +107,8 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
         ...(ENABLE_LIVE_TRACE ? [LIVE_TRACE_CAPABILITY] : []),
         ...(publicLiveTrace ? [REASONING_SUMMARY_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY] : []),
         ...(fileLinks ? [FILE_LINKS_CAPABILITY] : []),
-        ...(localPrivate && ENABLE_LIVE_TRACE ? [LIVE_WEB_SEARCH_CAPABILITY] : []),
-        ...(localPrivate ? [CHAT_WORK_CAPABILITY, CHAT_WORK_COMMANDS_CAPABILITY, CHAT_WORK_WEB_SEARCH_CAPABILITY, CLAUDE_OUTCOME_CAPABILITY, RUNTIME_ADMISSION_REASONS_CAPABILITY] : []),
+        ...(localPrivate && ENABLE_LIVE_TRACE ? [LIVE_WEB_SEARCH_CAPABILITY, LIVE_SUBTASKS_CAPABILITY] : []),
+        ...(localPrivate ? [CHAT_WORK_CAPABILITY, CHAT_WORK_COMMANDS_CAPABILITY, CHAT_WORK_WEB_SEARCH_CAPABILITY, CHAT_WORK_SUBTASKS_CAPABILITY, CLAUDE_OUTCOME_CAPABILITY, RUNTIME_ADMISSION_REASONS_CAPABILITY] : []),
       ],
     });
     if (initialization !== this.initialization || this.socket.readyState !== WebSocket.OPEN)
@@ -128,7 +131,9 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
       && (capability !== RUNTIME_ADMISSION_REASONS_CAPABILITY || localPrivate)
       && (capability !== CHAT_WORK_COMMANDS_CAPABILITY || (localPrivate && capabilities.includes(CHAT_WORK_CAPABILITY)))
       && (capability !== CHAT_WORK_WEB_SEARCH_CAPABILITY || (localPrivate && capabilities.includes(CHAT_WORK_CAPABILITY)))
-      && (capability !== LIVE_WEB_SEARCH_CAPABILITY || (localPrivate && ENABLE_LIVE_TRACE && capabilities.includes(LIVE_TRACE_CAPABILITY)))));
+      && (capability !== CHAT_WORK_SUBTASKS_CAPABILITY || (localPrivate && capabilities.includes(CHAT_WORK_CAPABILITY)))
+      && (capability !== LIVE_WEB_SEARCH_CAPABILITY || (localPrivate && ENABLE_LIVE_TRACE && capabilities.includes(LIVE_TRACE_CAPABILITY)))
+      && (capability !== LIVE_SUBTASKS_CAPABILITY || (localPrivate && ENABLE_LIVE_TRACE && capabilities.includes(LIVE_TRACE_CAPABILITY)))));
     this.platform = parseRuntimePlatform(result.runtimePlatform);
     if (this.capabilities.has("workspace.message-timing.v1")) {
       const began = performance.now();

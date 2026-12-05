@@ -148,7 +148,7 @@ export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings
     onViewLog={report && onViewLog ? () => onViewLog(report) : undefined} />;
   if (trace && !disabled && busy && !view.pendingUnknown && trace.phase !== "settled"
     && (showLiveTrace || trace.phase === "thinking" && trace.reasoningSummary)) return <WorkspaceTraceStatus key={trace.report.attemptId}
-    trace={trace} t={t} waitingForFolder={folderWaiting} canStop={canStop} stop={() => act("stop")} />;
+    trace={trace} t={t} waitingForFolder={folderWaiting} canStop={canStop} stop={() => act("stop")} agents={w.agents} />;
   const provider = currentProviderFailure(w.conversation, model.supportsProviderOutcome?.() === true, requestPending);
   const failure = !requestPending && compactFailureHandled(w.conversation, report, Boolean(admission || claude || provider), nativeOrigin);
   const failureKind = waitFailureKind(report);

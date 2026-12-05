@@ -278,7 +278,7 @@ export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en
       ? fileLinkSource(message.fileLinkSource, index + historyOffset) : undefined;
     return <Fragment key={`${message.role}-${index}`}>
       {separator ? <div className="hd-time-separator"><time dateTime={message.createdAt}>{messageTimeLabel(message.createdAt!, locale)}</time></div> : null}
-      <WorkspaceMessage text={text} user={message.role === "user"} continuation={continuation} showAuthor={showAuthor} agent={agent} locale={locale} t={t} collapseLong={!preserveLatestReply || index !== latestReply} onViewLog={report && onViewLog ? () => onViewLog(report) : undefined}
+      <WorkspaceMessage text={text} user={message.role === "user"} continuation={continuation} showAuthor={showAuthor} agent={agent} agents={chatWorkModel?.getSnapshot().workspace?.agents} locale={locale} t={t} collapseLong={!preserveLatestReply || index !== latestReply} onSelectAgent={onOpenAgent} onViewLog={report && onViewLog ? () => onViewLog(report) : undefined}
         work={report && !showAuthor ? { report, historyIndex: index + historyOffset, model: chatWorkModel } : undefined}>
         {message.role === "user" ? text : fileLinksModel && linkSource ? <WorkspaceSavedFileLinks model={fileLinksModel} source={linkSource} text={text} media={media} locale={locale} t={t} />
           : <Md rich text={text} media={media} locale={locale} mediaUnavailableLabel={t("ws.media.unavailable")} revealMediaLabel={t("ws.media.reveal")}

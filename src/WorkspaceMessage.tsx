@@ -4,6 +4,7 @@ import { Avatar } from "./WorkspaceShell";
 import { MessageActions } from "./MessageActions";
 import { WebCitationContext, WorkspaceWebSources, type SourceFocus } from "./WorkspaceWebSources";
 import { WorkspaceCheckedWork } from "./WorkspaceCheckedWork";
+import { WorkspaceSubtasksCard } from "./WorkspaceSubtasksCard";
 import { WorkspaceCommandCard } from "./WorkspaceCommandCard";
 import { WorkspaceChangeCard } from "./WorkspaceChangeCard";
 import { WorkspaceFileLinkPreview } from "./WorkspaceSavedFileLinks";
@@ -13,9 +14,9 @@ import type { WorkspaceDevAgent } from "./workspace-dev-state";
 import type { makeT } from "./i18n";
 import "./workspace-rich-markdown.css";
 
-export function WorkspaceMessage({ text, user = false, continuation = false, showAuthor = false, agent, locale, children, work, t, onReply, onViewLog, collapseLong = false }: {
-  text: string; user?: boolean; continuation?: boolean; showAuthor?: boolean; agent?: WorkspaceDevAgent; locale: string; children: ReactNode; work?: WorkspaceWorkReply;
-  t: ReturnType<typeof makeT>; onReply?: () => void; onViewLog?: () => void; collapseLong?: boolean;
+export function WorkspaceMessage({ text, user = false, continuation = false, showAuthor = false, agent, agents, locale, children, work, t, onReply, onSelectAgent, onViewLog, collapseLong = false }: {
+  text: string; user?: boolean; continuation?: boolean; showAuthor?: boolean; agent?: WorkspaceDevAgent; agents?: readonly WorkspaceDevAgent[]; locale: string; children: ReactNode; work?: WorkspaceWorkReply;
+  t: ReturnType<typeof makeT>; onReply?: () => void; onSelectAgent?: (agentId: string) => void; onViewLog?: () => void; collapseLong?: boolean;
 }) {
   const article = useRef<HTMLElement>(null);
   const workView = useWorkspaceChatWork(article, work, text, locale);
@@ -46,6 +47,9 @@ export function WorkspaceMessage({ text, user = false, continuation = false, sho
       <div className="hd-message-body">
         {work ? <WorkspaceCheckedWork key={work.report.attemptId} report={work.report} t={t} details={workView.value?.tools} commands={workView.value?.commands} webSearches={workView.value?.webSearches} currentWeb={currentSources}
           openFile={workView.open} opening={workView.opening} /> : null}
+        {workView.value?.subtasks?.length && currentSources() ? <WorkspaceSubtasksCard key={`${scope}:subtasks:${workView.value.attemptId}`}
+          subtasks={workView.value.subtasks} moreSubtasks={workView.value.moreSubtasks} agents={agents}
+          currentScope={currentSources} onSelectAgent={onSelectAgent} onViewLog={onViewLog} t={t} /> : null}
         {workView.failed ? <p role="status">{t("ws.media.unavailable")}</p> : null}
         {workView.preview ? <WorkspaceFileLinkPreview label={workView.preview.label} value={workView.preview.value} t={t} onClose={workView.close} /> : null}
         <div ref={viewport} id={id} className={"md-message-viewport" + (folded ? " md-message-folded" : "")} onFocusCapture={event => {

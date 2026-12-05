@@ -1,0 +1,205 @@
+.wsd-subtasks {
+  margin-block: var(--hara-space-2) var(--hara-space-2);
+  font-size: var(--hara-font-size-meta, 12px);
+  line-height: 1.5;
+  color: var(--hara-text-secondary);
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.wsd-subtasks-summary {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 8px 4px 4px;
+  border: 0;
+  border-radius: var(--hara-radius-row, 8px);
+  background: transparent;
+  color: var(--hara-text-secondary);
+  font: inherit;
+  cursor: pointer;
+  max-inline-size: 100%;
+  text-align: start;
+}
+
+.wsd-subtasks-summary:hover {
+  background: var(--hara-surface-hover, rgba(255, 255, 255, 0.05));
+  color: var(--hara-text-primary);
+}
+
+.wsd-subtasks-summary:focus-visible,
+.wsd-subtasks-link:focus-visible {
+  outline: 2px solid var(--hara-focus-ring, var(--hara-brand-primary));
+  outline-offset: 2px;
+}
+
+.wsd-subtasks-chev {
+  inline-size: 14px;
+  block-size: 14px;
+  flex: 0 0 auto;
+  transition: transform 0.14s ease;
+}
+
+.wsd-subtasks-summary[aria-expanded="true"] .wsd-subtasks-chev {
+  transform: rotate(90deg);
+}
+
+.wsd-subtasks-badge-waiting {
+  color: var(--hara-warning, #d97706);
+}
+
+.wsd-subtasks-badge-unfinished {
+  color: var(--hara-danger, #dc2626);
+}
+
+.wsd-subtasks-body {
+  margin-block-start: 4px;
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--hara-border-subtle, rgba(255, 255, 255, 0.08));
+}
+
+.wsd-subtasks-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wsd-subtasks-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-inline-size: 0;
+  padding-block: 2px;
+}
+
+.wsd-subtasks-avatar {
+  inline-size: 20px;
+  block-size: 20px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.wsd-subtasks-avatar-generic {
+  background: var(--hara-surface-inset, rgba(255, 255, 255, 0.08));
+  color: var(--hara-text-secondary);
+}
+
+.wsd-subtasks-avatar-generic svg {
+  inline-size: 13px;
+  block-size: 13px;
+}
+
+.wsd-subtasks-name {
+  flex: 0 0 auto;
+  font-weight: 500;
+  color: var(--hara-text-primary);
+  max-inline-size: 16ch;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wsd-subtasks-task {
+  flex: 1 1 12ch;
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--hara-text-secondary);
+}
+
+.wsd-subtasks-task.is-hidden {
+  font-style: italic;
+  color: var(--hara-text-tertiary, var(--hara-text-secondary));
+}
+
+.wsd-subtasks-result {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--hara-text-secondary);
+}
+
+.wsd-subtasks-result svg {
+  inline-size: 14px;
+  block-size: 14px;
+  flex: 0 0 auto;
+}
+
+.wsd-subtasks-result[data-result="verified"] {
+  color: var(--hara-success, #16a34a);
+}
+
+.wsd-subtasks-result[data-result="needs_input"] {
+  color: var(--hara-warning, #d97706);
+}
+
+.wsd-subtasks-result[data-result="failed"],
+.wsd-subtasks-result[data-result="usage_exhausted"] {
+  color: var(--hara-danger, #dc2626);
+}
+
+.wsd-subtasks-link {
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--hara-brand-primary);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.wsd-subtasks-link:hover {
+  opacity: 0.85;
+}
+
+.wsd-subtasks-more {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-block-start: 6px;
+  color: var(--hara-text-tertiary, var(--hara-text-secondary));
+}
+
+.wsd-live-subtasks {
+  margin-block-start: 4px;
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--hara-border-subtle, rgba(255, 255, 255, 0.08));
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--hara-font-size-meta, 12px);
+  color: var(--hara-text-secondary);
+  max-inline-size: 100%;
+}
+
+.wsd-live-subtasks-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-inline-size: 0;
+}
+
+.wsd-live-subtasks-elapsed {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--hara-text-tertiary, var(--hara-text-secondary));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wsd-subtasks-chev {
+    transition: none;
+  }
+}
