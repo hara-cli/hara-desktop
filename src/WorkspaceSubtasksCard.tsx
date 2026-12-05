@@ -23,7 +23,7 @@ import "./workspace-subtasks.css";
 type T = ReturnType<typeof makeT>;
 
 function isActiveColleague(agent: WorkspaceDevAgent | undefined): agent is WorkspaceDevAgent {
-  return Boolean(agent && !agent.archivedAt && agent.state !== "archived" && agent.state !== "disabled");
+  return Boolean(agent && agent.state === "active");
 }
 
 function ResultIcon({ code }: { code: WorkSubtaskResultCode }) {
@@ -62,6 +62,7 @@ export function SubtaskAvatar({ item, agent }: { item: WorkSubtaskItem; agent?: 
 export function WorkspaceSubtasksCard({
   subtasks,
   moreSubtasks,
+  historical = false,
   agents,
   currentScope,
   onSelectAgent,
@@ -70,13 +71,14 @@ export function WorkspaceSubtasksCard({
 }: {
   subtasks: readonly WorkSubtaskItem[];
   moreSubtasks?: number;
+  historical?: boolean;
   agents?: readonly WorkspaceDevAgent[];
   currentScope?: () => boolean;
   onSelectAgent?: (agentId: string) => void;
   onViewLog?: () => void;
   t: T;
 }) {
-  const { total, waiting, unfinished, defaultExpanded } = summarizeSubtasks(subtasks, moreSubtasks);
+  const { total, waiting, unfinished, defaultExpanded } = summarizeSubtasks(subtasks, moreSubtasks, historical);
   const [open, setOpen] = useState(defaultExpanded);
   const listId = useId();
   if (!subtasks.length) return null;
@@ -101,7 +103,7 @@ export function WorkspaceSubtasksCard({
       >
         <ChevronRightIcon className="wsd-subtasks-chev" aria-hidden="true" />
         <span>
-          {t("ws.subtasks.title")}：{t(total === 1 ? "ws.subtasks.countOne" : "ws.subtasks.countMany", { n: total })}
+          {t(total === 1 ? "ws.subtasks.summaryOne" : "ws.subtasks.summaryMany", { n: total })}
         </span>
         {waiting > 0 ? (
           <span className="wsd-subtasks-badge-waiting">
@@ -126,8 +128,13 @@ export function WorkspaceSubtasksCard({
                 const nameHidden = item.name === SUBTASK_HIDDEN;
                 const labelHidden = item.taskLabel === SUBTASK_HIDDEN;
                 const code: WorkSubtaskResultCode = item.resultCode ?? "failed";
+                const resultKey: Parameters<T>[0] = code === "needs_input" && historical
+                  ? "ws.subtasks.result.needs_input_past"
+                  : `ws.subtasks.result.${code}`;
                 const canJump = Boolean(onSelectAgent && active && (code === "retained_receipt" || code === "needs_input"));
-                const actionKey = code === "retained_receipt" ? "ws.subtasks.action.viewPrevious" : "ws.subtasks.action.answer";
+                const linkLabel = nameHidden
+                  ? t("ws.subtasks.action.toConvHidden")
+                  : t("ws.subtasks.action.toConv", { name: item.name });
                 return (
                   <li key={item.id} className="wsd-subtasks-row" data-subtask-id={item.id}>
                     <SubtaskAvatar item={item} agent={nameHidden ? undefined : agent} />
@@ -142,14 +149,14 @@ export function WorkspaceSubtasksCard({
                     </span>
                     <span className="wsd-subtasks-result" data-result={code}>
                       <ResultIcon code={code} />
-                      <span>{t(`ws.subtasks.result.${code}`)}</span>
+                      <span>{t(resultKey)}</span>
                       {canJump ? (
                         <button
                           type="button"
                           className="wsd-subtasks-link"
                           onClick={() => handleNavigate(item.agentId)}
                         >
-                          {t(actionKey)}
+                          {linkLabel}
                         </button>
                       ) : null}
                     </span>

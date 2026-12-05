@@ -14,9 +14,9 @@ import type { WorkspaceDevAgent } from "./workspace-dev-state";
 import type { makeT } from "./i18n";
 import "./workspace-rich-markdown.css";
 
-export function WorkspaceMessage({ text, user = false, continuation = false, showAuthor = false, agent, agents, locale, children, work, t, onReply, onSelectAgent, onViewLog, collapseLong = false }: {
+export function WorkspaceMessage({ text, user = false, continuation = false, showAuthor = false, agent, agents, locale, children, work, t, onReply, onSelectAgent, onViewLog, collapseLong = false, historical = false }: {
   text: string; user?: boolean; continuation?: boolean; showAuthor?: boolean; agent?: WorkspaceDevAgent; agents?: readonly WorkspaceDevAgent[]; locale: string; children: ReactNode; work?: WorkspaceWorkReply;
-  t: ReturnType<typeof makeT>; onReply?: () => void; onSelectAgent?: (agentId: string) => void; onViewLog?: () => void; collapseLong?: boolean;
+  t: ReturnType<typeof makeT>; onReply?: () => void; onSelectAgent?: (agentId: string) => void; onViewLog?: () => void; collapseLong?: boolean; historical?: boolean;
 }) {
   const article = useRef<HTMLElement>(null);
   const workView = useWorkspaceChatWork(article, work, text, locale);
@@ -48,7 +48,7 @@ export function WorkspaceMessage({ text, user = false, continuation = false, sho
         {work ? <WorkspaceCheckedWork key={work.report.attemptId} report={work.report} t={t} details={workView.value?.tools} commands={workView.value?.commands} webSearches={workView.value?.webSearches} currentWeb={currentSources}
           openFile={workView.open} opening={workView.opening} /> : null}
         {workView.value?.subtasks?.length && currentSources() ? <WorkspaceSubtasksCard key={`${scope}:subtasks:${workView.value.attemptId}`}
-          subtasks={workView.value.subtasks} moreSubtasks={workView.value.moreSubtasks} agents={agents}
+          subtasks={workView.value.subtasks} moreSubtasks={workView.value.moreSubtasks} historical={historical} agents={agents}
           currentScope={currentSources} onSelectAgent={onSelectAgent} onViewLog={onViewLog} t={t} /> : null}
         {workView.failed ? <p role="status">{t("ws.media.unavailable")}</p> : null}
         {workView.preview ? <WorkspaceFileLinkPreview label={workView.preview.label} value={workView.preview.value} t={t} onClose={workView.close} /> : null}

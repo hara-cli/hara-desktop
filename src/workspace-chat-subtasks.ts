@@ -10,7 +10,7 @@ export const MAX_SUBTASK_STEPS = 10_000;
 export const MAX_SUBTASK_NAME_CHARS = 40;
 export const MAX_SUBTASK_LABEL_CHARS = 60;
 export const MAX_MORE_SUBTASKS = 10_000;
-const MAX_OFFSET_MS = 86_400_000;
+const MAX_OFFSET_MS = Number.MAX_SAFE_INTEGER;
 
 export type WorkSubtaskStatus = "running" | "completed" | "error" | "cancelled";
 export type WorkSubtaskResultCode =
@@ -73,7 +73,10 @@ type SubtaskStageReport = {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const AGENT_ID = /^ag_[a-zA-Z0-9_-]{1,128}$/u;
 const DISALLOWED_CHARS = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
-const CREDENTIAL_PATTERN = /(?:\b(?:sk[-_][A-Za-z0-9_-]{6,}|gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|xox[baprs]-[A-Za-z0-9-]{8,}|AIza[0-9A-Za-z_-]{16,}|A(?:KIA|SIA)[0-9A-Z]{16})\b|\bBearer\s+[A-Za-z0-9._~+/=-]{6,}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|(?:^|[\s"'&;?])(?:api[-_]?key|access[-_]?token|refresh[-_]?token|id[-_]?token|client[-_]?secret|password|passwd|secret|token|authorization)\s*[:=]\s*[^\s"'&;]{4,})/iu;
+// Aligned with Core chat-work-subtasks.ts TOKEN_PREFIX + chat-work-commands.ts CREDENTIAL_ARGUMENT_PATTERN
+// so natural prose like "Fix password: reset flow" is never silently dropped.
+const TOKEN_PREFIX = /(?:\b(?:sk[-_][A-Za-z0-9_-]{6,}|gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|xox[baprs]-[A-Za-z0-9-]{8,}|AIza[0-9A-Za-z_-]{16,}|A(?:KIA|SIA)[0-9A-Z]{16})\b|\bBearer\s+[A-Za-z0-9._~+/=-]{6,}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})/iu;
+const CREDENTIAL_ARGUMENT = /(?:^|[\s"'])(?:--(?:password|passwd|token|api-key|secret)(?:=|\s+)\S|-[pP][^\s"']+|Authorization\s*[:=]|(?:[A-Z][A-Z0-9_]*_)?(?:PASSWORD|PASSWD|TOKEN|SECRET|API_KEY)=)|https?:\/\/[^\s/:@]+:[^\s/@]+@/iu;
 
 const REQUIRED_KEYS = [
   "id", "startSeq", "agentId", "name", "taskLabel", "status", "startedOffsetMs", "durationMs", "steps",
@@ -94,7 +97,7 @@ function validDisplayText(value: unknown, maxChars: number): value is string {
   if (DISALLOWED_CHARS.test(value)) return false;
   if (!value.trim() || [...value].length > maxChars) return false;
   const nfkc = value.normalize("NFKC");
-  if (CREDENTIAL_PATTERN.test(value) || CREDENTIAL_PATTERN.test(nfkc)) return false;
+  if (TOKEN_PREFIX.test(value) || TOKEN_PREFIX.test(nfkc) || CREDENTIAL_ARGUMENT.test(value) || CREDENTIAL_ARGUMENT.test(nfkc)) return false;
   return true;
 }
 
@@ -188,13 +191,14 @@ export function parseSubtaskProjection(
   return { subtasks: items, ...(moreSubtasks !== undefined ? { moreSubtasks } : {}) };
 }
 
-/** Q3 summary counts: total includes `moreSubtasks`, status breakdowns count only the listed <=16 items. */
-export function summarizeSubtasks(subtasks: readonly WorkSubtaskItem[], moreSubtasks?: number) {
+/** Q3 summary counts: total includes `moreSubtasks`, status breakdowns count only the listed <=16 items.
+ * B1: historical (earlier-turn) cards never count `needs_input` as currently waiting or auto-expand for it. */
+export function summarizeSubtasks(subtasks: readonly WorkSubtaskItem[], moreSubtasks?: number, historical = false) {
   const total = subtasks.length + (moreSubtasks ?? 0);
   let waiting = 0;
   let unfinished = 0;
   for (const item of subtasks) {
-    if (item.resultCode === "needs_input") waiting++;
+    if (!historical && item.resultCode === "needs_input") waiting++;
     if (item.status === "error" || item.status === "cancelled") unfinished++;
   }
   return { total, waiting, unfinished, defaultExpanded: waiting > 0 || unfinished > 0 };

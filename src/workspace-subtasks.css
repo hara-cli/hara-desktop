@@ -24,13 +24,13 @@
 }
 
 .wsd-subtasks-summary:hover {
-  background: var(--hara-surface-hover, rgba(255, 255, 255, 0.05));
+  background: var(--hara-bg-hover);
   color: var(--hara-text-primary);
 }
 
 .wsd-subtasks-summary:focus-visible,
 .wsd-subtasks-link:focus-visible {
-  outline: 2px solid var(--hara-focus-ring, var(--hara-brand-primary));
+  outline: 2px solid var(--hara-focus-ring);
   outline-offset: 2px;
 }
 
@@ -46,17 +46,17 @@
 }
 
 .wsd-subtasks-badge-waiting {
-  color: var(--hara-warning, #d97706);
+  color: var(--hara-warning);
 }
 
 .wsd-subtasks-badge-unfinished {
-  color: var(--hara-danger, #dc2626);
+  color: var(--hara-danger);
 }
 
 .wsd-subtasks-body {
   margin-block-start: 4px;
   padding-inline-start: 10px;
-  border-inline-start: 1px solid var(--hara-border-subtle, rgba(255, 255, 255, 0.08));
+  border-inline-start: 1px solid var(--hara-border-default);
 }
 
 .wsd-subtasks-list {
@@ -89,7 +89,8 @@
 }
 
 .wsd-subtasks-avatar-generic {
-  background: var(--hara-surface-inset, rgba(255, 255, 255, 0.08));
+  background: var(--hara-bg-hover);
+  border: 1px solid var(--hara-border-default);
   color: var(--hara-text-secondary);
 }
 
@@ -137,23 +138,23 @@
 }
 
 .wsd-subtasks-result[data-result="verified"] {
-  color: var(--hara-success, #16a34a);
+  color: var(--hara-success);
 }
 
 .wsd-subtasks-result[data-result="needs_input"] {
-  color: var(--hara-warning, #d97706);
+  color: var(--hara-warning);
 }
 
 .wsd-subtasks-result[data-result="failed"],
 .wsd-subtasks-result[data-result="usage_exhausted"] {
-  color: var(--hara-danger, #dc2626);
+  color: var(--hara-danger);
 }
 
 .wsd-subtasks-link {
   padding: 0 2px;
   border: 0;
   background: transparent;
-  color: var(--hara-brand-primary);
+  color: var(--hara-text-link);
   font: inherit;
   cursor: pointer;
   text-decoration: underline;
@@ -175,7 +176,7 @@
 .wsd-live-subtasks {
   margin-block-start: 4px;
   padding-inline-start: 10px;
-  border-inline-start: 1px solid var(--hara-border-subtle, rgba(255, 255, 255, 0.08));
+  border-inline-start: 1px solid var(--hara-border-default);
   display: flex;
   flex-direction: column;
   gap: 4px;

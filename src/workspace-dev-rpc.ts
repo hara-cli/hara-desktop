@@ -81,8 +81,9 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
     this.capabilities.delete(RUNTIME_ADMISSION_REASONS_CAPABILITY);
     this.capabilities.delete(CHAT_WORK_WEB_SEARCH_CAPABILITY);
     this.capabilities.delete(CHAT_WORK_SUBTASKS_CAPABILITY);
-    const clearedLive = this.capabilities.delete(LIVE_WEB_SEARCH_CAPABILITY) || this.capabilities.delete(LIVE_SUBTASKS_CAPABILITY);
-    if (clearedLive) this.onLiveTrace(null);
+    const clearedWeb = this.capabilities.delete(LIVE_WEB_SEARCH_CAPABILITY);
+    const clearedSubtasks = this.capabilities.delete(LIVE_SUBTASKS_CAPABILITY);
+    if (clearedWeb || clearedSubtasks) this.onLiveTrace(null);
     const publicLiveTrace = ENABLE_LIVE_TRACE && this.production;
     const fileLinks = this.production && opaqueFileLinkId(fileLinkBindingId);
     const localPrivate = this.production && privateChat;

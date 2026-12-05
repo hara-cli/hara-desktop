@@ -98,16 +98,16 @@ export function WorkspaceTraceStatus({ trace, t, stop, canStop, waitingForFolder
   const [announced, setAnnounced] = useState(label);
   const lastDisplay = useRef(0), lastAnnounced = useRef(0);
   // Q2: anchor elapsed to each arriving Host live-trace frame + local performance.now() delta between frames.
-  const frameAnchor = useRef<{ trace: WorkspaceLiveTrace; receivedAt: number }>({ trace, receivedAt: performance.now() });
-  if (frameAnchor.current.trace !== trace) {
-    frameAnchor.current = { trace, receivedAt: performance.now() };
-  }
   const hasRunningSubtasks = Boolean(trace.subtasks?.some(item => item.status === "running")) && trace.phase !== "settled";
-  const [tickNow, setTickNow] = useState(() => performance.now());
+  const [frameTick, setFrameTick] = useState<{ trace: WorkspaceLiveTrace; receivedAt: number; now: number }>(() => {
+    const now = performance.now();
+    return { trace, receivedAt: now, now };
+  });
   useEffect(() => {
+    const receivedAt = performance.now();
+    setFrameTick({ trace, receivedAt, now: receivedAt });
     if (!hasRunningSubtasks) return;
-    setTickNow(performance.now());
-    const timer = setInterval(() => setTickNow(performance.now()), 1000);
+    const timer = setInterval(() => setFrameTick(prev => ({ ...prev, now: performance.now() })), 1000);
     return () => clearInterval(timer);
   }, [hasRunningSubtasks, trace]);
   useEffect(() => { lastDisplay.current = lastAnnounced.current = performance.now(); }, []);
@@ -124,7 +124,7 @@ export function WorkspaceTraceStatus({ trace, t, stop, canStop, waitingForFolder
     return () => clearTimeout(timer);
   }, [display, announced]);
   const agentById = trace.subtasks?.length ? new Map((agents ?? []).map(agent => [agent.agentId, agent])) : null;
-  const deltaMs = Math.max(0, tickNow - frameAnchor.current.receivedAt);
+  const deltaMs = frameTick.trace === trace ? Math.max(0, frameTick.now - frameTick.receivedAt) : 0;
   return <div className="wsd-trace-status-wrap">
     <div className="wsd-trace-status">
       <span className="wsd-trace-announcement" role="status">{announced}</span>

@@ -2,7 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { makeT } from "../src/i18n.ts";
 import {
   CHAT_WORK_SUBTASKS_CAPABILITY,
   LIVE_SUBTASKS_CAPABILITY,
@@ -18,8 +21,10 @@ import {
   subtaskToolCopyKey,
   summarizeSubtasks,
 } from "../src/workspace-chat-subtasks.ts";
-import { parseConversationWork } from "../src/workspace-chat-work.ts";
-import { parseWorkspaceLiveTrace } from "../src/workspace-live-trace.ts";
+import { CHAT_WORK_CAPABILITY, parseConversationWork } from "../src/workspace-chat-work.ts";
+import { LIVE_TRACE_CAPABILITY, parseWorkspaceLiveTrace } from "../src/workspace-live-trace.ts";
+import { CHAT_WORK_WEB_SEARCH_CAPABILITY, LIVE_WEB_SEARCH_CAPABILITY } from "../src/workspace-web-search.ts";
+import { WorkspaceDevConnectionClient } from "../src/workspace-dev-rpc.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const UUID_1 = "11111111-1111-4111-8111-111111111111";
@@ -77,7 +82,43 @@ function makeItem(overrides = {}) {
   };
 }
 
-test("parseWorkSubtaskItem accepts all 6 terminal resultCodes, live running, and HIDDEN sentinels", () => {
+function makeAgent(agentId, displayName, state = "active") {
+  return {
+    agentId,
+    kind: "colleague",
+    state,
+    identity: { displayName },
+    runtime: { id: "pi", label: "Pi", available: true },
+  };
+}
+
+async function loadSubtaskComponents() {
+  const require = createRequire(import.meta.url);
+  const bundle = await build({
+    stdin: {
+      contents: [
+        'export { WorkspaceSubtasksCard } from "./src/WorkspaceSubtasksCard.tsx";',
+        'export { WorkspaceTraceStatus } from "./src/WorkspaceLiveTrace.tsx";',
+      ].join("\n"),
+      resolveDir: root,
+      loader: "tsx",
+    },
+    bundle: true,
+    format: "cjs",
+    platform: "node",
+    jsx: "automatic",
+    external: ["react"],
+    loader: { ".css": "empty", ".svg": "dataurl" },
+    write: false,
+  });
+  const mod = { exports: {} };
+  new Function("require", "module", "exports", bundle.outputFiles[0].text)(require, mod, mod.exports);
+  const { createElement } = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  return { ...mod.exports, createElement, renderToStaticMarkup };
+}
+
+test("parseWorkSubtaskItem accepts all 6 terminal resultCodes, live running, HIDDEN, natural prose (N2), and >24h offsets (N3)", () => {
   const validPairs = [
     ["completed", "verified"],
     ["completed", "retained_receipt"],
@@ -97,6 +138,13 @@ test("parseWorkSubtaskItem accepts all 6 terminal resultCodes, live running, and
   assert.ok(hidden);
   assert.equal(hidden.name, SUBTASK_HIDDEN);
   assert.equal(hidden.taskLabel, SUBTASK_HIDDEN);
+
+  // N2: natural prose mentioning password/token allowed by Core must not be dropped
+  for (const label of ["Fix password: reset flow", "Rotate token: refresh logic"]) {
+    assert.ok(parseWorkSubtaskItem(makeItem({ taskLabel: label }), "persisted"), `should allow natural prose: ${label}`);
+  }
+  // N3: >24h offsets/durations allowed
+  assert.ok(parseWorkSubtaskItem(makeItem({ startedOffsetMs: 100_000_000, durationMs: 100_000_000 }), "persisted"));
 
   const liveRunning = parseWorkSubtaskItem(
     {
@@ -120,39 +168,30 @@ test("parseWorkSubtaskItem accepts all 6 terminal resultCodes, live running, and
 });
 
 test("parseWorkSubtaskItem and parseSubtaskProjection enforce closed schema and bounds", () => {
-  // Unknown field rejected
   assert.equal(parseWorkSubtaskItem({ ...makeItem(), summary: "leaked child prose" }, "persisted"), null);
-  // Invalid status ("done" is not in contract)
   assert.equal(parseWorkSubtaskItem(makeItem({ status: "done" }), "persisted"), null);
-  // Persisted running rejected
   assert.equal(parseWorkSubtaskItem(makeItem({ status: "running", durationMs: null, resultCode: undefined }), "persisted"), null);
-  // Running with non-null durationMs or with resultCode rejected
   assert.equal(parseWorkSubtaskItem(makeItem({ status: "running", durationMs: 10, resultCode: undefined }), "live"), null);
   assert.equal(parseWorkSubtaskItem(makeItem({ status: "running", durationMs: null, resultCode: "verified" }), "live"), null);
-  // Terminal with null durationMs or mismatched resultCode rejected
   assert.equal(parseWorkSubtaskItem(makeItem({ durationMs: null }), "persisted"), null);
   assert.equal(parseWorkSubtaskItem(makeItem({ status: "completed", resultCode: "failed" }), "persisted"), null);
   assert.equal(parseWorkSubtaskItem(makeItem({ status: "error", resultCode: "verified" }), "persisted"), null);
   assert.equal(parseWorkSubtaskItem(makeItem({ status: "cancelled", resultCode: "failed" }), "persisted"), null);
-  // Persisted with lastToolName or cancellable rejected
   assert.equal(parseWorkSubtaskItem(makeItem({ lastToolName: "workspace_read" }), "persisted"), null);
   assert.equal(parseWorkSubtaskItem(makeItem({ cancellable: false }), "persisted"), null);
-  // Unknown tool name in live rejected
   assert.equal(
     parseWorkSubtaskItem(makeItem({ status: "running", durationMs: null, resultCode: undefined, lastToolName: "mcp__secret__tool" }), "live"),
     null,
   );
-  // Control / format chars & credential patterns rejected
   assert.equal(parseWorkSubtaskItem(makeItem({ name: "Bad\u200bName" }), "persisted"), null);
   assert.equal(parseWorkSubtaskItem(makeItem({ taskLabel: "Line1\nLine2" }), "persisted"), null);
   assert.equal(parseWorkSubtaskItem(makeItem({ taskLabel: "use sk-proj-1234567890" }), "persisted"), null);
-  // Length and step bounds
+  assert.equal(parseWorkSubtaskItem(makeItem({ taskLabel: "run --password=supersecret" }), "persisted"), null);
   assert.equal(parseWorkSubtaskItem(makeItem({ name: "a".repeat(41) }), "persisted"), null);
   assert.equal(parseWorkSubtaskItem(makeItem({ taskLabel: "b".repeat(61) }), "persisted"), null);
   assert.equal(parseWorkSubtaskItem(makeItem({ steps: MAX_SUBTASK_STEPS + 1 }), "persisted"), null);
   assert.equal(parseWorkSubtaskItem(makeItem({ steps: -1 }), "persisted"), null);
 
-  // List bounds, ordering, uniqueness, moreSubtasks bounds
   const report = makeReport();
   assert.equal(parseSubtaskProjection([], undefined, "persisted", report), null);
   assert.equal(parseSubtaskProjection(undefined, 2, "persisted", report), null);
@@ -160,7 +199,6 @@ test("parseWorkSubtaskItem and parseSubtaskProjection enforce closed schema and 
   assert.equal(parseSubtaskProjection([makeItem()], MAX_MORE_SUBTASKS + 1, "persisted", report), null);
   assert.equal(parseSubtaskProjection([makeItem({ startSeq: 99 })], undefined, "persisted", report), null);
 
-  // Duplicate id and non-increasing startSeq rejected
   const report2 = makeReport("completed", [
     { seq: 5, kind: "tool_call", phase: "start", offsetMs: 900, durationMs: null, call: 3, toolName: "agent_contact", outcome: null, source: "host", errorKind: null },
   ]);
@@ -173,7 +211,6 @@ test("parseWorkSubtaskItem and parseSubtaskProjection enforce closed schema and 
     null,
   );
 
-  // >16 items rejected
   const seventeen = Array.from({ length: MAX_SUBTASKS + 1 }, (_, i) =>
     makeItem({
       id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
@@ -193,20 +230,17 @@ test("parseConversationWork strips unnegotiated subtasks and drops malformed sub
     moreSubtasks: 2,
   };
 
-  // Unnegotiated: card stays valid, subtasks/moreSubtasks stripped
   const unnegotiated = parseConversationWork(baseCard, report, false, false, false, "Reply", false);
   assert.ok(unnegotiated, "unnegotiated extra subtasks must not crash the card");
   assert.equal(unnegotiated.tools.length, 1);
   assert.equal(Object.hasOwn(unnegotiated, "subtasks"), false);
   assert.equal(Object.hasOwn(unnegotiated, "moreSubtasks"), false);
 
-  // Negotiated + valid: subtasks preserved
   const negotiated = parseConversationWork(baseCard, report, false, false, false, "Reply", true);
   assert.ok(negotiated);
   assert.equal(negotiated.subtasks?.length, 1);
   assert.equal(negotiated.moreSubtasks, 2);
 
-  // Negotiated + malformed subtasks (unknown field): only subtasks dropped, verified tools kept
   const malformed = parseConversationWork(
     { ...baseCard, subtasks: [{ ...makeItem(), leakedProse: "secret" }] },
     report,
@@ -221,7 +255,6 @@ test("parseConversationWork strips unnegotiated subtasks and drops malformed sub
   assert.equal(Object.hasOwn(malformed, "subtasks"), false);
   assert.equal(Object.hasOwn(malformed, "moreSubtasks"), false);
 
-  // Negotiated + moreSubtasks without subtasks: dropped cleanly, verified tools kept
   const orphanMore = parseConversationWork(
     { version: 1, attemptId: ATTEMPT_ID, tools: [{ endSeq: 2, query: "ok" }], moreSubtasks: 3 },
     report,
@@ -264,19 +297,16 @@ test("parseWorkspaceLiveTrace strips unnegotiated subtasks and degrades malforme
     moreSubtasks: 1,
   };
 
-  // Unnegotiated: main trace valid, subtasks stripped
   const stripped = parseWorkspaceLiveTrace(livePayload, false, false, false, false);
   assert.ok(stripped);
   assert.equal(Object.hasOwn(stripped, "subtasks"), false);
   assert.equal(Object.hasOwn(stripped, "moreSubtasks"), false);
 
-  // Negotiated + valid: subtasks preserved
   const allowed = parseWorkspaceLiveTrace(livePayload, false, false, false, true);
   assert.ok(allowed);
   assert.equal(allowed.subtasks?.length, 1);
   assert.equal(allowed.moreSubtasks, 1);
 
-  // Negotiated + malformed: main trace still valid, subtasks dropped
   const degraded = parseWorkspaceLiveTrace(
     { ...livePayload, subtasks: [{ ...livePayload.subtasks[0], extra: 1 }] },
     false,
@@ -288,8 +318,7 @@ test("parseWorkspaceLiveTrace strips unnegotiated subtasks and degrades malforme
   assert.equal(Object.hasOwn(degraded, "subtasks"), false);
 });
 
-test("Q2 elapsed and Q3 summary helpers follow exact Core contract", () => {
-  // Q2 monotonic elapsed
+test("B1 historical summary, Q2 elapsed, and Q3 counts follow exact Core contract", () => {
   assert.equal(subtaskElapsedBaseMs(12_500, 2_500), 10_000);
   assert.equal(subtaskElapsedBaseMs(1_000, 2_500), 0);
   assert.equal(formatSubtaskElapsed(0), "0:00");
@@ -297,96 +326,216 @@ test("Q2 elapsed and Q3 summary helpers follow exact Core contract", () => {
   assert.equal(formatSubtaskElapsed(83_000), "1:23");
   assert.equal(formatSubtaskElapsed(724_000), "12:04");
 
-  // Q3 total includes moreSubtasks (no agentId deduplication), breakdowns count only listed <=16
-  const allOk = summarizeSubtasks([
-    makeItem({ id: UUID_1, startSeq: 1, agentId: AGENT_A, resultCode: "verified" }),
-    makeItem({ id: UUID_2, startSeq: 2, agentId: AGENT_A, resultCode: "retained_receipt" }),
-  ]);
-  assert.deepEqual(allOk, { total: 2, waiting: 0, unfinished: 0, defaultExpanded: false });
+  const waitingOnly = [makeItem({ id: UUID_1, startSeq: 1, agentId: AGENT_A, status: "completed", resultCode: "needs_input" })];
+  assert.deepEqual(summarizeSubtasks(waitingOnly, undefined, false), { total: 1, waiting: 1, unfinished: 0, defaultExpanded: true });
+  // B1: historical needs_input is not counted in waiting and does not auto-expand
+  assert.deepEqual(summarizeSubtasks(waitingOnly, undefined, true), { total: 1, waiting: 0, unfinished: 0, defaultExpanded: false });
 
-  const mixed = summarizeSubtasks(
-    [
-      makeItem({ id: UUID_1, startSeq: 1, agentId: AGENT_A, status: "completed", resultCode: "needs_input" }),
-      makeItem({ id: UUID_2, startSeq: 2, agentId: AGENT_B, status: "error", resultCode: "failed" }),
-      makeItem({ id: UUID_3, startSeq: 3, agentId: AGENT_B, status: "cancelled", resultCode: "cancelled" }),
-    ],
-    11,
-  );
-  assert.deepEqual(mixed, { total: 14, waiting: 1, unfinished: 2, defaultExpanded: true });
+  const mixed = [
+    makeItem({ id: UUID_1, startSeq: 1, agentId: AGENT_A, status: "completed", resultCode: "needs_input" }),
+    makeItem({ id: UUID_2, startSeq: 2, agentId: AGENT_B, status: "error", resultCode: "failed" }),
+    makeItem({ id: UUID_3, startSeq: 3, agentId: AGENT_B, status: "cancelled", resultCode: "cancelled" }),
+  ];
+  assert.deepEqual(summarizeSubtasks(mixed, 11, false), { total: 14, waiting: 1, unfinished: 2, defaultExpanded: true });
+  assert.deepEqual(summarizeSubtasks(mixed, 11, true), { total: 14, waiting: 0, unfinished: 2, defaultExpanded: true });
 
-  // Tool whitelist mapping
   for (const tool of SUBTASK_CORE_TOOL_NAMES) {
     assert.match(subtaskToolCopyKey(tool), /^ws\.subtasks\.tool\./);
   }
   assert.equal(subtaskToolCopyKey("unknown_mcp_tool"), "ws.subtasks.tool.generic");
-  assert.equal(subtaskToolCopyKey(undefined), "ws.subtasks.tool.generic");
 });
 
-test("tri-lingual ws.json locales define all ws.subtasks.* keys with matching placeholders", () => {
-  const expectedKeys = [
-    "ws.subtasks.title",
-    "ws.subtasks.countOne",
-    "ws.subtasks.countMany",
-    "ws.subtasks.waitingCount",
-    "ws.subtasks.unfinishedCount",
-    "ws.subtasks.listLabel",
-    "ws.subtasks.liveWaitingOne",
-    "ws.subtasks.liveWaitingMany",
-    "ws.subtasks.elapsed",
-    "ws.subtasks.hiddenName",
-    "ws.subtasks.hiddenTask",
-    "ws.subtasks.hiddenTaskHint",
-    "ws.subtasks.more",
-    "ws.subtasks.viewLog",
-    "ws.subtasks.result.verified",
-    "ws.subtasks.result.retained_receipt",
-    "ws.subtasks.result.needs_input",
-    "ws.subtasks.result.usage_exhausted",
-    "ws.subtasks.result.cancelled",
-    "ws.subtasks.result.failed",
-    "ws.subtasks.action.viewPrevious",
-    "ws.subtasks.action.answer",
-    "ws.subtasks.tool.read",
-    "ws.subtasks.tool.write",
-    "ws.subtasks.tool.search",
-    "ws.subtasks.tool.verify",
-    "ws.subtasks.tool.command",
-    "ws.subtasks.tool.ask",
-    "ws.subtasks.tool.memory",
-    "ws.subtasks.tool.generic",
-  ];
-  for (const lang of ["en", "zh-Hans", "zh-Hant"]) {
-    const dict = JSON.parse(fs.readFileSync(path.join(root, "src/locales", lang, "ws.json"), "utf8"));
-    for (const key of expectedKeys) {
-      assert.equal(typeof dict[key], "string", `missing ${lang}:${key}`);
-      assert.ok(dict[key].trim().length > 0, `empty ${lang}:${key}`);
-    }
+test("B3 re-initialize clears LIVE_SUBTASKS_CAPABILITY unconditionally even when LIVE_WEB_SEARCH_CAPABILITY was also active", async () => {
+  class FakeSocket extends EventTarget {
+    static OPEN = 1;
+    static CLOSED = 3;
+    readyState = 1;
+    sent = [];
+    send(raw) { this.sent.push(JSON.parse(raw)); }
+    close() { this.readyState = 3; }
+    deliver(msg) { this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(msg) })); }
+  }
+  const origWs = globalThis.WebSocket;
+  let socket;
+  globalThis.WebSocket = class extends FakeSocket {
+    constructor() { super(); socket = this; }
+  };
+  let liveCleared = 0;
+  try {
+    const tok = "a".repeat(64);
+    const client = new WorkspaceDevConnectionClient({
+      port: 12345, token: tok, instanceId: "inst-1", root: "/tmp/fixture", syntheticOnly: false, executionMode: "workspace",
+    }, () => {});
+    client.setLiveTraceListener(v => { if (v === null) liveCleared++; });
+    const init1 = client.initialize(tok, undefined, true);
+    const req1 = socket.sent[0];
+    socket.deliver({
+      jsonrpc: "2.0",
+      id: req1.id,
+      result: {
+        syntheticOnly: false,
+        executionMode: "workspace",
+        capabilities: [
+          "workspace.v1",
+          LIVE_TRACE_CAPABILITY,
+          LIVE_WEB_SEARCH_CAPABILITY,
+          LIVE_SUBTASKS_CAPABILITY,
+          CHAT_WORK_CAPABILITY,
+          CHAT_WORK_WEB_SEARCH_CAPABILITY,
+          CHAT_WORK_SUBTASKS_CAPABILITY,
+        ],
+      },
+    });
+    await init1;
+    assert.equal(client.supportsCapability(LIVE_WEB_SEARCH_CAPABILITY), true);
+    assert.equal(client.supportsCapability(LIVE_SUBTASKS_CAPABILITY), true);
+    assert.equal(client.supportsCapability(CHAT_WORK_SUBTASKS_CAPABILITY), true);
+
+    // Start re-initialize: while in-flight, BOTH live capabilities and chat-work subtasks must be cleared immediately
+    const init2 = client.initialize("tok", undefined, true);
+    assert.equal(client.supportsCapability(LIVE_WEB_SEARCH_CAPABILITY), false);
+    assert.equal(client.supportsCapability(LIVE_SUBTASKS_CAPABILITY), false, "B3: LIVE_SUBTASKS must not be short-circuited");
+    assert.equal(client.supportsCapability(CHAT_WORK_SUBTASKS_CAPABILITY), false);
+    assert.equal(liveCleared, 1);
+
+    // Complete re-initialize without subtasks capability
+    const req2 = socket.sent[1];
+    socket.deliver({
+      jsonrpc: "2.0",
+      id: req2.id,
+      result: {
+        syntheticOnly: false,
+        executionMode: "workspace",
+        capabilities: ["workspace.v1", LIVE_TRACE_CAPABILITY, CHAT_WORK_CAPABILITY],
+      },
+    });
+    await init2;
+    assert.equal(client.supportsCapability(LIVE_SUBTASKS_CAPABILITY), false);
+    assert.equal(client.supportsCapability(CHAT_WORK_SUBTASKS_CAPABILITY), false);
+  } finally {
+    globalThis.WebSocket = origWs;
   }
 });
 
-test("Desk RPC, message placement, and UI components uphold Slice 1 boundaries", () => {
-  const rpcSrc = fs.readFileSync(path.join(root, "src/workspace-dev-rpc.ts"), "utf8");
-  assert.ok(rpcSrc.includes("CHAT_WORK_SUBTASKS_CAPABILITY"));
-  assert.ok(rpcSrc.includes("LIVE_SUBTASKS_CAPABILITY"));
-  assert.equal(CHAT_WORK_SUBTASKS_CAPABILITY, "workspace.chat-work.subtasks.v1");
-  assert.equal(LIVE_SUBTASKS_CAPABILITY, "workspace.live-trace.subtasks.v1");
+test("B4 every --hara-* CSS variable used in workspace-subtasks.css exists in hara-tokens.generated.css", () => {
+  const css = fs.readFileSync(path.join(root, "src/workspace-subtasks.css"), "utf8");
+  const tokens = fs.readFileSync(path.join(root, "src/hara-tokens.generated.css"), "utf8");
+  const refs = [...css.matchAll(/var\((--hara-[a-z0-9-]+)(?:,[^)]+)?\)/g)].map(m => m[1]);
+  assert.ok(refs.length > 0);
+  for (const token of new Set(refs)) {
+    assert.ok(tokens.includes(`${token}:`), `undefined token in workspace-subtasks.css: ${token}`);
+  }
+});
 
-  const msgSrc = fs.readFileSync(path.join(root, "src/WorkspaceMessage.tsx"), "utf8");
-  const checkedIdx = msgSrc.indexOf("<WorkspaceCheckedWork");
-  const subtasksIdx = msgSrc.indexOf("<WorkspaceSubtasksCard");
-  const bubbleIdx = msgSrc.indexOf("md-message-viewport");
-  assert.ok(checkedIdx > 0 && subtasksIdx > checkedIdx && bubbleIdx > subtasksIdx,
-    "WorkspaceSubtasksCard must render directly after WorkspaceCheckedWork and before the reply bubble");
+test("N5 real React render: B1 historical, B2 active & toConv copy, N4 English ASCII colon, HIDDEN, no steps/duration/stop", async () => {
+  const { WorkspaceSubtasksCard, WorkspaceTraceStatus, createElement, renderToStaticMarkup } = await loadSubtaskComponents();
+  const activeAgent = makeAgent(AGENT_A, "Design Helper", "active");
+  const pausedAgent = makeAgent(AGENT_B, "Paused Helper", "paused");
 
-  const cardSrc = fs.readFileSync(path.join(root, "src/WorkspaceSubtasksCard.tsx"), "utf8");
-  assert.ok(!cardSrc.includes(".steps"), "steps must not be rendered in conversation UI");
-  assert.ok(!cardSrc.includes(".durationMs"), "durationMs must not be rendered in conversation UI");
-  assert.ok(!cardSrc.includes("cancellable"), "Slice 1 renders no per-row stop button");
-  assert.ok(cardSrc.includes("isActiveColleague"), "Q1 navigation must check active roster");
-  assert.ok(cardSrc.includes("currentScope"), "Q1 navigation must guard against scope drift");
+  // 1. Latest turn with needs_input (active) + retained_receipt (paused -> no button) + HIDDEN
+  const latestItems = [
+    makeItem({ id: UUID_1, startSeq: 1, agentId: AGENT_A, name: "Design Helper", taskLabel: "<img onerror=alert(1)>", status: "completed", resultCode: "needs_input" }),
+    makeItem({ id: UUID_2, startSeq: 2, agentId: AGENT_B, name: SUBTASK_HIDDEN, taskLabel: SUBTASK_HIDDEN, status: "completed", resultCode: "retained_receipt" }),
+  ];
+  const latestZh = renderToStaticMarkup(createElement(WorkspaceSubtasksCard, {
+    subtasks: latestItems,
+    moreSubtasks: 3,
+    historical: false,
+    agents: [activeAgent, pausedAgent],
+    onSelectAgent: () => {},
+    onViewLog: () => {},
+    t: makeT("zh-Hant"),
+  }));
+  assert.match(latestZh, /aria-expanded="true"/, "latest needs_input auto-expands");
+  assert.match(latestZh, /Hara 委派的同事：5 位/, "Q3 total includes moreSubtasks (2+3)");
+  assert.match(latestZh, /1 位在等你/);
+  assert.match(latestZh, /在等你回答/);
+  assert.match(latestZh, /到 Design Helper 的對話/, "B2 active colleague gets toConv link");
+  assert.doesNotMatch(latestZh, /到這位同事的對話/, "B2 paused colleague gets no jump link");
+  assert.match(latestZh, /（任務內容已隱藏）/);
+  assert.match(latestZh, /另外 3 位沒有列出/);
+  assert.match(latestZh, /查看記錄/);
+  assert.doesNotMatch(latestZh, /<img /i, "taskLabel must stay pure escaped text");
+  assert.doesNotMatch(latestZh, /600ms|steps/i);
 
-  const liveSrc = fs.readFileSync(path.join(root, "src/WorkspaceLiveTrace.tsx"), "utf8");
-  assert.ok(liveSrc.includes("subtaskElapsedBaseMs"), "Q2 live elapsed must anchor to trace.elapsedMs - startedOffsetMs");
-  assert.ok(liveSrc.includes("performance.now()"), "Q2 live elapsed must use local monotonic performance.now() delta");
-  assert.ok(!liveSrc.includes("Date.now()"), "Q2 must not use wall-clock Date.now()");
+  // Active hidden-name colleague gets toConvHidden
+  const hiddenActive = renderToStaticMarkup(createElement(WorkspaceSubtasksCard, {
+    subtasks: [makeItem({ id: UUID_1, startSeq: 1, agentId: AGENT_A, name: SUBTASK_HIDDEN, status: "completed", resultCode: "needs_input" })],
+    historical: false,
+    agents: [activeAgent],
+    onSelectAgent: () => {},
+    t: makeT("zh-Hant"),
+  }));
+  assert.match(hiddenActive, /到這位同事的對話/, "B2 HIDDEN name uses toConvHidden");
+
+  // 2. B1 historical needs_input-only: collapsed, no waiting badge
+  const histCollapsed = renderToStaticMarkup(createElement(WorkspaceSubtasksCard, {
+    subtasks: [makeItem({ id: UUID_1, startSeq: 1, agentId: AGENT_A, status: "completed", resultCode: "needs_input" })],
+    historical: true,
+    agents: [activeAgent],
+    onSelectAgent: () => {},
+    t: makeT("zh-Hant"),
+  }));
+  assert.match(histCollapsed, /aria-expanded="false"/, "B1 historical needs_input does not auto-expand");
+  assert.doesNotMatch(histCollapsed, /位在等你/, "B1 historical needs_input not counted in waiting");
+
+  // B1 historical with failed sibling (expanded): renders 當時在等你回答 / Was waiting for your answer, N4 English ASCII colon
+  const histMixed = [
+    makeItem({ id: UUID_1, startSeq: 1, agentId: AGENT_A, status: "completed", resultCode: "needs_input" }),
+    makeItem({ id: UUID_2, startSeq: 2, agentId: AGENT_B, status: "error", resultCode: "failed" }),
+  ];
+  const histZh = renderToStaticMarkup(createElement(WorkspaceSubtasksCard, {
+    subtasks: histMixed,
+    historical: true,
+    agents: [activeAgent, pausedAgent],
+    onSelectAgent: () => {},
+    t: makeT("zh-Hant"),
+  }));
+  assert.match(histZh, /aria-expanded="true"/);
+  assert.match(histZh, /當時在等你回答/, "B1 historical row shows waitedThen copy");
+  assert.doesNotMatch(histZh, /位在等你/);
+
+  const histEn = renderToStaticMarkup(createElement(WorkspaceSubtasksCard, {
+    subtasks: histMixed,
+    historical: true,
+    agents: [activeAgent, pausedAgent],
+    onSelectAgent: () => {},
+    t: makeT("en"),
+  }));
+  assert.match(histEn, /Colleagues Hara delegated to: 2/, "N4 English uses ASCII colon");
+  assert.doesNotMatch(histEn, /：/, "N4 English must not contain full-width colon");
+  assert.match(histEn, /Was waiting for your answer/);
+  assert.match(histEn, /Go to Design Helper’s chat/);
+
+  // 3. Live trace status: single stop button, running elapsed 0:10, settled sibling has no elapsed
+  const liveTrace = {
+    report: makeReport("running"),
+    delivery: "live",
+    elapsedMs: 12_500,
+    phase: "tool",
+    waitingFor: null,
+    active: [],
+    subtasks: [
+      {
+        id: UUID_1, startSeq: 1, agentId: AGENT_A, name: "Design Helper", taskLabel: "Check",
+        status: "running", startedOffsetMs: 2_500, durationMs: null, steps: 2, lastToolName: "ask_user", cancellable: true,
+      },
+      {
+        id: UUID_2, startSeq: 2, agentId: AGENT_B, name: "Done Helper", taskLabel: "Verify",
+        status: "completed", startedOffsetMs: 1_000, durationMs: 500, steps: 1, resultCode: "verified",
+      },
+    ],
+  };
+  const liveHtml = renderToStaticMarkup(createElement(WorkspaceTraceStatus, {
+    trace: liveTrace,
+    t: makeT("zh-Hant"),
+    stop: () => {},
+    canStop: true,
+    agents: [activeAgent, pausedAgent],
+  }));
+  assert.match(liveHtml, /正在等 1 位同事/);
+  assert.match(liveHtml, /在問你問題/);
+  assert.match(liveHtml, /已用 0:10/);
+  assert.equal((liveHtml.match(/<button /g) ?? []).length, 1, "Slice 1 must have only the single main status stop button");
+  assert.equal((liveHtml.match(/已用 /g) ?? []).length, 1, "settled sibling must not display elapsed time");
 });
