@@ -262,40 +262,59 @@ fn parse(
         let mut wrote_go = false;
         let mut buf = [0u8; 8192];
         while Instant::now() < deadline && !cancelled.load(Ordering::SeqCst) {
-            if let Some(r) = stdout.as_mut() {
+            let mut progressed = false;
+            // Drain ready output without sleeping per chunk. Check the absolute
+            // deadline and cancellation between every bounded read, including floods.
+            while let Some(r) = stdout.as_mut() {
+                if Instant::now() >= deadline || cancelled.load(Ordering::SeqCst) {
+                    return None;
+                }
                 match r.read(&mut buf) {
                     Ok(0) => {
                         stdout = None;
+                        progressed = true;
+                        break;
                     }
                     Ok(n) if !started => {
                         if n != 1 || buf[0] != b'R' {
                             return None;
                         }
                         started = true;
+                        progressed = true;
+                        // The G control byte must be sent before consuming result bytes.
+                        break;
                     }
                     Ok(n) => {
-                        if out.len() + n > format.output() {
+                        if !wrote_go || out.len() + n > format.output() {
                             return None;
                         }
                         out.extend_from_slice(&buf[..n]);
+                        progressed = true;
                     }
-                    Err(e)
-                        if matches!(
-                            e.kind(),
-                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
-                        ) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     Err(_) => return None,
                 }
+            }
+            if Instant::now() >= deadline || cancelled.load(Ordering::SeqCst) {
+                return None;
             }
             if started {
                 if let Some(w) = stdin.as_mut() {
                     let data = if wrote_go { &input[sent..] } else { b"G" };
                     if data.is_empty() {
                         stdin = None;
+                        progressed = true;
                     } else {
                         match w.write(data) {
-                            Ok(n) if wrote_go => sent += n,
-                            Ok(1) => wrote_go = true,
+                            Ok(n) if wrote_go && n > 0 => {
+                                sent += n;
+                                progressed = true;
+                            }
+                            Ok(1) if !wrote_go => {
+                                wrote_go = true;
+                                progressed = true;
+                            }
                             Ok(_) => {}
                             Err(e)
                                 if matches!(
@@ -308,6 +327,7 @@ fn parse(
                     }
                     if wrote_go && sent == input.len() {
                         stdin = None;
+                        progressed = true;
                     }
                 }
             }
@@ -328,7 +348,35 @@ fn parse(
                         .flatten();
                 }
             }
-            std::thread::sleep(Duration::from_millis(5));
+            if !progressed {
+                // Wait for readiness only when neither pipe made progress. A short
+                // maximum poll interval preserves cancellation and nonblocking waitpid checks.
+                let mut fds = [
+                    libc::pollfd {
+                        fd: stdout.as_ref().map_or(-1, AsRawFd::as_raw_fd),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    },
+                    libc::pollfd {
+                        fd: if started {
+                            stdin.as_ref().map_or(-1, AsRawFd::as_raw_fd)
+                        } else {
+                            -1
+                        },
+                        events: libc::POLLOUT,
+                        revents: 0,
+                    },
+                ];
+                let ms = deadline
+                    .saturating_duration_since(Instant::now())
+                    .as_millis()
+                    .clamp(1, 10) as libc::c_int;
+                if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms) } < 0
+                    && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+                {
+                    return None;
+                }
+            }
         }
         None
     })();
@@ -436,12 +484,19 @@ impl Lease {
     fn next_deadline(&self) -> Instant {
         (self.last + PULSE).min(self.deadline)
     }
-    fn accept(&mut self, now: Instant, ok: bool) -> bool {
-        if self.closed || !ok || now < self.confirmed || now >= self.next_deadline() {
+    fn accept(&mut self, sent: Instant, received: Instant, ok: bool) -> bool {
+        if self.closed
+            || !ok
+            || sent < self.confirmed
+            || sent < self.last
+            || received < sent
+            || received >= self.next_deadline()
+        {
             self.closed = true;
             return false;
         }
-        self.last = now;
+        // Conservative anchor: response latency cannot extend the next 2 s boundary.
+        self.last = sent;
         true
     }
     fn displayed(&self, now: Instant) -> bool {
@@ -470,6 +525,7 @@ fn watch(
         // two-second boundary. A slow check cannot extend that boundary.
         let deadline = lease.next_deadline() - Duration::from_millis(100);
         let stop_check = AtomicBool::new(false);
+        let sent = Instant::now();
         let ok = std::thread::scope(|scope| {
             let (send, recv) = std::sync::mpsc::sync_channel(1);
             let check = &check;
@@ -491,13 +547,13 @@ fn watch(
                         .saturating_duration_since(Instant::now())
                         .min(Duration::from_millis(10)),
                 ) {
-                    Ok(value) => break value,
+                    Ok(value) => break value && Instant::now() < deadline,
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                     Err(_) => break false,
                 }
             }
         });
-        if !lease.accept(Instant::now(), ok) {
+        if !lease.accept(sent, Instant::now(), ok) {
             break;
         }
     }
@@ -566,12 +622,29 @@ mod tests {
         assert!(decode(br#"{"kind":"md","presentation":"plain","complete":true,"text":"fixture","text":"other"}"#,Format::Md).is_none());
         let at = Instant::now();
         let mut lease = Lease::new(at);
-        assert!(lease.accept(at + Duration::from_millis(1999), true));
-        assert!(!lease.accept(at + Duration::from_millis(3999), true));
-        assert!(!lease.displayed(at + Duration::from_millis(4000)));
-        assert!(!lease.accept(at + Duration::from_millis(4001), true));
+        assert!(lease.accept(
+            at + Duration::from_millis(1000),
+            at + Duration::from_millis(1999),
+            true
+        ));
+        assert_eq!(lease.next_deadline(), at + Duration::from_millis(3000));
+        assert!(!lease.accept(
+            at + Duration::from_millis(2500),
+            at + Duration::from_millis(3000),
+            true
+        ));
+        assert!(!lease.displayed(at + Duration::from_millis(3001)));
+        assert!(!lease.accept(
+            at + Duration::from_millis(3001),
+            at + Duration::from_millis(3001),
+            true
+        ));
         let mut lease = Lease::new(at);
-        assert!(!lease.accept(at + Duration::from_millis(20), false));
+        assert!(!lease.accept(
+            at + Duration::from_millis(10),
+            at + Duration::from_millis(20),
+            false
+        ));
         assert!(!lease.displayed(at + Duration::from_millis(21)));
     }
     #[test]
@@ -601,6 +674,45 @@ mod tests {
         let cleared = cleared.into_inner().unwrap().unwrap();
         assert!(cleared >= at + PULSE - Duration::from_millis(100) && cleared < at + PULSE);
         assert!(Instant::now() >= cleared + Duration::from_millis(100));
+    }
+    #[test]
+    fn signed_helper_near_md_limit_drains_escaped_output_within_budget() {
+        if !Format::Md.enabled() {
+            return;
+        }
+        let root = PathBuf::from(
+            std::env::var_os("HARA_PREVIEW_TEST_ROOT").expect("one-use fixture root"),
+        );
+        assert!(root
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("hara-preview-desk-a-"));
+        let root = root.canonicalize().unwrap();
+        let private = root.join("throughput");
+        std::fs::create_dir(&private).unwrap();
+        std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let _slot = Slot::take().expect("isolated test slot");
+        let helpers = Helpers::stage(&private).expect("signed bytes");
+        // Every byte must be JSON-escaped; the result is ~2 MB. No sensitive contents.
+        let original = "\"\\".repeat(499_500);
+        assert_eq!(original.len(), 999_000);
+        let start = Instant::now();
+        let parsed = parse(
+            &helpers,
+            Format::Md,
+            original.as_bytes(),
+            start + WORK,
+            &AtomicBool::new(false),
+        )
+        .expect("near-cap escaped MD");
+        let elapsed = start.elapsed();
+        assert!(matches!(parsed, Content::Md { text, .. } if text == original));
+        assert!(elapsed < WORK);
+        println!(
+            "near_cap_md input_bytes=999000 elapsed_ms={}",
+            elapsed.as_millis()
+        );
     }
     #[test]
     fn pinned_signed_helpers_and_exact_broker_fixture() {

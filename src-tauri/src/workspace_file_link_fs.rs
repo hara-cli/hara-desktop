@@ -258,6 +258,39 @@ fn exact_preview_name(fd: &OwnedFd, name: &str) -> bool {
         workspace_preview_exact_fd_name(fd.as_raw_fd(), name.as_ptr().cast(), name.len()) == 1
     }
 }
+#[cfg(all(
+    test,
+    any(feature = "workspace-preview-md", feature = "workspace-preview-csv")
+))]
+mod preview_name_tests {
+    use super::*;
+
+    #[test]
+    fn exact_name_mismatch_on_same_open_fd_is_rejected() {
+        // No alternate-path lookup, F_GETPATH, or witness comparison participates in this test.
+        // Use a fresh synthetic fd and change only the expected name bytes.
+        let root = std::path::PathBuf::from(
+            std::env::var_os("HARA_PREVIEW_TEST_ROOT").expect("one-use fixture root"),
+        );
+        assert!(root
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("hara-preview-desk-a-"));
+        let directory = root.join("ExactDirectory");
+        std::fs::create_dir(&directory).unwrap();
+        let file = directory.join("ExactName.md");
+        std::fs::write(&file, b"synthetic name-only fixture").unwrap();
+        let directory_fd = OwnedFd::from(File::open(&directory).unwrap());
+        let file_fd = OwnedFd::from(File::open(&file).unwrap());
+        assert!(exact_preview_name(&directory_fd, "ExactDirectory"));
+        assert!(exact_preview_name(&file_fd, "ExactName.md"));
+        assert!(!exact_preview_name(&file_fd, "exactname.md"));
+        assert!(!exact_preview_name(&file_fd, "OtherName.md"));
+        assert!(!exact_preview_name(&directory_fd, "exactdirectory"));
+    }
+}
+
 #[cfg(any(feature = "workspace-preview-md", feature = "workspace-preview-csv"))]
 pub(super) fn preview_inspect(
     root: &str,
