@@ -16,10 +16,17 @@ export function WorkspaceClosedInteraction({ row, t, locale, name }: {
 }
 
 /** An observed receipt replaces the card's keyed slot, even when several peers are waiting. */
-export function useInteractionSlots(scope: string, rows: ReactElement[]): ReactElement[] {
-  const previous = useRef<{ scope: string; keys: string[] } | null>(null);
-  const rank = new Map((previous.current?.scope === scope ? previous.current.keys : []).map((key, index) => [key, index]));
-  const ordered = rows.slice().sort((a, b) => (rank.get(String(a.key)) ?? rank.size) - (rank.get(String(b.key)) ?? rank.size));
-  useLayoutEffect(() => { previous.current = { scope, keys: ordered.map(row => String(row.key)) }; });
+export function useInteractionSlots(scope: string, rows: ReactElement[], closedKeys?: ReadonlySet<string>): ReactElement[] {
+  const previous = useRef<{ scope: string; keys: string[]; seen: Set<string> } | null>(null);
+  const prior = previous.current?.scope === scope ? previous.current : null;
+  const rank = new Map((prior?.keys ?? []).map((key, index) => [key, index]));
+  const seen = prior?.seen ?? new Set<string>();
+  const ordered = rows.filter(row => !closedKeys?.has(String(row.key)) || seen.has(String(row.key)))
+    .sort((a, b) => (rank.get(String(a.key)) ?? rank.size) - (rank.get(String(b.key)) ?? rank.size));
+  useLayoutEffect(() => {
+    const current = new Set(seen);
+    for (const row of ordered) if (!closedKeys?.has(String(row.key))) current.add(String(row.key));
+    previous.current = { scope, keys: ordered.map(row => String(row.key)), seen: current };
+  });
   return ordered;
 }

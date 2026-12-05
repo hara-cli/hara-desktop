@@ -109,6 +109,11 @@ function useClaudeReset(outcome: ClaudeOutcome | null): number | null {
 }
 
 const ADMISSION_FAILURE = {
+  agy_controlled_permission_cancelled: { kind: "agy-controlled-permission-cancelled", message: "ws.wait.agyControlledPermission" },
+  agy_permission_cancelled: { kind: "agy-permission-cancelled", message: "ws.wait.agyPermissionCancelled" },
+  agy_resource_out_of_scope: { kind: "agy-resource-out-of-scope", message: "ws.wait.agyResourceOutOfScope" },
+  agy_native_tool_forbidden: { kind: "agy-native-tool-forbidden", message: "ws.wait.agyNativeToolForbidden" },
+  agy_native_scheduler_forbidden: { kind: "agy-native-scheduler-forbidden", message: "ws.wait.agyNativeSchedulerForbidden" },
   copilot_paused: { kind: "copilot-paused", message: "ws.wait.copilotPaused" },
   prompt_reference_refused: { kind: "native-reference-refused", message: "ws.wait.nativeReferenceRefused" },
   instruction_import_unverified: { kind: "instruction-import-unverified", message: "ws.wait.instructionImportUnverified" },

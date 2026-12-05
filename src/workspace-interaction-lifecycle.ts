@@ -49,6 +49,11 @@ export function closedInteractions(value: unknown, members?: readonly string[], 
   return [...result.values()];
 }
 
+/** Display only the current run's receipts. Keep the unfiltered list for stale-answer guards. */
+export function currentRunClosedInteractions(rows: readonly ClosedInteraction[], runId: string | null | undefined): ClosedInteraction[] {
+  return runId ? rows.filter(row => row.runId === runId) : [];
+}
+
 export function approvalExpired(card: { expiresAt: string }, now = Date.now()): boolean {
   return Date.parse(card.expiresAt) <= now;
 }

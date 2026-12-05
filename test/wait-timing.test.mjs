@@ -532,3 +532,20 @@ test("native admission accepts a negotiated reason for the current terminal atte
     assert.equal(currentRuntimeAdmission({workspace: {...workspace, agents: [{...agent, runtime: {id: "kimi"}}]}}, [stage], true, false), null);
   }
 });
+
+
+test("agy native refusal requires a negotiated current terminal report with actual completed spawn", () => {
+  const mark = row => "hara_runtime_failure_v1=" + JSON.stringify(row);
+  for (const admissionReason of ["agy_controlled_permission_cancelled","agy_permission_cancelled","agy_resource_out_of_scope","agy_native_tool_forbidden","agy_native_scheduler_forbidden"]) {
+    const kind="runtime_permission_denied", diagnostic={runtime:"agy",kind,admissionReason,version:"1.5.25",loginSource:"host",homeMatchesAccount:true,elapsedMs:8000,retryAtMs:0,consecutiveFailures:1};
+    const conversation=c({state:"blocked",blockReason:mark(diagnostic)});
+    const stage=report({state:"error",durationMs:8000,errorKind:kind,runtime:{id:"agy",loginSource:"host",version:"1.5.25",model:null,effort:null},
+      events:[event({kind:"spawn",phase:"end",outcome:"completed",call:null}),event({kind:"complete",phase:"mark",outcome:"error",errorKind:kind,call:null})]});
+    const workspace={workspaceId:ids.workspaceId,resourceGeneration:ids.resourceGeneration,selectedAgentId:ids.agentId,syntheticOnly:false,executionMode:"workspace",conversation,agents:[{agentId:ids.agentId,state:"active",runtime:{id:"agy"}}]};
+    assert.equal(currentRuntimeAdmission({workspace},[stage],true,false)?.reason,admissionReason);
+    assert.equal(currentRuntimeAdmission({workspace},[stage],false,false),null);
+    assert.equal(currentRuntimeAdmission({workspace},[{...stage,events:stage.events.slice(1)}],true,false),null);
+    assert.equal(currentRuntimeAdmission({workspace},[{...stage,runId:uuid(99)}],true,false),null);
+  }
+  assert.deepEqual(failureActions("runtime_permission_denied"),[]);
+});

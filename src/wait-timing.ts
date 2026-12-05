@@ -1,6 +1,6 @@
 import type { MessageTimingReport } from "./message-timing.ts";
 import { runtimeStageActivities, type RuntimeStageReport, type RuntimeStageActivity, type RuntimeStageFailure } from "./runtime-stage-events.ts";
-import { parseRuntimeFailure } from "./runtime-failure.ts";
+import { isAgyToolRefusal, parseRuntimeFailure } from "./runtime-failure.ts";
 import type { WorkspaceDevSnapshot, WorkspaceDevView } from "./workspace-dev-state.ts";
 export type WaitConversation = WorkspaceDevSnapshot["conversation"];
 export type WaitPhase = "idle" | "preparing" | "queued" | "spawn" | "recovering" | "thinking" | "tool" | "approval" | "question" | "output" | "finalizing" | "completed" | "failed" | "cancelled" | "unknown";
@@ -107,7 +107,9 @@ export function currentRuntimeAdmission(view: WorkspaceDevView, reports: readonl
   if (!report || report.workspaceId !== w.workspaceId || report.resourceGeneration !== w.resourceGeneration
     || report.agentId !== w.selectedAgentId || report.runtime.id !== id || report.state !== "error"
     || report.errorKind !== diagnostic.kind || report.droppedEvents !== 0
-    || report.events.some(event => event.kind === "spawn")) return null;
+    || (isAgyToolRefusal(diagnostic.admissionReason)
+      ? !report.events.some(event => event.kind === "spawn" && event.phase === "end" && event.outcome === "completed")
+      : report.events.some(event => event.kind === "spawn"))) return null;
   return { report, reason: diagnostic.admissionReason, engine: ADMISSION_ENGINE_NAMES[id] };
 }
 
@@ -242,6 +244,7 @@ export function timingSummary(report: RuntimeStageReport, timing?: MessageTiming
 export function failureActions(kind: RuntimeStageFailure | null, options: { unknown?: boolean; canRetry?: boolean; canNewSession?: boolean; contextFull?: boolean } = {}): TimingAction[] {
   if (options.unknown) return ["verify", "runtime-settings"];
   if (options.contextFull) return options.canNewSession ? ["new-session"] : ["runtime-settings"];
+  if (kind === "runtime_permission_denied") return [];
   if (kind === "runtime_auth_required" || kind === "runtime_auth_rejected") return ["login"];
   if (kind === "version_incompatible" || kind === "not_installed" || kind === "spawn_failed") return ["runtime-settings"];
   const retry: TimingAction[] = options.canRetry ? ["retry"] : [];

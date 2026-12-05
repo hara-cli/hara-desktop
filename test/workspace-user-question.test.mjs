@@ -6,7 +6,7 @@ import { build } from "esbuild";
 import { WorkspaceDevModel, canFollowUpQuestion, workspaceAsyncAsks } from "../src/workspace-dev-state.ts";
 import { WorkspaceRpcWaitError } from "../src/workspace-dev-errors.ts";
 import { workspaceConversationReplying } from "../src/workspace-resume.ts";
-import { QUESTION_WITHDRAWAL_CAPABILITY, closedInteractions, localInteractionClock } from "../src/workspace-interaction-lifecycle.ts";
+import { QUESTION_WITHDRAWAL_CAPABILITY, closedInteractions, currentRunClosedInteractions, localInteractionClock } from "../src/workspace-interaction-lifecycle.ts";
 import { questionOptionRows, workspaceQuestionDetails } from "../src/workspace-question-details.ts";
 import { makeT } from "../src/i18n.ts";
 const require = createRequire(import.meta.url);
@@ -522,4 +522,15 @@ test("withdrawn receipt replaces the question with one localized read-only line,
     assert.equal((html.match(/<p\b/g) ?? []).length, 1);
     assert.doesNotMatch(html, /<button|follow-up-1/);
   }
+});
+
+
+test("historical terminal questions are retained for stale checks, not displayed at a new run", () => {
+  const old={kind:"ask_user_question",requestId:"old-q",runId:"old-run",taskId:"old-task",outcome:"run_ended"};
+  const now={kind:"ask_user_question",requestId:"now-q",runId:"new-run",taskId:"new-task",outcome:"aborted"};
+  const rows=closedInteractions([old, now]);
+  assert.deepEqual(rows,[old,now]);
+  assert.deepEqual(currentRunClosedInteractions(rows,"new-run"),[now]);
+  assert.deepEqual(currentRunClosedInteractions(rows,null),[]);
+  assert.ok(rows.some(row=>row.requestId==="old-q"));
 });

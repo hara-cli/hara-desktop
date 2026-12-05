@@ -1,6 +1,6 @@
 import { useInteractionSlots, WorkspaceClosedInteraction } from "./WorkspaceClosedInteraction";
 import { readRateLimit } from "./workspace-rate-limit";
-import { approvalExpired, closedInteractions, interactionInstant, localInteractionTime } from "./workspace-interaction-lifecycle";
+import { approvalExpired, closedInteractions, currentRunClosedInteractions, interactionInstant, localInteractionTime } from "./workspace-interaction-lifecycle";
 import { WorkspaceConnectionResume } from "./WorkspaceConnectionResume";
 import { agentAvatarAccent, agentConversationAccent } from "./agent-visual";
 import { WorkspaceAgentAppearance } from "./WorkspaceAgentAvatar";
@@ -963,13 +963,14 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
       void model.send(true);
     }
   };
-  const interactionScope = JSON.stringify([scope, workspace?.conversation.sessionId]);
+  const interactionScope = JSON.stringify([scope, workspace?.conversation.sessionId, workspace?.conversation.runId]);
+  const displayedClosed = currentRunClosedInteractions(closed, workspace?.conversation.runId);
   const approvalSlots = useInteractionSlots(interactionScope, [
-    ...closed.filter(row => row.kind === "permission").map(row => <div key={row.requestId}><WorkspaceClosedInteraction row={row} t={t} locale={locale} /></div>),
+    ...displayedClosed.filter(row => row.kind === "permission").map(row => <div key={row.requestId}><WorkspaceClosedInteraction row={row} t={t} locale={locale} /></div>),
     ...liveApprovals.map(card => <div data-pill-target="approval" key={card.id}><ApprovalCard card={card} model={model} t={t} locale={locale} lifecycle={lifecycle} onRestoreArchived={model.supportsAgentArchive() ? async target => { await model.setAgentArchived(target, false); } : undefined} disabled={Boolean(disconnected)} /></div>),
-  ]);
+  ], new Set(displayedClosed.filter(row => row.kind === "permission").map(row => row.requestId)));
   const questionSlots = useInteractionSlots(interactionScope, [
-    ...closed.filter(row => row.kind === "ask_user_question").map(row => <div key={row.requestId}><WorkspaceClosedInteraction row={row} t={t} locale={locale} /></div>),
+    ...displayedClosed.filter(row => row.kind === "ask_user_question").map(row => <div key={row.requestId}><WorkspaceClosedInteraction row={row} t={t} locale={locale} /></div>),
     ...(question && workspace ? [<div key={question.id}><WorkspaceUserQuestion conversation={workspace.conversation} t={t} lifecycle={lifecycle}
               onDecide={questionDecisions} assumptionDraft={view.draft}
               disabled={Boolean(disconnected) || view.sending || view.pendingUnknown} supported={model.supportsUserQuestions?.() === true}
@@ -977,7 +978,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
               onTypeAnswer={() => typeAnswer(question.id, "sync")} onAnswer={(questionId, answer) => void model.answer(questionId, answer)} onPause={questionId => void model.pauseQuestion(questionId)} onRepair={() => { setSettingsPage("connections"); setSettings(true); }} /></div>] : []),
     ...(lifecycle ? asyncAsks.map(ask => <div key={ask.requestId}><WorkspaceAsyncQuestions asks={[ask]} t={t} lifecycle onTypeAnswer={id => typeAnswer(id, "async")}
       onFollowUp={!busy && followUpAllowed(ask.requestId) ? id => typeAnswer(id, "follow-up") : undefined} disabled={Boolean(disconnected)} onAnswer={(id, answer) => void model.answerAsync(id, answer)} /></div>) : []),
-  ]);
+  ], new Set(displayedClosed.filter(row => row.kind === "ask_user_question").map(row => row.requestId)));
   const rateLimitCard = visibleRateLimit?.state === "blocked" || compactWaitFailure && !claudeOutcome && !runtimeAdmission && (providerFailure ? providerFailure.kind === "rate_limited" : waitFailureKind(waitReport) === "runtime_rate_limit");
   const visibleQuestion = question ?? (!view.freshTask && workspace && workspaceRecoveryPromptVisible(workspace.conversation, view.dismissedRecoveryIdentity) ? retainedQuestion : null);
   const capsule = {

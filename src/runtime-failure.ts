@@ -3,7 +3,12 @@ import type { makeT } from "./i18n";
 
 export const RUNTIME_FAILURE_MARKER = "hara_runtime_failure_v1=";
 export const RUNTIME_ADMISSION_REASONS_CAPABILITY = "workspace.runtime-admission-reasons.v1";
-type RuntimeAdmissionReason = "prompt_reference_refused" | "copilot_paused" | "instruction_import_unverified";
+const AGY_TOOL_REFUSALS = ["agy_controlled_permission_cancelled", "agy_permission_cancelled", "agy_resource_out_of_scope", "agy_native_tool_forbidden", "agy_native_scheduler_forbidden"] as const;
+type AgyToolRefusal = typeof AGY_TOOL_REFUSALS[number];
+export function isAgyToolRefusal(reason: unknown): reason is AgyToolRefusal {
+  return AGY_TOOL_REFUSALS.some(value => value === reason);
+}
+type RuntimeAdmissionReason = "prompt_reference_refused" | "copilot_paused" | "instruction_import_unverified" | AgyToolRefusal;
 export const RUNTIME_FAILURE_KINDS = ["not_installed", "version_incompatible", "runtime_auth_required", "runtime_auth_rejected", "runtime_network", "runtime_proxy", "invalid_model", "runtime_quota", "runtime_rate_limit", "runtime_permission_denied", "runtime_crashed", "project_not_trusted", "timeout", "spawn_failed", "runtime_failed"] as const;
 export type RuntimeFailureKind = typeof RUNTIME_FAILURE_KINDS[number];
 export interface RuntimeFailureDiagnostic {
@@ -90,7 +95,8 @@ export function parseRuntimeFailure(error: string | null | undefined, runtimeId?
   const reason = row.admissionReason;
   const admissionReason = (
     row.kind === "runtime_permission_denied" && (
-      reason === "prompt_reference_refused" && (row.runtime === "gemini" || row.runtime === "cursor" || row.runtime === "agy")
+      isAgyToolRefusal(reason) && row.runtime === "agy"
+      || reason === "prompt_reference_refused" && (row.runtime === "gemini" || row.runtime === "cursor" || row.runtime === "agy")
       || reason === "copilot_paused" && row.runtime === "copilot"
     )
     || row.kind === "runtime_failed" && reason === "instruction_import_unverified" && (row.runtime === "claude" || row.runtime === "gemini")
