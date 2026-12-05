@@ -2,13 +2,20 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { ArrowUturnLeftIcon, EllipsisHorizontalIcon } from "@heroicons/react/24/outline";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { redesignText } from "./desktop-redesign-copy";
+import { getMathCopySource } from "./workspace-math";
 import "./MessageActions.css";
 
 /** Copy content rather than renderer controls such as the code-copy button. */
-function plainMessageText(node: HTMLElement | null, fallback: string): string {
+export function plainMessageText(node: HTMLElement | null, fallback: string): string {
   if (!node) return fallback;
+  const origMaths = [...node.querySelectorAll(".wsd-math")];
   const clone = node.cloneNode(true) as HTMLElement;
-  clone.querySelectorAll("button, summary, details:not([open]), .md-rich-code-header, .md-rich-code-note").forEach(element => element.remove());
+  const clonedMaths = [...clone.querySelectorAll(".wsd-math")];
+  clonedMaths.forEach((cloned, index) => {
+    const raw = origMaths[index] ? getMathCopySource(origMaths[index]) : undefined;
+    if (raw !== undefined) cloned.replaceWith(document.createTextNode(raw));
+  });
+  clone.querySelectorAll("button, summary, details:not([open]), .md-rich-code-header, .md-rich-code-note, .wsd-math-fallback-note").forEach(element => element.remove());
   return clone.textContent?.trim() || fallback;
 }
 

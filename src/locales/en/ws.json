@@ -2265,5 +2265,10 @@
   "ws.web.sourceOne": "1 source",
   "ws.web.sourceCount": "{n} sources",
   "ws.web.openSourceUnnumbered": "Open in browser ({domain})",
-  "ws.web.searchingHidden": "Searching the web · Search query hidden"
+  "ws.web.searchingHidden": "Searching the web · Search query hidden",
+  "ws.math.blockRegion": "Mathematical formula",
+  "ws.math.copySource": "Copy LaTeX",
+  "ws.math.limit": "Formula is too long to render; showing source.",
+  "ws.math.timeout": "Formula took too long to render; showing source.",
+  "ws.math.unsupported": "Formula uses unsupported syntax; showing source."
 }

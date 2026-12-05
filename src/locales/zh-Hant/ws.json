@@ -2265,5 +2265,10 @@
   "ws.web.sourceOne": "1 個來源",
   "ws.web.sourceCount": "{n} 個來源",
   "ws.web.openSourceUnnumbered": "在瀏覽器中開啟（{domain}）",
-  "ws.web.searchingHidden": "正在上網搜尋 · 搜尋詞已隱藏"
+  "ws.web.searchingHidden": "正在上網搜尋 · 搜尋詞已隱藏",
+  "ws.math.blockRegion": "數學公式",
+  "ws.math.copySource": "複製公式原碼",
+  "ws.math.limit": "公式過長未渲染，已顯示原碼。",
+  "ws.math.timeout": "公式渲染逾時，已顯示原碼。",
+  "ws.math.unsupported": "公式包含不支援的語法，已顯示原碼。"
 }
