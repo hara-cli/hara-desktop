@@ -136,3 +136,24 @@ test("changed signed helper, extra signatures or wrong mode stop post-sign/outer
  renameSync(tmp,f.targets[0]);
  assert.throws(()=>verifyPackagedHelpers(previewContext(f.env),f.app,f.verify));
 }));
+
+test("signed input with matching frozen digest is rejected specifically before preparation",()=>withFixture(f=>{
+ const bytes=fakeMachO({signed:true,discriminator:2});
+ writeFileSync(f.targets[1],bytes);
+ const matching={...f.env,HARA_PREVIEW_SIGN_WORKER_SHA256:sha(bytes)};
+ assert.throws(()=>f.replay(f.argv(f.targets[0]),matching),/existing Mach-O signature forbidden/);
+ assert.equal(f.calls.length,0);
+ assert(!existsSync(join(f.state,"prepare.intent.json")));
+ assert(f.targets.every(path=>(statSync(path).mode&0o7777)===0o755));
+}));
+test("interrupted prepare with an existing valid intent rejects before exclusive write",()=>withFixture(f=>{
+ const ctx=previewContext(f.env);
+ const binding={id:ctx.id,app:ctx.app,arch:ctx.arch,entitlements:ctx.entitlements,hashes:ctx.hashes,state:ctx.state,tool:ctx.tool,toolSha:ctx.toolSha};
+ const intent=join(f.state,"prepare.intent.json"), bytes=JSON.stringify({binding})+"\n";
+ writeFileSync(intent,bytes,{mode:0o600,flag:"wx"});
+ assert.throws(()=>f.replay(f.argv(f.targets[0])),/incomplete preparation; no retry/);
+ assert.equal(readFileSync(intent,"utf8"),bytes);
+ assert.equal(f.calls.length,0);
+ assert(!existsSync(join(f.state,"prepared.json")));
+ assert(f.targets.every(path=>(statSync(path).mode&0o7777)===0o755));
+}));
