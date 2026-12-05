@@ -60,12 +60,20 @@ try{
  await navigate();
  await until("!!document.querySelector("+JSON.stringify(card)+")","saved source mounts document card");
  await until(callCount("register")+"===0 && "+callCount("open")+"===0 && !"+hasDialog,"no automatic native registration or read");
+ async function selectBody(label){
+   await evaluate("document.querySelector('.hd-message-more summary').click()");
+   await evaluate("Array.from(document.querySelectorAll('.hd-message-options button')).find(b=>b.textContent==='Select message text').click()");
+   await until("!document.querySelector('.hs-bub [data-hara-file-preview]') && window.getSelection().rangeCount===1 && document.querySelector('.hs-bub').contains(window.getSelection().getRangeAt(0).startContainer) && document.querySelector('.hs-bub').contains(window.getSelection().getRangeAt(0).endContainer) && window.getSelection().toString().includes('/fixture/fixture.md:1') && !window.getSelection().toString().includes('fixture-only')",label);
+   await evaluate("window.getSelection().removeAllRanges()");
+ }
+ await selectBody("actual Select message text works with unconfirmed card");
  await click();
  await until(callCount("register")+"===1 && "+callCount("open")+"===1 && "+state+".listeners===1 && !"+hasDialog,"click registers then opens with listener, confirmation pending");
  await evaluate(state+".confirm()");
  await until(hasDialog+" && document.querySelector('main').inert && document.querySelector('.wsd-document-preview-text').textContent.includes('<b>fixture-only</b>') && !document.querySelector('.wsd-document-preview-text b')","confirmed MD is plain and outside inert background");
  await evaluate("document.querySelector('[role=dialog] button').click()");
  await until("!"+hasDialog+" && !document.querySelector('main').inert && "+callCount("close")+"===0 && !!document.querySelector('.wsd-document-preview-thumbnail')","close shows only approved live thumbnail");
+ await selectBody("actual Select message text excludes approved thumbnail");
  await click();
  await until(hasDialog+" && "+callCount("open")+"===1","thumbnail opens same approved display with no read");
  await evaluate("document.querySelector('[role=dialog] button').click()");

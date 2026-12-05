@@ -2,7 +2,7 @@ import { previewCandidateName, splitPreviewReferences, type PreviewCandidate } f
 import { WorkspaceFilePreview } from "./WorkspaceFilePreview";
 import { invoke } from "@tauri-apps/api/core";
 import { XMarkIcon } from "@heroicons/react/24/outline";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Md } from "./markdown";
 import { ShellDialog } from "./WorkspaceShell";
 import type { makeT } from "./i18n";
@@ -45,9 +45,10 @@ export function WorkspaceFileLinkPreview({ label, value, t, onClose }: {
   </ShellDialog>;
 }
 
-export function WorkspaceSavedFileLinks({ model, source, text, media, locale, t, allowDocumentPreview = false }: {
+export function WorkspaceSavedFileLinks({ model, source, text, media, locale, t, render, allowDocumentPreview = false }: {
   model: WorkspaceDevModel; source: SavedFileLinkSource; text: string; media?: WorkspaceMediaAccess; locale: string; t: ReturnType<typeof makeT>;
   allowDocumentPreview?: boolean;
+  render(body: ReactNode, documentCards: ReactNode): ReactNode;
 }) {
   const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
   const workspace = snapshot.workspace;
@@ -130,14 +131,16 @@ export function WorkspaceSavedFileLinks({ model, source, text, media, locale, t,
     return next?{referenceId:next.referenceId,format:next.format}:null;
   };
   useEffect(() => { if (!visible && preview) setPreview(undefined); }, [visible, preview]);
-  return <div ref={container}>
-    <Md rich text={markedText} media={media} locale={locale} fileLinks={rendered} onFileLink={id => void open(id)} mediaUnavailableLabel={t("ws.media.unavailable")}
-      copyCodeLabel={t("copyCode")} copiedLabel={t("taskCopied")} copyFailedLabel={t("copyFailed")} />
-    {documentAuthority && documents.map(row=><WorkspaceFilePreview key={JSON.stringify([documentScope,digest,row.candidate.referenceId])} locale={locale}
+  const documentCards = documentAuthority && documents.map(row=><WorkspaceFilePreview key={JSON.stringify([documentScope,digest,row.candidate.referenceId])} locale={locale}
       source={{authority:documentAuthority,candidate:row.candidate,name:row.name,
         current:()=>model.savedFilePreviewCurrent(documentScope,{historyIndex,digest},text),
-        refresh:()=>refreshDocument(row.start,row.end,row.candidate.format)}} />)}
+        refresh:()=>refreshDocument(row.start,row.end,row.candidate.format)}} />);
+  // Keep document UI outside the selectable message body. The single projection
+  // owner continues to bind both body links and cards to the same saved source.
+  return render(<div ref={container}>
+    <Md rich text={markedText} media={media} locale={locale} fileLinks={rendered} onFileLink={id => void open(id)} mediaUnavailableLabel={t("ws.media.unavailable")}
+      copyCodeLabel={t("copyCode")} copiedLabel={t("taskCopied")} copyFailedLabel={t("copyFailed")} />
     {failed ? <p role="status">{t("ws.media.unavailable")}</p> : null}
     {visible ? <WorkspaceFileLinkPreview label={visible.label} value={visible.value} t={t} onClose={() => setPreview(undefined)} /> : null}
-  </div>;
+  </div>,documentCards);
 }

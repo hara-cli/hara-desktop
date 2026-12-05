@@ -27,7 +27,7 @@ import type { ContextCompactionView } from "./context-compaction";
 import { WorkspaceOptimisticMessage, WorkspaceWaiting, compactFailureHandled } from "./WorkspaceWaitTiming";
 import { currentClaudeOutcome } from "./claude-outcome";
 import { currentProviderFailure, currentRuntimeAdmission, currentWaitReport, timingForRun, waitFailureKind, waitSnapshotPending, type WaitConversation } from "./wait-timing";
-import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { GlobeAltIcon,
   ViewColumnsIcon, MagnifyingGlassIcon, UserPlusIcon, UsersIcon, XMarkIcon, EllipsisHorizontalIcon, PencilSquareIcon, CalendarDaysIcon, ShieldCheckIcon, ChevronUpIcon, ChevronDownIcon } from "@heroicons/react/24/outline";
@@ -278,14 +278,17 @@ export function Transcript({ history, agent, t, media, onOpenAgent, locale = "en
     const report = assistantReports.get(index);
     const linkSource = fileLinksModel && message.role === "assistant" && !message.tools.length
       ? fileLinkSource(message.fileLinkSource, index + historyOffset) : undefined;
+    const renderMessage = (body: ReactNode, documentCards?: ReactNode) =>
+      <WorkspaceMessage text={text} user={message.role === "user"} continuation={continuation} showAuthor={showAuthor} agent={agent} locale={locale} t={t} collapseLong={!preserveLatestReply || index !== latestReply} onViewLog={report && onViewLog ? () => onViewLog(report) : undefined}
+        work={report && !showAuthor ? { report, historyIndex: index + historyOffset, model: chatWorkModel } : undefined} documentCards={documentCards}>
+        {body}
+      </WorkspaceMessage>;
     return <Fragment key={`${message.role}-${index}`}>
       {separator ? <div className="hd-time-separator"><time dateTime={message.createdAt}>{messageTimeLabel(message.createdAt!, locale)}</time></div> : null}
-      <WorkspaceMessage text={text} user={message.role === "user"} continuation={continuation} showAuthor={showAuthor} agent={agent} locale={locale} t={t} collapseLong={!preserveLatestReply || index !== latestReply} onViewLog={report && onViewLog ? () => onViewLog(report) : undefined}
-        work={report && !showAuthor ? { report, historyIndex: index + historyOffset, model: chatWorkModel } : undefined}>
-        {message.role === "user" ? text : fileLinksModel && linkSource ? <WorkspaceSavedFileLinks model={fileLinksModel} source={linkSource} text={text} media={media} locale={locale} t={t} allowDocumentPreview={!showAuthor} />
-          : <Md rich text={text} media={media} locale={locale} mediaUnavailableLabel={t("ws.media.unavailable")} revealMediaLabel={t("ws.media.reveal")}
-          copyCodeLabel={t("copyCode")} copiedLabel={t("taskCopied")} copyFailedLabel={t("copyFailed")} />}
-      </WorkspaceMessage>
+      {message.role === "user" ? renderMessage(text) : fileLinksModel && linkSource
+        ? <WorkspaceSavedFileLinks model={fileLinksModel} source={linkSource} text={text} media={media} locale={locale} t={t} allowDocumentPreview={!showAuthor} render={renderMessage} />
+        : renderMessage(<Md rich text={text} media={media} locale={locale} mediaUnavailableLabel={t("ws.media.unavailable")} revealMediaLabel={t("ws.media.reveal")}
+          copyCodeLabel={t("copyCode")} copiedLabel={t("taskCopied")} copyFailedLabel={t("copyFailed")} />)}
     </Fragment>;
   };
   return <>{transcript.map(item => <Fragment key={`${item.kind}-${item.index}`}>

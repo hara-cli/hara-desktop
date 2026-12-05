@@ -14,8 +14,8 @@ import type { WorkspaceDevAgent } from "./workspace-dev-state";
 import type { makeT } from "./i18n";
 import "./workspace-rich-markdown.css";
 
-export function WorkspaceMessage({ text, user = false, continuation = false, showAuthor = false, agent, locale, children, work, t, onReply, onViewLog, collapseLong = false }: {
-  text: string; user?: boolean; continuation?: boolean; showAuthor?: boolean; agent?: WorkspaceDevAgent; locale: string; children: ReactNode; work?: WorkspaceWorkReply;
+export function WorkspaceMessage({ text, user = false, continuation = false, showAuthor = false, agent, locale, children, documentCards, work, t, onReply, onViewLog, collapseLong = false }: {
+  text: string; user?: boolean; continuation?: boolean; showAuthor?: boolean; agent?: WorkspaceDevAgent; locale: string; children: ReactNode; documentCards?: ReactNode; work?: WorkspaceWorkReply;
   t: ReturnType<typeof makeT>; onReply?: () => void; onViewLog?: () => void; collapseLong?: boolean;
 }) {
   const article = useRef<HTMLElement>(null);
@@ -56,6 +56,7 @@ export function WorkspaceMessage({ text, user = false, continuation = false, sho
         }}><div ref={body} className="hs-bub wsd-bubble"><WebCitationContext.Provider value={citations?.length && currentSources() ? {text,markers:citations,focus:focusSource} : null}>{children}</WebCitationContext.Provider></div></div>
         {foldable ? <button type="button" className="md-rich-toggle md-message-toggle" aria-controls={id} aria-expanded={expanded}
           onClick={() => setExpanded(value => !value)}>{t(expanded ? "ws.rich.collapse" : "ws.rich.expandMessage")}</button> : null}
+        {documentCards}
         {workView.value?.webSearches && currentSources() ? <WorkspaceWebSources key={scope+workView.value.attemptId}
           searches={workView.value.webSearches} t={t} current={currentSources} numbered={Boolean(citations?.length)}
           request={sourceFocus?.scope===scope && sourceFocus.attempt===workView.value.attemptId ? sourceFocus.request : null} /> : null}

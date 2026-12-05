@@ -83,7 +83,7 @@ function Fixture(){
     <div className="hs wsd-app vg-app hd-redesign"><div className="hs-frame"><div className="hs-win">
       <main inert={owner!==null} style={{width:"min(680px,100%)",margin:"40px"}}>
         {workSource?<WorkspaceMessage text="Synthetic work result" locale="en" t={makeT("en")} work={{model,report,historyIndex:1}}>Synthetic work result</WorkspaceMessage>:
-          <WorkspaceSavedFileLinks model={model} source={source} text={text} locale="en" t={makeT("en")} allowDocumentPreview />}
+          <WorkspaceSavedFileLinks model={model} source={source} text={text} locale="en" t={makeT("en")} allowDocumentPreview render={(body,documentCards)=><WorkspaceMessage text={text} locale="en" t={makeT("en")} documentCards={documentCards}>{body}</WorkspaceMessage>} />}
       </main>
     </div></div></div>
   </WorkspacePreviewModalContext.Provider>;
