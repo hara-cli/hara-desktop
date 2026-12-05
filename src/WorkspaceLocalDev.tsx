@@ -810,7 +810,10 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
     if (!serial || serial === lastReplyFocusSerial.current) return;
     lastReplyFocusSerial.current = serial;
     if (replyPrivate && view.replySelection?.scope === replyViewKey && currentReplyView.current === replyViewKey && !modalOpen && !inspector && !browser) {
-      input.current?.focus();
+      const active = document.activeElement;
+      const canFocus = !active || active === document.body || active === document.documentElement || active === input.current
+        || (active instanceof Element && Boolean(active.closest(".hd-reply-bar, .hd-reply-notice")));
+      if (canFocus) input.current?.focus();
     }
   }, [view.replyFocusSerial, view.replySelection, replyPrivate, replyViewKey, modalOpen, inspector, browser]);
   useEffect(() => { if (mentionOpen) mentionMenu.current?.querySelector<HTMLButtonElement>("button")?.focus(); }, [mentionOpen]);
