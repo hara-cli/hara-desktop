@@ -518,12 +518,22 @@ async fn open_confirmed(
 ) -> Option<Ready> {
     // One absolute work deadline starts before issue (including helper stage and final witness).
     let deadline = Instant::now() + WORK;
+    // Across even a replacement binding, a stalled prior worker keeps the one
+    // native slot until its issue/stage/read/check/cleanup actually unwinds.
+    let Some(slot) = Slot::take() else {
+        op.stop();
+        let v = view.clone();
+        let o = op.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || clean(&v, &o)).await;
+        return None;
+    };
     let worker_view = view.clone();
     let worker_op = op.clone();
     let (send, recv) = std::sync::mpsc::sync_channel(1);
     if std::thread::Builder::new()
         .name("hara-preview-work".into())
         .spawn(move || {
+            let _slot = slot;
             let v = &worker_view;
             let o = &worker_op;
             let success = objc2::rc::autoreleasepool(|_| {
@@ -949,6 +959,9 @@ mod tests {
             assert!(
                 matches!(ready.content,Content::Md{text,..} if text.contains("private fixture body on line two"))
             );
+            // The single global worker slot remains held across display and
+            // checking, not just parsing. A replacement binding cannot pile up.
+            assert!(Slot::take().is_none());
             std::thread::sleep(Duration::from_millis(1300));
             assert!(current(&view, &op));
             send(json!({"action":"counts"}));

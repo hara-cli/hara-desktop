@@ -585,6 +585,7 @@ fn open_approved(
     authorize_open: impl FnMut(&fs::Witness) -> bool,
     confirm_return: impl FnMut(&fs::Witness) -> bool,
 ) -> Option<(Content, Lease)> {
+    let _slot = Slot::take()?;
     open_approved_until(
         target,
         _consent,
@@ -604,7 +605,6 @@ fn open_approved_until(
     mut authorize_open: impl FnMut(&fs::Witness) -> bool,
     mut confirm_return: impl FnMut(&fs::Witness) -> bool,
 ) -> Option<(Content, Lease)> {
-    let _slot = Slot::take()?;
     let observed = target.observe(deadline)?;
     if cancelled.load(Ordering::SeqCst) || !authorize_open(&observed) || Instant::now() >= deadline
     {
