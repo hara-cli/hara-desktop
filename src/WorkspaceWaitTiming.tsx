@@ -7,7 +7,7 @@ import { runtimeCooldownRemaining } from "./runtime-failure";
 import { nativeSessionOriginAttempt, runtimeTurnFailure } from "./workspace-resume";
 import type { RuntimeStageReport } from "./runtime-stage-events";
 import type { WorkspaceDevModel, WorkspaceDevSnapshot } from "./workspace-dev-state";
-import { currentProviderFailure, currentRuntimeAdmission, currentWaitReport, deriveWaitingView, failureActions, scheduleStatusAction, timingFor, timingForRun, waitFailureKind, waitSnapshotPending,
+import { currentProviderFailure, currentRuntimeAdmission, currentWaitReport, deriveWaitingView, failureActions, runtimeAdmissionAction, timingFor, timingForRun, waitFailureKind, waitSnapshotPending,
   type TimingAction, type WaitConversation } from "./wait-timing";
 import "./wait-timing.css";
 import { WorkspaceTraceStatus, useWorkspaceLiveTrace } from "./WorkspaceLiveTrace";
@@ -160,8 +160,13 @@ export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings
   const canRetry = !busy && !view.pendingUnknown && !view.runtimeBlocked && w.conversation.resumeAdmission?.allowed === true;
   const providerAction = provider && (["subscription", "subscription_or_billing", "billing", "auth", "invalid_request"].includes(provider.kind)
     ? "change-connection" : canRetry && (provider.retryable || provider.kind === "unknown") ? "retry" : provider.kind === "network" ? "proxy-settings" : null);
-  const scheduleAction = !claude && !provider ? scheduleStatusAction(w.agents?.some(agent => agent.agentId === w.selectedAgentId && agent.kind === "main") === true, report, admission?.reason, failureKind) : null;
-  const action = scheduleAction ?? (admission ? null : claude ? canRetry && (claude.retryable || claude.reason === "host_login_required") ? "retry" : null
+  const selectedAgent = w.agents?.find(agent => agent.agentId === w.selectedAgentId);
+  const platform = model.runtimePlatform?.();
+  const canSwitchPermission = selectedAgent?.state === "active" && selectedAgent.permissionTier === "controlled"
+    && model.supportsRuntimePermissions?.() === true && platform?.writeProtection === "seatbelt"
+    && platform.permissionTiers.includes("full-protected");
+  const admissionAction = !claude && !provider ? runtimeAdmissionAction(selectedAgent?.kind === "main", report, admission?.reason, failureKind, canSwitchPermission) : null;
+  const action = admissionAction ?? (admission ? null : claude ? canRetry && (claude.retryable || claude.reason === "host_login_required") ? "retry" : null
     : provider ? providerAction : failureKind === "runtime_failed" && canRetry ? "retry"
     : failureActions(failureKind, { canRetry, canNewSession: canNew, contextFull: w.conversation.nativeSession?.status === "new_session_required" })[0]);
   const phaseText = folderWaiting ? t("ws.folderAccess.waiting") : derived.phase === "spawn" ? t("ws.trace.starting")

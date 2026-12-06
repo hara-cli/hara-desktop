@@ -1114,7 +1114,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
             {questionSlots}
             {!disconnected && liveTraceSupported && theme.appearance.showLiveTrace !== false ? <WorkspaceReasoningSummary model={model} t={t} /> : null}
             <WorkspaceWaiting key={`${scope}:${workspace.conversation.sessionId}`} model={model} t={t} name={agent?.identity.displayName ?? "Hara"} mascot={!agent || agent.kind === "main"} runtime={agent?.runtime.label ?? "Hara"} disabled={Boolean(disconnected) || view.runtimeChanging}
-              rateLimit={visibleRateLimit} locale={locale} onViewLog={openLog} showLiveTrace={theme.appearance.showLiveTrace !== false} onSettings={action => { if (action === "change-connection") openConnectionRecovery(); else if (action === "schedule-status") openSettingsPage("schedules"); else openSettingsPage("runtimes"); }} />
+              rateLimit={visibleRateLimit} locale={locale} onViewLog={openLog} showLiveTrace={theme.appearance.showLiveTrace !== false} onSettings={action => { if (action === "change-connection") openConnectionRecovery(); else if (action === "schedule-status") openSettingsPage("schedules"); else if (action === "permission-settings") { if (view.agentId) { setBrowser(false); setInspectorSettingsRequest({ scope, agentId: view.agentId, serial: ++inspectorRequestSerial.current }); setInspector(true); } } else openSettingsPage("runtimes"); }} />
             {!disconnected && liveTraceSupported ? <AssistantDraft model={model} t={t} follow={followPreview} locale={locale} /> : null}
             <div ref={end} />
           </div>}
