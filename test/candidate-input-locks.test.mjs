@@ -63,7 +63,7 @@ test('candidate versions and updater public-key identity stay bound without read
 const APPROVED_APP = { commit: '0f5eff41df9ea0299eb5c517d3e4dd154fbef534', tree: 'ecb366c910e6224f601d61be33f7208f28f52b0b', version: '1.2.0' };
 const APPROVED_CORE = { commit: 'a1921ccab59248e83afcf18289084e531f9021dc', tree: '9eda6e01e73a11cbfdb3e3d123f4c70763e4b489', version: '1.2.0' };
 // The live pin advances independently of the retired workflow's historical checkout.
-const LIVE_CORE_PIN = { commit: '517c26fec2e2e05f61f35fea9ed7008c51ca24dc', tree: '5c405ae02a60b7d69ec5db324d308c8bd73f54c0', version: '1.3.1' };
+const LIVE_CORE_PIN = { commit: 'a3d99d63a0d009e78cc83dc118530762408f43b1', tree: '1cb45d409ddec2ef0a30145f2a38fbba6d4dd8d4', version: '1.3.1' };
 const JOBS = ['admission', 'credential_preflight', 'native_build', 'sign_apps', 'native_dmg', 'sign_payloads', 'native_verify'];
 const MATRIX_JOBS = ['native_build', 'native_dmg', 'native_verify'];
 const workflowText = () => read('.github/workflows/candidate.yml').toString('utf8');
