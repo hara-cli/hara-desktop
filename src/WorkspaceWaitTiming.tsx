@@ -1,3 +1,4 @@
+import { canUseWorkspaceAgent } from "./workspace-native-zero-connection";
 import { currentClaudeOutcome, currentClaudeReset, type ClaudeOutcome } from "./claude-outcome";
 import { localInteractionClock, localInteractionTime } from "./workspace-interaction-lifecycle";
 import { readRateLimit, type WorkspaceRateLimit } from "./workspace-rate-limit";
@@ -146,9 +147,11 @@ export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings
       void model.send(true);
     }
     else if (action === "new-session") setNewSession(true); else onSettings(action); };
+  const selectedAgent = w.agents?.find(agent => agent.agentId === w.selectedAgentId);
+  const canUseAgent = Boolean(w.connections?.defaultConnectionId) || canUseWorkspaceAgent(selectedAgent, false, model.supportsNativeZeroConnection?.() === true);
   if (rateLimit) return <WorkspaceRateLimitStatus key={`${rateLimit.runId}:${rateLimit.state}:${rateLimit.resetAt}`} rate={rateLimit}
     workspace={w} model={model} t={t} locale={locale} disabled={disabled || view.loading}
-    canResume={Boolean(w.connections.defaultConnectionId) && !busy && !requestPending && !view.runtimeBlocked && w.conversation.resumeAdmission?.allowed === true}
+    canResume={canUseAgent && !busy && !requestPending && !view.runtimeBlocked && w.conversation.resumeAdmission?.allowed === true}
     onConnection={rateLimit.state === "blocked" && !requestPending ? () => onSettings("change-connection") : undefined}
     onViewLog={report && onViewLog ? () => onViewLog(report) : undefined} />;
   if (trace && !disabled && busy && !view.pendingUnknown && trace.phase !== "settled"
@@ -160,7 +163,6 @@ export function WorkspaceWaiting({ model, t, name, runtime, disabled, onSettings
   const canRetry = !busy && !view.pendingUnknown && !view.runtimeBlocked && w.conversation.resumeAdmission?.allowed === true;
   const providerAction = provider && (["subscription", "subscription_or_billing", "billing", "auth", "invalid_request"].includes(provider.kind)
     ? "change-connection" : canRetry && (provider.retryable || provider.kind === "unknown") ? "retry" : provider.kind === "network" ? "proxy-settings" : null);
-  const selectedAgent = w.agents?.find(agent => agent.agentId === w.selectedAgentId);
   const platform = model.runtimePlatform?.();
   const canSwitchPermission = selectedAgent?.state === "active" && selectedAgent.permissionTier === "controlled"
     && model.supportsRuntimePermissions?.() === true && platform?.writeProtection === "seatbelt"

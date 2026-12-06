@@ -1,3 +1,4 @@
+import { canUseWorkspaceAgent } from "./workspace-native-zero-connection";
 import { useInteractionSlots, WorkspaceClosedInteraction } from "./WorkspaceClosedInteraction";
 import { readRateLimit } from "./workspace-rate-limit";
 import { approvalExpired, closedInteractions, currentRunClosedInteractions, interactionInstant, localInteractionTime } from "./workspace-interaction-lifecycle";
@@ -536,6 +537,8 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
   const canCheckFromMenu = useSyncExternalStore(updates.controller.subscribe,
     () => updates.availability === "ready" && canCheckUpdate(updates.controller.getSnapshot()), () => false);
   const hasConnection = Boolean(workspace?.connections.defaultConnectionId), realKey = view.directory?.executionMode === "ark-real-key", production = view.directory?.executionMode === "workspace";
+  const supportsNativeZeroConnection = model.supportsNativeZeroConnection?.() === true;
+  const canUseSelectedAgent = canUseWorkspaceAgent(agent, hasConnection, supportsNativeZeroConnection);
   const accountUsage = new Map((workspace?.accountUsage ?? []).map(row => [row.agentId, row]));
   const selectedUsage = colleagueUsageView(accountUsage.get(view.agentId ?? ""), locale);
 
@@ -604,7 +607,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
       && item.requestId === pendingQuestion.id && item.metadata.runId === pendingQuestion.runId)) ? null : pendingQuestion;
   const questionDecisions = agent?.runtime.id === "pi" && model.supportsQuestionDecisions?.()
     ? model.decideQuestion.bind(model) : undefined;
-  const canSend = Boolean(workspace && agent?.state === "active" && hasConnection && (!view.runtimeBlocked || question || recoveryAnswerId)
+  const canSend = Boolean(workspace && agent?.state === "active" && canUseSelectedAgent && (!view.runtimeBlocked || question || recoveryAnswerId)
     && view.draft.trim() && !view.sending && !view.runtimeChanging && !busy && !view.pendingUnknown && !disconnected);
   // A retained answer, a new task and the normal composer use the same input.
   const asyncAsks = workspace && model.supportsAsyncQuestions?.() === true ? workspaceAsyncAsks(workspace.conversation).filter(ask => !closedIds.has(ask.requestId)) : [];
@@ -960,7 +963,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
       setRecoveryReply(null);
       model.prepareFreshTask();
       input.current?.focus();
-    } else if (hasConnection && !latest.runtimeBlocked && current.conversation.resumeAdmission?.allowed !== false) {
+    } else if (canUseWorkspaceAgent(current.agents.find(row => row.agentId === current.selectedAgentId), Boolean(current.connections.defaultConnectionId), model.supportsNativeZeroConnection?.() === true) && !latest.runtimeBlocked && current.conversation.resumeAdmission?.allowed !== false) {
       void model.send(true);
     }
   };
@@ -1038,7 +1041,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
       {agent?.kind === "colleague" && !inChannel && selectedUsage.notice ? <div className="wsd-notice hs-usage-attention" role="status">{selectedUsage.notice}</div> : null}
       {shell.incomplete && agent?.kind !== "main" && !inChannel ? <div className="wsd-notice" role="status" data-overview-incomplete>{t("ws.tasks.unavailable")}<button className="hs-btn sec" onClick={shell.refresh}>{t("ws.tasks.retry")}</button></div> : null}
       <div ref={scroll} className="hs-scroll wsd-scroll" onScroll={event => { const area = event.currentTarget; nearBottom.current = area.scrollHeight - area.scrollTop - area.clientHeight < 180; }}>
-        {workspace && (route.section === "chat" || inChannel) && (inChannel ? !disconnected : hasConnection && !view.runtimeChanging) ? <a className="hd-skip-composer" href="#workspace-composer-input" onClick={event => { event.preventDefault(); event.currentTarget.closest(".hs-chat")?.querySelector<HTMLTextAreaElement>("#workspace-composer-input")?.focus(); }}>{r("skipToComposer")}</a> : null}
+        {workspace && (route.section === "chat" || inChannel) && (inChannel ? !disconnected : canUseSelectedAgent && !view.runtimeChanging) ? <a className="hd-skip-composer" href="#workspace-composer-input" onClick={event => { event.preventDefault(); event.currentTarget.closest(".hs-chat")?.querySelector<HTMLTextAreaElement>("#workspace-composer-input")?.focus(); }}>{r("skipToComposer")}</a> : null}
         {route.section === "workspace" && workspace ? <WorkspaceOverview shell={shell} agents={colleagues} t={t} onOpen={id => void openAgent(id)} />
           : inChannel && workspace ? <LocalChannelThread key={`${scope}:${channelView.channelId}`} view={channelView} colleagues={agents} t={t} retry={() => { if (route.channelId) void channels.select(route.channelId); }}
           transcript={renderChannelTranscript} model={channels} disabled={Boolean(disconnected)}
@@ -1050,9 +1053,9 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
             {!view.directory?.workspaces.some(row => row.active) ? <button className="hs-btn pri" onClick={() => setCreating(true)} disabled={view.loading}>{t("ws.welcome.create")}</button> : null}<small>{t(production ? "ws.welcome.note" : "ws.lab.note")}</small></section>
           : <div className="hs-col wsd-thread">
             {onboarding.surface === "resume" && onboarding.progress && (!agent || agent.kind === "main") ? <OnboardingResumeCard progress={onboarding.progress} notice={onboarding.notice} onContinue={onboarding.open} onStop={onboarding.stop} /> : null}
-            {!hasConnection ? <section className="wsd-connect-card"><h2>{t("ws.connection.title")}</h2><p>{t(production ? "ws.connection.body" : realKey ? "ws.lab.real" : "ws.lab.synthetic")}</p>
+            {!canUseSelectedAgent ? <section className="wsd-connect-card"><h2>{t("ws.connection.title")}</h2><p>{t(production ? "ws.connection.body" : realKey ? "ws.lab.real" : "ws.lab.synthetic")}</p>
               <button className="hs-btn pri" onClick={() => void connect()}>{t(production ? "ws.connection.configure" : realKey ? "ws.connection.approved" : "ws.connection.synthetic")}</button></section> : null}
-            {hasConnection && !workspace.conversation.history.length ? <WorkspaceChatEmptyState agent={agent} t={t}
+            {canUseSelectedAgent && !workspace.conversation.history.length ? <WorkspaceChatEmptyState agent={agent} t={t}
               onDiscuss={() => void discuss()} onAskAboutTasks={() => model.setDraft(t("ws.home.chip.tasks"))} /> : null}
             {workspace.conversation.nativeRisks?.length ? <aside className="wsd-notice" aria-label={t("ws.permissions.risks")}>
               <strong>{t("ws.permissions.risks")}</strong><ul>{workspace.conversation.nativeRisks.map(event => <li key={event.id}>{t(event.kind === "external-publish" ? "ws.permissions.publish" : "ws.permissions.delete")} · {t("ws.permissions.observed")}</li>)}</ul>
@@ -1080,13 +1083,13 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
             {approvalSlots}
             {pausedCard ? <WorkspacePausedCloseout key={pausedCard.attemptId} card={pausedCard} t={t}
               disabled={Boolean(disconnected) || view.loading || view.sending || view.runtimeChanging || view.pendingUnknown}
-              resumeDisabled={!hasConnection || view.runtimeBlocked || workspace.conversation.resumeAdmission?.allowed === false}
+              resumeDisabled={!canUseSelectedAgent || view.runtimeBlocked || workspace.conversation.resumeAdmission?.allowed === false}
               onAction={handlePausedAction} onViewLog={pausedReport ? () => openLog(pausedReport) : undefined} /> : canShowLegacyRecovery ? <WorkspaceTaskRecovery runtimeStages={stageReports} conversation={workspace.conversation} t={t} disabled={Boolean(disconnected) || view.sending || view.runtimeChanging || view.pendingUnknown}
               runtimeId={agent?.runtime.id} loginSource={workspace.runtimes?.options.find(row => row.runtimeId === agent?.runtime.id)?.loginSource} onLogin={() => openSettingsPage("runtimes")} onRescan={() => void model.detectRuntimes().catch(() => {})}
               onRuntimeSettings={() => openSettingsPage("runtimes")}
               onNewSession={model.supportsNativeSessions() && workspace.conversation.nativeSession
                 ? () => void model.newNativeSession(nativeOriginAttempt ? { snapshot: workspace, attemptId: nativeOriginAttempt } : undefined) : undefined}
-              continueDisabled={!hasConnection || view.runtimeBlocked || busy} dismissedIdentity={view.dismissedRecoveryIdentity}
+              continueDisabled={!canUseSelectedAgent || view.runtimeBlocked || busy} dismissedIdentity={view.dismissedRecoveryIdentity}
               onContinue={() => void model.send(true)} onRepair={openConnectionRecovery}
               runtimeUpdate={(() => { const row = workspace.runtimes?.options.find(item => item.runtimeId === agent?.runtime.id);
                 return agent && model.supportsRuntimeForm?.() && row?.use === "confirm_update" && row.fingerprint ? { engine: agent.runtime.label, version: row.version } : null; })()}
@@ -1119,7 +1122,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
             <div ref={end} />
           </div>}
       </div>
-      {workspace && inChannel ? <LocalChannelComposer showAutonomy={false} key={`${scope}:${channelView.channelId}`} view={channelView} model={channels} typedAnswer={channelTypedAnswer} clearTypedAnswer={() => setChannelReply(null)} colleagues={colleagues} t={t} disconnected={!!disconnected} hasConnection={hasConnection} configure={() => void connect()} /> : null}
+      {workspace && inChannel ? <LocalChannelComposer showAutonomy={false} key={`${scope}:${channelView.channelId}`} view={channelView} model={channels} typedAnswer={channelTypedAnswer} clearTypedAnswer={() => setChannelReply(null)} colleagues={colleagues} t={t} disconnected={!!disconnected} hasConnection={hasConnection} supportsNativeZeroConnection={supportsNativeZeroConnection} configure={() => void connect()} /> : null}
       {workspace && route.section === "chat" ? <footer className="hs-compose wsd-composer-wrap" data-composer={question || recoveryAnswerId ? "question" : undefined}>
         {view.freshTask || recoveryAnswerId ? <div className="hd-local-task-intent">
           <span role="status">{t(view.freshTask ? "ws.resume.freshDraft" : "ws.resume.answerDraft")}</span>
@@ -1135,12 +1138,12 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
         {replyPrivate && (view.replyNotice || view.replyChoosing)?<div className="hd-reply-notice"><span role={view.replyNotice?"alert":"status"}>{r(view.replyNotice==="stale"?"quoteStale":view.replyNotice==="changed"?"quoteChanged":view.replyNotice==="unavailable"?"quoteUnavailable":"quoteLoading")}</span>
           <button type="button" className="hs-btn ghost" onClick={()=>{model.cancelReply();input.current?.focus();}}>{r("quoteCancel")}</button></div>:null}
         <div className="hs-field wsd-composer"><textarea id="workspace-composer-input" ref={input} aria-label={t("ws.composer.placeholder", { name: agent?.identity.displayName ?? "Hara" })} value={view.draft}
-        placeholder={!hasConnection ? t("ws.composer.noConnection") : t(!followUpTarget && (question || recoveryAnswerId || asyncTarget) ? "ws.question.composerPlaceholder" : "ws.composer.placeholder", { name: agent?.identity.displayName ?? "Hara" })} disabled={!hasConnection || view.runtimeChanging} rows={1}
+        placeholder={!canUseSelectedAgent ? t("ws.composer.noConnection") : t(!followUpTarget && (question || recoveryAnswerId || asyncTarget) ? "ws.question.composerPlaceholder" : "ws.composer.placeholder", { name: agent?.identity.displayName ?? "Hara" })} disabled={!canUseSelectedAgent || view.runtimeChanging} rows={1}
         onChange={event => model.setDraft(event.target.value)} onKeyDown={event => {
           if(event.key==="Escape"&&!isImeCompositionKey(event.nativeEvent)&&(view.replySelection||view.replyChoosing||view.replyNotice)) {event.preventDefault();event.stopPropagation();model.cancelReply();return;}
           if (sendsOnEnter(event.nativeEvent)) { event.preventDefault(); submitComposer(); } }} />
         <WorkspaceComposerTools key={`${scope}:${view.agentId}`} label={r("composerActions")} attachLabel={r("attach")} mentionLabel={r("mention")}
-          attachDisabled={!hasConnection || !!disconnected || attaching} mentionDisabled={!hasConnection || view.runtimeChanging}
+          attachDisabled={!canUseSelectedAgent || !!disconnected || attaching} mentionDisabled={!canUseSelectedAgent || view.runtimeChanging}
           onAttach={() => void attachReference()} onMention={() => setMentionOpen(value => !value)} />
         {mentionOpen ? <div ref={mentionMenu} className="hd-mention-menu" role="menu" aria-label={r("mention")} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setMentionOpen(false); input.current?.focus(); } else if (["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button")], index = buttons.indexOf(document.activeElement as HTMLButtonElement); buttons[(index + (event.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length]?.focus(); } }}>{colleagues.map(person => <button type="button" role="menuitem" key={person.agentId} onClick={() => { model.setDraft(`${model.getSnapshot().draft}@${person.identity.displayName} `); setMentionOpen(false); input.current?.focus(); }}>{person.identity.displayName}<small>{person.identity.title}</small></button>)}</div> : null}
         <div className="hd-composer-send-actions">

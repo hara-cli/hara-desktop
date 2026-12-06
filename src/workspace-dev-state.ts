@@ -1,3 +1,5 @@
+import { WORKSPACE_NATIVE_ZERO_CONNECTION_CAPABILITY, agentRequiresWorkspaceConnection } from "./workspace-native-zero-connection.ts";
+export { agentRequiresWorkspaceConnection } from "./workspace-native-zero-connection.ts";
 import { mainPermissionUpgrade, sameMainPermissionUpgrade, type MainPermissionUpgradeTarget } from "./workspace-main-permission-upgrade.ts";
 import { REPLY_TO_CAPABILITY, isReplyBody, readReplyIndex, readReplyReference, replyHistoryBoundary, withoutReplyProjection, replyId,
   replyRowAction, replyRuntimeAllowed, replyScope, visibleReplyRow, type ReplySelection, type ReplyScope } from "./workspace-reply-to.ts";
@@ -600,6 +602,10 @@ export class WorkspaceDevModel {
   }
   getSnapshot = (): WorkspaceDevView => this.view;
   supportsRuntimePermissions(): boolean { return this.rpc.supportsCapability?.("workspace.runtime-permissions.v1") === true; }
+  supportsNativeZeroConnection(): boolean {
+    return !this.syntheticOnly && this.executionMode === "workspace"
+      && this.rpc.supportsCapability?.(WORKSPACE_NATIVE_ZERO_CONNECTION_CAPABILITY) === true;
+  }
   supportsRuntimeStages(): boolean { return this.rpc.supportsCapability?.("workspace.runtime-stage-events.v1") === true; }
   runtimeStageReports(): RuntimeStageReport[] {
     const workspace = this.view.workspace;
@@ -1671,7 +1677,9 @@ export class WorkspaceDevModel {
     }
     // Desk preflight: retain drafts and pending questions; Core still owns run admission.
     if (!answer && this.view.runtimeBlocked) { this.update({ error: "ws.runtimeAccess.runBlocked" }); return; }
-    if (!workspace.connections.defaultConnectionId) { this.update({ error: this.syntheticOnly ? "ws.notice.syntheticRequired" : "ws.notice.connectionRequired" }); return; }
+    const selectedAgent = workspace.agents.find(row => row.agentId === workspace.selectedAgentId);
+    const needsConnection = agentRequiresWorkspaceConnection(selectedAgent) || !this.supportsNativeZeroConnection();
+    if (!workspace.connections.defaultConnectionId && needsConnection) { this.update({ error: this.syntheticOnly ? "ws.notice.syntheticRequired" : "ws.notice.connectionRequired" }); return; }
     const recovery = this.supportsChatRecovery() ? workspace.conversation.recoveryQuestion : null;
     const fresh = !resume && !answer && this.supportsChatRecovery()
       && this.freshTaskScopes.get(key) === workspace.conversation.sessionId;

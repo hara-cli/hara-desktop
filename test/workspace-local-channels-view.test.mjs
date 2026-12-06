@@ -164,3 +164,31 @@ test("the composer offers @mention members only when Core advertises peer collab
   const email = render(h(LocalChannelComposer, { ...props, view: { ...typing, draft: "mail a@colleague" }, model: { supportsPeers: () => true } }));
   assert.equal(email.includes("data-mention-id"), false);
 });
+
+test("zero connection group sends require negotiated native-only actual recipient identities",()=>{
+  const t=makeT("en"), native=colleagues.map((a,i)=>({...a,runtime:{id:i===0?"agy":i===1?"claude":"pi",label:"Fixture",available:true}}));
+  for(const [ids,ack,expected] of [
+    [["person-0","person-1"],true,true],[["person-0","person-2"],true,false],
+    [["person-0","not-known"],true,false],[["person-0"],false,false],[[],false,true]
+  ]){
+    const html=render(h(LocalChannelComposer,{view:{...view,recipientIds:ids},model:{},colleagues:native,t,
+      disconnected:false,hasConnection:false,supportsNativeZeroConnection:ack,configure(){}}));
+    assert.equal(html.includes(t("ws.connection.configure")),!expected,ids.join());
+    assert.equal(!/class="hs-send"[^>]*disabled/.test(html),expected,ids.join());
+  }
+  const unavailable=native.map(a=>a.agentId==="person-0"?{...a,runtime:{...a.runtime,available:false}}:a);
+  const html=render(h(LocalChannelComposer,{view:{...view,recipientIds:["person-0"]},model:{},colleagues:unavailable,t,
+    disconnected:false,hasConnection:false,supportsNativeZeroConnection:true,configure(){}}));
+  assert.match(html,/class="hs-send"[^>]*disabled/);
+});
+
+test("zero connection typed synchronous answer follows its actual target rather than selected recipients",()=>{
+  const t=makeT("en"),native=colleagues.map((a,i)=>({...a,runtime:{id:i===0?"agy":"pi",label:"Fixture",available:true}}));
+  for(const [target,recipient,expected] of [["person-0","person-1",true],["person-1","person-0",false]]){
+    const typedAnswer={agentId:target,questionId:"fixture-question",delivery:"sync"};
+    const v={...view,recipientIds:[recipient],channel:{...view.channel,questions:[{agentId:target,conversation:{pendingQuestion:{id:"fixture-question"}}}]}};
+    const html=render(h(LocalChannelComposer,{view:v,model:{},colleagues:native,t,typedAnswer,
+      disconnected:false,hasConnection:false,supportsNativeZeroConnection:true,configure(){}}));
+    assert.equal(!/class="hs-send"[^>]*disabled/.test(html),expected,target);
+  }
+});

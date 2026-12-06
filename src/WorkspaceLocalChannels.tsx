@@ -1,3 +1,4 @@
+import { agentRequiresWorkspaceConnection } from "./workspace-native-zero-connection";
 import { useInteractionSlots, WorkspaceClosedInteraction } from "./WorkspaceClosedInteraction";
 import { closedInteractions } from "./workspace-interaction-lifecycle";
 import { userVisibleText } from "./user-visible-text";
@@ -262,8 +263,8 @@ export function LocalChannelAutonomyControls({ view, model, colleagues, t, disab
     </div></details>;
 }
 
-export function LocalChannelComposer({ view, model, colleagues, t, disconnected, hasConnection, configure, typedAnswer, clearTypedAnswer, showAutonomy = true }: { view: LocalChannelsView; model: WorkspaceLocalChannelsModel; colleagues: WorkspaceDevAgent[];
-  t: Translate; disconnected: boolean; hasConnection: boolean; configure: () => void; showAutonomy?: boolean; typedAnswer?: ChannelQuestionTarget; clearTypedAnswer?(): void }) {
+export function LocalChannelComposer({ view, model, colleagues, t, disconnected, hasConnection, supportsNativeZeroConnection = false, configure, typedAnswer, clearTypedAnswer, showAutonomy = true }: { view: LocalChannelsView; model: WorkspaceLocalChannelsModel; colleagues: WorkspaceDevAgent[];
+  t: Translate; disconnected: boolean; hasConnection: boolean; supportsNativeZeroConnection?: boolean; configure: () => void; showAutonomy?: boolean; typedAnswer?: ChannelQuestionTarget; clearTypedAnswer?(): void }) {
   const input = useRef<HTMLTextAreaElement>(null), channel = view.channel;
   const [recipientSearch, setRecipientSearch] = useState("");
   const recipients = view.recipientIds ?? channel?.channel.memberIds ?? [];
@@ -290,14 +291,21 @@ export function LocalChannelComposer({ view, model, colleagues, t, disconnected,
     : typedConversation?.pendingQuestion?.id === typedAnswer.questionId)
     && !closedInteractions(channel.closedInteractions, channel.channel.memberIds).some(row => row.requestId === typedAnswer.questionId);
   const answering = Boolean(typedAnswer) || (channel.questions ?? []).some(row => recipients.includes(row.agentId));
-  const busy = ["running", "draining"].includes(channel.state), needsConnection = (recipients.length > 0 || Boolean(typedAnswer)) && !hasConnection;
+  const targetIds = typedAnswer ? [typedAnswer.agentId] : recipients;
+  const busy = ["running", "draining"].includes(channel.state);
+  const needsConnection = targetIds.length > 0 && !hasConnection
+    && (!supportsNativeZeroConnection || targetIds.some(id => agentRequiresWorkspaceConnection(colleaguesById.get(id))));
+  const nativeTargetBlocked = !hasConnection && supportsNativeZeroConnection && targetIds.some(id => {
+    const target = colleaguesById.get(id);
+    return !agentRequiresWorkspaceConnection(target) && (target?.state !== "active" || target.runtime.available !== true);
+  });
   const queueSupported = model.supportsQueue?.() === true && channel.pendingCount !== undefined && typeof channel.queueNeedsResume === "boolean";
   const pendingCount = queueSupported ? channel.pendingCount! : 0, willQueue = queueSupported && (busy || pendingCount > 0 || channel.queueNeedsResume);
   const actionLocked = disconnected || view.saving || Boolean(view.pending) || Boolean(view.queueAction) || view.queueUnknown === true;
   const body = view.draft.trim();
   const canSend = Boolean((!typedAnswer || canAnswerTyped) && body && !disconnected && (asyncTyped
     ? body.length <= 2000 && body !== "/continue" && channel.state !== "draining"
-    : body.length <= 4000 && !actionLocked && (!busy || queueSupported && !answering) && pendingCount < 5 && !needsConnection));
+    : body.length <= 4000 && !actionLocked && (!busy || queueSupported && !answering) && pendingCount < 5 && !needsConnection && !nativeTargetBlocked));
   const queueSend = willQueue && !typedAnswer;
   return <footer className="hs-compose hs-channel-compose">
     {needsConnection ? <p className="hs-channel-status">{t("ws.connection.body")} <button className="hs-btn sec" onClick={configure}>{t("ws.connection.configure")}</button></p> : null}

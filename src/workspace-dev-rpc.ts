@@ -1,3 +1,4 @@
+import { WORKSPACE_NATIVE_ZERO_CONNECTION_CAPABILITY } from "./workspace-native-zero-connection.ts";
 import { currentClientLocale, WorkspacePublicRpcError } from "./core-i18n.ts";
 import { parseWorkspaceAssistantPreview, type WorkspaceAssistantPreview } from "./assistant-preview.ts";
 import { FOLDER_ACCESS_CAPABILITY } from "./workspace-folder-grants.ts";
@@ -85,6 +86,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
     this.capabilities.delete(REPLY_TO_CAPABILITY);
     this.capabilities.delete(FILE_PREVIEW_CAPABILITY); this.negotiatedPreview = []; this.previewBindingId = null;
     this.capabilities.delete(RUNTIME_ADMISSION_REASONS_CAPABILITY);
+    this.capabilities.delete(WORKSPACE_NATIVE_ZERO_CONNECTION_CAPABILITY);
     this.capabilities.delete(CHAT_WORK_WEB_SEARCH_CAPABILITY);
     this.capabilities.delete(CHAT_WORK_SUBTASKS_CAPABILITY);
     const clearedWeb = this.capabilities.delete(LIVE_WEB_SEARCH_CAPABILITY);
@@ -113,7 +115,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
         PAUSED_CLOSEOUT_CAPABILITY,
         RATE_LIMIT_WAIT_CAPABILITY,
         QUESTION_WITHDRAWAL_CAPABILITY,
-        ...(this.production ? [CONVERSATION_DIAGNOSTICS_CAPABILITY] : []),
+        ...(this.production ? [CONVERSATION_DIAGNOSTICS_CAPABILITY, WORKSPACE_NATIVE_ZERO_CONNECTION_CAPABILITY] : []),
         ...(ENABLE_LIVE_TRACE ? [LIVE_TRACE_CAPABILITY] : []),
         ...(publicLiveTrace ? [REASONING_SUMMARY_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY] : []),
         ...(fileLinks ? [FILE_LINKS_CAPABILITY] : []),
@@ -137,6 +139,7 @@ export class WorkspaceDevConnectionClient implements WorkspaceDevRpc {
     this.capabilities = new Set(capabilities.filter(capability =>
       (capability !== LIVE_TRACE_CAPABILITY || ENABLE_LIVE_TRACE)
       && (capability !== CONVERSATION_DIAGNOSTICS_CAPABILITY || this.production)
+      && (capability !== WORKSPACE_NATIVE_ZERO_CONNECTION_CAPABILITY || this.production)
       && (![REASONING_SUMMARY_CAPABILITY, LIVE_TRACE_PLAN_CAPABILITY].includes(capability)
         || (publicLiveTrace && capabilities.includes(LIVE_TRACE_CAPABILITY)))
       && (capability !== FILE_LINKS_CAPABILITY || fileLinks)

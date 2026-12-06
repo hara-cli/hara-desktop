@@ -444,3 +444,26 @@ test("preview negotiation requires native formats, local private chat and exact 
   assert.equal(client.filePreviewBinding(),null);
  }
 });
+
+test("native-zero connection is offered in formal private and group views, requires ACK, and clears on reauth", async () => {
+  const capability="workspace.native-zero-connection.v1";
+  for (const [formal,privateChat,echoed] of [[true,true,true],[true,false,true],[true,true,false],[false,false,true]]) {
+    const connection=formal?{...info(),syntheticOnly:false,executionMode:"workspace"}:info();
+    const client=new WorkspaceDevConnectionClient(connection,()=>{}),socket=Socket.instances.at(-1);
+    const ready=client.initialize(connection.token,undefined,privateChat);socket.open();await tick();
+    assert.equal(socket.sent[0].params.clientCapabilities.includes(capability),formal);
+    const basic=formal?"workspace.v1":"workspace.local-dev.v2";
+    const result={capabilities:[basic,...(echoed?[capability]:[])],executionMode:formal?"workspace":"synthetic",syntheticOnly:!formal};
+    socket.reply(socket.sent[0].id,result);await ready;
+    assert.equal(client.supportsCapability(capability),formal&&echoed);
+    if(formal&&echoed){
+      const older=client.initialize(connection.token,undefined,true);
+      const current=client.initialize(connection.token,undefined,false);
+      assert.equal(client.supportsCapability(capability),false);
+      socket.reply(socket.sent[2].id,{...result,capabilities:[basic]});await current;
+      socket.reply(socket.sent[1].id,result);await assert.rejects(older,/disconnected/);
+      assert.equal(client.supportsCapability(capability),false);
+    }
+    client.close();assert.equal(client.supportsCapability(capability),false);
+  }
+});

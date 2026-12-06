@@ -816,3 +816,35 @@ test("lost G5 ACK is verified with the same nonce; an alien run receipt stays pe
   assert.equal(calls.filter(row => row.method === "workspace.session.resumeWithConnection").length, 1);
   assert.deepEqual(calls.filter(row => row.method === "workspace.session.receipt").map(row => row.params.requestId), ["nonce-1", "nonce-1"]);
 });
+
+test("only negotiated known native runtimes can send a new task without a Workspace connection", async () => {
+  const capability="workspace.native-zero-connection.v1";
+  for (const [runtimeId, ack, available, hasConnection, production, expected, error] of [
+    ["agy",true,true,false,true,1,null],["claude",true,true,false,true,1,null],["codex",true,true,false,true,1,null],
+    ["agy",false,true,false,true,0,"ws.notice.connectionRequired"],
+    ["agy",true,false,false,true,0,"ws.runtimeAccess.runBlocked"],
+    ["pi",true,true,false,true,0,"ws.notice.connectionRequired"],["hara",true,true,false,true,0,"ws.notice.connectionRequired"],
+    ["future-engine",true,true,false,true,0,"ws.notice.connectionRequired"],[["agy"],true,true,false,true,0,"ws.notice.connectionRequired"],
+    ["agy",true,true,false,false,0,"ws.notice.syntheticRequired"],
+    ["pi",false,true,true,true,1,null],["agy",false,true,true,true,1,null]
+  ]) {
+    const f=fixture(production,ack?[capability]:[]);
+    const view=()=>{const base=snapshot();return {...base,syntheticOnly:!production,executionMode:production?"workspace":"synthetic",
+      agents:base.agents.map(a=>a.agentId==="main"?{...a,runtime:{id:runtimeId,label:"Fixture",available}}:a),
+      connections:{revision:1,defaultConnectionId:hasConnection?"fixture-connection":null,connections:[]}};};
+    f.handlers["workspace.select"]=view;f.handlers["workspace.snapshot"]=view;
+    f.handlers["workspace.session.send"]=()=>{throw new WorkspaceRpcWaitError("workspace.session.send");};
+    await f.ready();f.model.setDraft("Keep draft");await f.model.send();
+    const sends=f.calls.filter(c=>c.method==="workspace.session.send");
+    assert.equal(sends.length,expected,JSON.stringify([runtimeId,ack,available,hasConnection,production]));
+    if (expected) {
+      assert.equal(sends[0].params.workspaceId,"A");assert.equal(sends[0].params.expectedGeneration,"generation-1");
+      assert.equal(sends[0].params.agentId,"main");assert.equal(sends[0].params.message,"Keep draft");
+      assert.equal(f.model.getSnapshot().pendingUnknown,true);
+      await f.model.send();assert.equal(f.calls.filter(c=>c.method==="workspace.session.send").length,1);
+    } else {
+      assert.equal(f.model.getSnapshot().error,error);
+      assert.equal(f.model.getSnapshot().draft,"Keep draft");
+    }
+  }
+});
