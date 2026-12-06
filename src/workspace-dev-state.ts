@@ -1,3 +1,4 @@
+import { mainPermissionUpgrade, sameMainPermissionUpgrade, type MainPermissionUpgradeTarget } from "./workspace-main-permission-upgrade.ts";
 import { REPLY_TO_CAPABILITY, isReplyBody, readReplyIndex, readReplyReference, replyHistoryBoundary, withoutReplyProjection, replyId,
   replyRowAction, replyRuntimeAllowed, replyScope, visibleReplyRow, type ReplySelection, type ReplyScope } from "./workspace-reply-to.ts";
 import { FILE_PREVIEW_CAPABILITY, previewFormats, splitPreviewWork, type PreviewAuthority, type PreviewCandidate, type PreviewFormat } from "./workspace-file-preview.ts";
@@ -1295,6 +1296,21 @@ export class WorkspaceDevModel {
     if (identity) this.dismissedRecovery.set(key, identity);
     this.overviewCache.delete(agent.agentId);
     if (epoch === this.epoch && key === this.key()) this.update({ draft: "", localHistoryStart: workspace.conversation.history.length, dismissedRecoveryIdentity: identity });
+  }
+  /** Explicit main-Hara banner action; never called by loading/refresh/migration. */
+  async upgradeMainPermissionTier(target: MainPermissionUpgradeTarget): Promise<void> {
+    const current = mainPermissionUpgrade(this.view, this.supportsRuntimePermissions(), this.runtimePlatform());
+    if (!current || current.disabled || !sameMainPermissionUpgrade(current.target, target)) return;
+    const epoch = this.epoch, key = this.key();
+    try { await this.setAgentPermissionTier(current.agent, "full-protected"); }
+    catch {
+      if (epoch !== this.epoch || key !== this.key()) return;
+      // A lost ACK is not a reason to resend. Read current authority once.
+      try { await this.refresh(); } catch { /* keep the unconfirmed result visible */ }
+      if (epoch === this.epoch && key === this.key()
+        && this.view.workspace?.agents.find(row => row.agentId === target.agentId)?.permissionTier !== "full-protected")
+        this.update({ error: "ws.permissions.mainUpgradeUnconfirmed" });
+    }
   }
   async setAgentPermissionTier(agent: WorkspaceDevAgent, permissionTier: RuntimePermissionTier): Promise<void> {
     if (!this.supportsRuntimePermissions()) throw new WorkspaceViewError("ws.permissions.upgrade");

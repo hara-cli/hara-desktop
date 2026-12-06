@@ -44,6 +44,7 @@ import type { WorkspaceDevConnection } from "./workspace-dev-rpc";
 import { WorkspaceStartupModel } from "./workspace-startup";
 import { WorkspaceBoot } from "./WorkspaceBoot";
 import { WorkspacePausedCloseout } from "./WorkspacePausedCloseout";
+import { WorkspaceMainPermissionUpgrade } from "./WorkspaceMainPermissionUpgrade";
 import { pausedActionAvailable, readPausedCloseout, type PausedAction } from "./workspace-paused-closeout";
 import { WorkspaceTaskRecovery } from "./WorkspaceTaskRecovery";
 import { WorkspaceCurrentPlan, WorkspaceReasoningSummary, WorkspaceTraceResult } from "./WorkspaceLiveTrace";
@@ -1033,6 +1034,7 @@ export function WorkspaceScreen({ model, disconnected, onReconnect, root, mode, 
       {disconnected ? <div className="wsd-notice hd-offline-banner" role="status"><span>{r("offline")}</span><button type="button" className="hs-btn sec" disabled={reconnectBlocked} onClick={onReconnect}>{r("retryNow")}</button></div> : null}
       <WorkspaceRpcErrorNotice value={view.error} technicalDetail={view.errorTechnicalDetail} locale={locale} t={t} className="wsd-notice is-error" />
       {view.syncNotice ? <div className="wsd-notice" role="status">{workspaceMessageText(t, view.syncNotice)}</div> : null}
+      {production && route.section === "chat" && workspacePlatform() === "macos" ? <WorkspaceMainPermissionUpgrade model={model} view={rawView} t={t} disconnected={Boolean(disconnected)} /> : null}
       {agent?.kind === "colleague" && !inChannel && selectedUsage.notice ? <div className="wsd-notice hs-usage-attention" role="status">{selectedUsage.notice}</div> : null}
       {shell.incomplete && agent?.kind !== "main" && !inChannel ? <div className="wsd-notice" role="status" data-overview-incomplete>{t("ws.tasks.unavailable")}<button className="hs-btn sec" onClick={shell.refresh}>{t("ws.tasks.retry")}</button></div> : null}
       <div ref={scroll} className="hs-scroll wsd-scroll" onScroll={event => { const area = event.currentTarget; nearBottom.current = area.scrollHeight - area.scrollTop - area.clientHeight < 180; }}>
