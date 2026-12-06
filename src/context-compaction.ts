@@ -1,6 +1,6 @@
 export interface ContextCompactionView {
   id: string; agentId: string; sessionId: string; runId: string; at: string;
-  runtimeId: "codex" | "pi" | "claude"; method: "codex-native" | "pi-native" | "host-seed";
+  runtimeId: "codex" | "pi" | "claude" | "agy"; method: "codex-native" | "pi-native" | "host-seed";
   status: "running" | "completed" | "failed"; historyStart: number; beforeTokens: number | null; afterTokens: number | null;
   summary: { goals: string[]; decisions: string[]; unfinished: string[]; references: string[]; cards: string[];
     recent: { role: "user" | "assistant"; text: string }[] };
@@ -23,7 +23,8 @@ export function parseContextCompactions(raw: unknown, scope: { agentId: string; 
     if (!plain(row) || !exact(row, ["id", "agentId", "sessionId", "runId", "at", "runtimeId", "method", "status", "historyStart", "beforeTokens", "afterTokens", "summary", "usage"])
       || !uuid(row.id) || ids.has(row.id) || !uuid(row.runId) || row.agentId !== scope.agentId || row.sessionId !== scope.sessionId || !uuid(row.sessionId)
       || typeof row.at !== "string" || !Number.isFinite(Date.parse(row.at)) || new Date(row.at).toISOString() !== row.at
-      || !["codex", "pi", "claude"].includes(String(row.runtimeId)) || !["codex-native", "pi-native", "host-seed"].includes(String(row.method))
+      || typeof row.runtimeId !== "string" || !["codex", "pi", "claude", "agy"].includes(row.runtimeId)
+      || typeof row.method !== "string" || !["codex-native", "pi-native", "host-seed"].includes(row.method)
       || row.method === "codex-native" && row.runtimeId !== "codex" || row.method === "pi-native" && row.runtimeId !== "pi"
       || !["running", "completed", "failed"].includes(String(row.status)) || !count(row.historyStart) || row.historyStart > scope.historyLength
       || !nullableCount(row.beforeTokens) || !nullableCount(row.afterTokens) || !plain(row.summary)

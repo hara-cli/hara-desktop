@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { parseContextCompactions } from "../src/context-compaction.ts";
+import { WorkspaceDevModel } from "../src/workspace-dev-state.ts";
 import { makeT } from "../src/i18n.ts";
 const row = () => ({ id: randomUUID(), agentId: "ag_" + randomUUID(), sessionId: randomUUID(), runId: randomUUID(), at: new Date().toISOString(), runtimeId: "codex", method: "codex-native", status: "completed", historyStart: 1,
   beforeTokens: 35000, afterTokens: 4200, summary: { goals: ["preserve the project"], decisions: ["keep original files"], unfinished: ["verify saved work"], references: ["src/main.ts"], cards: ['{"created":false,"approvalState":"declined"}'], recent: [{ role: "assistant", text: "earlier original text" }] }, usage: { requests: 1, inputTokens: null, outputTokens: null, cachedInputTokens: null } });
@@ -16,6 +17,47 @@ test("closed scoped summary view preserves unknown costs and rejects cross-conve
     { ...r, usage: { ...r.usage, cachedInputTokens: 2, inputTokens: 1 } }, { ...r, summary: { ...r.summary, goals: ["api_key=synthetic-secret-value"] } }])
     assert.equal(parseContextCompactions([bad], scope(r)), null);
   assert.equal(parseContextCompactions([r, r], scope(r)), null);
+});
+test("agy compaction accepts exact host-seed only, not another runtime's native method", () => {
+  const r = { ...row(), runtimeId: "agy", method: "host-seed" };
+  const parsed = parseContextCompactions([r], scope(r));
+  assert.deepEqual(parsed, [r]);
+  assert.notEqual(parsed[0], r);
+  for (const change of [{ method: "codex-native" }, { method: "pi-native" }, { method: "future-method" },
+    { method: ["host-seed"] }, { method: ["codex-native"] }, { runtimeId: ["agy"] }, { runtimeId: "future-runtime" }])
+    assert.equal(parseContextCompactions([{ ...r, ...change }], scope(r)), null);
+  for (const runtimeId of ["codex", "pi", "claude"])
+    assert.deepEqual(parseContextCompactions([{ ...r, runtimeId }], scope(r)), [{ ...r, runtimeId }]);
+});
+test("WorkspaceDevModel accepts an agy host-seed snapshot and rejects invalid native compaction", async () => {
+  for (const method of ["host-seed", "codex-native"]) {
+    const r = { ...row(), runtimeId: "agy", method };
+    const snapshot = {
+      workspaceId: "fixture", resourceGeneration: "generation", selectedAgentId: r.agentId,
+      syntheticOnly: false, executionMode: "workspace",
+      agents: [{ agentId: r.agentId, kind: "main", state: "active", permissionTier: "full-protected",
+        identity: { displayName: "Hara" }, runtime: { id: "agy", label: "Antigravity", available: true } }],
+      connections: { revision: 1, defaultConnectionId: null, connections: [] }, approvals: [],
+      conversation: { revision: 1, state: "completed", sessionId: r.sessionId, runId: r.runId,
+        history: [{ role: "user", content: "ORIGINAL" }, { role: "user", content: "CURRENT" }],
+        contextCompactions: [r], usage: { modelCalls: 1, inputTokens: 0, outputTokens: 0 } }
+    };
+    const model = new WorkspaceDevModel({ async request(name) {
+      if (name === "workspace.list") return { revision: 1, syntheticOnly: false, executionMode: "workspace",
+        activeWorkspaceId: "fixture", workspaces: [{ workspaceId: "fixture", active: true, role: "OWNER" }] };
+      if (name === "workspace.select") return structuredClone(snapshot);
+      throw new Error("unexpected RPC " + name);
+    } }, undefined, false, "workspace");
+    await model.selectWorkspace("fixture");
+    const view = model.getSnapshot();
+    if (method === "host-seed") {
+      assert.deepEqual(view.workspace.conversation.contextCompactions, [r]);
+      assert.equal(view.workspace.conversation.history.length, 2);
+    } else {
+      assert.equal(view.workspace, null);
+      assert.equal(view.error, "ws.notice.invalidView");
+    }
+  }
 });
 const require = createRequire(import.meta.url), root = fileURLToPath(new URL("../", import.meta.url));
 const bundled = await build({ stdin: { contents: 'export { Transcript } from "./src/WorkspaceLocalDev.tsx"; export { WorkspaceContextCompaction } from "./src/WorkspaceContextCompaction.tsx";', resolveDir: root, loader: "tsx" },
