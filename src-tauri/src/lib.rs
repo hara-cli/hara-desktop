@@ -1476,6 +1476,10 @@ fn os_account_identity() -> Result<(PathBuf, Option<std::ffi::OsString>), String
 }
 static LOCAL_CANDIDATE_ISOLATION: AtomicBool = AtomicBool::new(false);
 const REDESIGN_CANDIDATE_IDENTIFIER: &str = "com.nanhara.hara.redesign-candidate";
+// Candidate-only native runtime login source. No arbitrary path is accepted from env/renderer.
+fn candidate_runtime_login_home<'a>(isolated: bool, opt_in: Option<&std::ffi::OsStr>, os_home: &'a Path) -> Option<&'a Path> {
+    (cfg!(target_os = "macos") && isolated && opt_in == Some(std::ffi::OsStr::new("1"))).then_some(os_home)
+}
 fn redesign_candidate_preflight(identifier: &str) -> Result<(), String> {
     if identifier != REDESIGN_CANDIDATE_IDENTIFIER { return Ok(()); }
     let root = std::env::var_os("HARA_DESKTOP_WORKSPACE_ROOT").map(PathBuf::from)
@@ -1785,6 +1789,9 @@ fn connect_or_start_workspace(client_locale: Option<String>, _native_file_links:
     let (os_home, shell) = os_account_identity()?;
     let isolated = LOCAL_CANDIDATE_ISOLATION.load(Ordering::SeqCst);
     let source = legacy_source_home(&os_home, cfg!(debug_assertions), isolated, std::env::var_os("HARA_DESKTOP_LEGACY_SOURCE_HOME").map(PathBuf::from))?;
+    let runtime_login_home = candidate_runtime_login_home(isolated, std::env::var_os("HARA_CANDIDATE_USE_HOST_RUNTIME_LOGIN").as_deref(), &os_home);
+    // Even the older candidate identifier must meet the private-root/Home preflight before opting in.
+    if runtime_login_home.is_some() { redesign_candidate_preflight(REDESIGN_CANDIDATE_IDENTIFIER)?; }
     let workspace_command = || {
         let mut command = std::process::Command::new(&executable);
         command.env_clear().env("HOME", root.join("home")).env("USERPROFILE", root.join("home"))
@@ -1799,6 +1806,7 @@ fn connect_or_start_workspace(client_locale: Option<String>, _native_file_links:
         command.env("HARA_WORKSPACE_HOST_HOME", &host_home);
         command.env("HARA_WORKSPACE_DISCOVERY_HOME", if isolated { &source } else { &os_home });
         command.env("HARA_WORKSPACE_LEGACY_SOURCE_HOME", &source);
+        if let Some(login_home) = runtime_login_home { command.env("HARA_WORKSPACE_RUNTIME_LOGIN_HOME", login_home); }
         if let Some(shell) = &shell { command.env("HARA_WORKSPACE_HOST_SHELL", shell); }
         if let Some(value) = &search_path { command.env("PATH", value); }
         if let Some(value) = &system_root { command.env("SystemRoot", value); }
@@ -4862,6 +4870,18 @@ mod attachment_path_tests {
 #[cfg(test)]
 mod native_tests {
     use super::*;
+
+    #[test]
+    fn candidate_runtime_login_home_requires_isolation_and_exact_operator_opt_in() {
+        use std::ffi::OsStr;
+        let os_home = Path::new("/fixture/os-account");
+        for opt_in in [None, Some(OsStr::new("0")), Some(OsStr::new("")), Some(OsStr::new("true")),
+            Some(OsStr::new("1 ")), Some(OsStr::new("/arbitrary/path")), Some(OsStr::new("1"))] {
+            assert_eq!(candidate_runtime_login_home(false, opt_in, os_home), None);
+            let expected = if cfg!(target_os = "macos") && opt_in == Some(OsStr::new("1")) { Some(os_home) } else { None };
+            assert_eq!(candidate_runtime_login_home(true, opt_in, os_home), expected);
+        }
+    }
 
     #[test]
     fn discovery_identity_and_legacy_copy_are_independent_of_writable_data_home() {
